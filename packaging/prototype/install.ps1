@@ -24,17 +24,22 @@ function Test-WebView2 {
   }
   return $false
 }
-if (-not (Test-WebView2)) {
-  $boot = Join-Path $src 'MicrosoftEdgeWebview2Setup.exe'
-  if (-not (Test-Path $boot)) {
-    Write-Host 'Downloading the Microsoft WebView2 Runtime bootstrapper from Microsoft...'
-    $boot = Join-Path $env:TEMP 'MicrosoftEdgeWebview2Setup.exe'
-    Invoke-WebRequest -UseBasicParsing 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $boot
+try {
+  if (-not (Test-WebView2)) {
+    $boot = Join-Path $src 'MicrosoftEdgeWebview2Setup.exe'
+    if (-not (Test-Path $boot)) {
+      Write-Host 'Downloading the Microsoft WebView2 Runtime bootstrapper from Microsoft...'
+      $boot = Join-Path $env:TEMP 'MicrosoftEdgeWebview2Setup.exe'
+      [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+      Invoke-WebRequest -UseBasicParsing 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $boot
+    }
+    $sig = Get-AuthenticodeSignature $boot
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'WebView2 bootstrapper signature is not a valid Microsoft signature; not running it.' }
+    Start-Process $boot -ArgumentList '/silent', '/install' -Wait
+    if (-not (Test-WebView2)) { Write-Warning 'WebView2 Runtime still not detected; the ENFORIX window may not open until it is installed.' }
   }
-  $sig = Get-AuthenticodeSignature $boot
-  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'WebView2 bootstrapper signature is not a valid Microsoft signature; not running it.' }
-  Start-Process $boot -ArgumentList '/silent', '/install' -Wait
-  if (-not (Test-WebView2)) { Write-Warning 'WebView2 Runtime still not detected; the ENFORIX window may not open until it is installed.' }
+} catch {
+  Write-Warning "WebView2 Runtime could not be installed ($($_.Exception.Message)). ENFORIX protection and enforixctl still work; the ENFORIX window needs WebView2."
 }
 
 Get-Process enforix-desktop -ErrorAction SilentlyContinue | Stop-Process -Force

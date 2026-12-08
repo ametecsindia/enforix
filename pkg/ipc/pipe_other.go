@@ -2,9 +2,28 @@
 
 package ipc
 
-import "errors"
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+)
 
-// Call is only available on Windows.
+// Call is only available on Windows. For development, ENFX_DEV_URL points
+// it at the desktop dev harness (cmd/enforix-desktop on Linux).
 func Call(cmd string, args any) (*Response, error) {
-	return nil, errors.New("the ENFORIX service pipe is only available on Windows")
+	u := os.Getenv("ENFX_DEV_URL")
+	if u == "" {
+		return nil, errors.New("the ENFORIX service pipe is only available on Windows")
+	}
+	a, _ := json.Marshal(args)
+	b, _ := json.Marshal(Request{Cmd: cmd, Args: a})
+	res, err := http.Post(u+"/api", "application/json", bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	var r Response
+	return &r, json.NewDecoder(res.Body).Decode(&r)
 }

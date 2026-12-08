@@ -1,0 +1,41 @@
+<!DOCTYPE html><html lang="en-IN"><head><meta charset="utf-8"><title>ENFORIX - Installation and Audit Guide</title>
+<style>
+@page{size:A4;margin:12mm 13mm}
+body{font-family:"Segoe UI",Arial,sans-serif;font-size:9.6pt;color:#1F2D3D;margin:0;line-height:1.33}
+header{display:flex;align-items:center;gap:14px;border-bottom:2px solid #24C7AD;padding-bottom:6px;margin-bottom:6px}
+header img{height:50px}header h1{font-size:15pt;color:#102A43;margin:0}header p{margin:1px 0 0;color:#64748B;font-size:9pt}
+h2{font-size:10.8pt;color:#102A43;margin:9px 0 3px;border-left:3px solid #24C7AD;padding-left:6px}
+ol,ul{margin:2px 0 2px 18px;padding:0}li{margin:1.5px 0}
+code{font-family:Consolas,monospace;background:#EEF2F6;padding:0 3px;border-radius:3px;font-size:8.8pt}
+.box{background:#F4F7FA;border:1px solid #E3E8EE;border-left:3px solid #24C7AD;padding:5px 8px;border-radius:4px;margin:5px 0}
+.warn{border-left-color:#f59e0b}.cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+footer{margin-top:6px;color:#64748B;font-size:8pt;border-top:1px solid #E3E8EE;padding-top:4px}
+</style></head><body>
+<header><img src="../../assets/brand/ENFORIX_Logo.png"><div><h1>ENFORIX - Installation and Audit Guide</h1><p>Evaluation build 0.1.0 · Enforce. Protect. Comply. · Ametecs India Private Limited</p></div></header>
+<div class="box warn"><b>Before you start:</b> Windows 11 or Windows 10 22H2, 64-bit, <b>Pro / Enterprise / Education</b>. You need a Windows administrator account. Install on <b>one PC first</b> and check it, then the rest. ENFORIX starts in <b>Audit mode: nothing is blocked</b>. This evaluation licence is valid until <b>12 Dec 2026, 11:59 PM IST</b>. After that date protection stays as configured; nothing is locked.</div>
+<h2>1. Install (about 2 minutes per PC)</h2>
+<ol><li>Copy <code>ENFORIX-Client-0.1.0.zip</code> to the PC. Right-click it, choose <b>Extract All</b>, and extract it to <code>C:\ENFORIX-Setup</code>.</li>
+<li>Click <b>Start</b>, type <b>PowerShell</b>, right-click <b>Windows PowerShell</b> and choose <b>Run as administrator</b>.</li>
+<li>Type these two lines, pressing Enter after each:<br><code>cd C:\ENFORIX-Setup</code><br><code>Set-ExecutionPolicy -Scope Process Bypass -Force; .\install.ps1</code></li>
+<li>Wait for <b>"ENFORIX installed."</b> On some Windows 10 PCs the installer first downloads the Microsoft WebView2 component, which needs internet.</li></ol>
+<h2>2. Set up with the wizard</h2>
+<ol><li>Click <b>Start</b>, find <b>ENFORIX</b>, right-click it and choose <b>Run as administrator</b>. If Windows shows "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>. This happens because the evaluation files are not code-signed yet.</li>
+<li>Follow the 20 steps: accept the terms, review compatibility, confirm the licence shows <b>ENFORIX Evaluation</b>.</li>
+<li><b>Organisation and PC details:</b> type the organisation name <b>exactly the same way on every PC</b>, then the branch, asset tag, assigned user, employee ID, department, email and reporting manager.</li>
+<li>Choose a template, for example <b>Banking Recovery Agency</b>. Keep <b>Audit</b> mode. Tick the websites (such as SmartDCM, Gmail, bank sites) and devices (such as printers) the business needs.</li>
+<li>Review the preview, click <b>Back up, apply and verify</b>, then <b>Generate report</b>. The files are saved to <code>Documents\ENFORIX</code>.</li></ol>
+<div class="cols"><div>
+<h2>3. Reports for the auditor</h2>
+<ul><li><b>.pdf</b>: the branded endpoint assessment to show or print.</li>
+<li><b>.enfxevidence</b>: the signed original. Keep it, because it proves the PDF has not been edited.</li>
+<li><b>Several PCs:</b> copy every PC's <code>.enfxevidence</code> into one folder, for example <code>C:\Audit</code>, on one PC. In PowerShell run:<br><code>& "C:\Program Files\ENFORIX\enforix-consolidator.exe" -in C:\Audit</code><br>This creates <code>enforix-consolidated.pdf</code> and <code>.csv</code> in the same folder.</li>
+<li>A new report at any time: <b>Audit Reports, Generate report</b>, or run <code>enforixctl report -out C:\Audit</code>.</li></ul>
+</div><div>
+<h2>4. If something goes wrong</h2>
+<ul><li><b>Window does not open:</b> use the command-line tool in an administrator PowerShell, then run <code>report</code>:<br><code>cd "C:\Program Files\ENFORIX"</code><br><code>.\enforixctl status</code><br><code>.\enforixctl org -name "Company" -branch "Branch" -asset "TAG-01"</code><br><code>.\enforixctl asset -assigned_user "Name" -employee_id "E1" -department "Dept"</code><br><code>.\enforixctl report -out C:\Audit</code></li>
+<li><b>Something important is blocked</b> (only possible after switching to Enforce mode): open <b>Settings, Emergency recovery</b>, or run <code>.\enforixctl recovery enter -reason "why"</code>. This removes all ENFORIX restrictions at once.</li>
+<li><b>Uninstall:</b> in an administrator PowerShell, run <code>cd C:\ENFORIX-Setup; .\uninstall.ps1</code>. ENFORIX removes its own settings first, then itself.</li></ul>
+</div></div>
+<div class="box">ENFORIX has no screenshots, screen recording, keylogging, webcam or microphone capture, or browsing-history collection. Assessment data and PC details stay on the PC and in the reports you choose to share.</div>
+<footer>Support: Ametecs India Private Limited · enforix.in · Every PC has an Installation ID (ENFX-XXXX-XXXX-XXXX-XXXX), shown in the app sidebar and printed on every report.</footer>
+</body></html>

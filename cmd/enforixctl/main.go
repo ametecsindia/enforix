@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"enforix.in/enforix/pkg/agent"
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/sign"
 )
@@ -102,12 +103,10 @@ func main() {
 		fs := flag.NewFlagSet("report", flag.ExitOnError)
 		out := fs.String("out", ".", "output directory")
 		fs.Parse(args)
-		var r struct {
-			ReportID           string
-			PDF, CSV, Evidence []byte
-			SHA256             string
+		var r agent.ReportFiles
+		if err := json.Unmarshal(do("report.generate", nil), &r); err != nil || r.ReportID == "" {
+			fail("unexpected report response from the ENFORIX service")
 		}
-		json.Unmarshal(do("report.generate", nil), &r)
 		write(filepath.Join(*out, r.ReportID+".pdf"), r.PDF)
 		write(filepath.Join(*out, r.ReportID+".csv"), r.CSV)
 		write(filepath.Join(*out, r.ReportID+".enfxevidence"), r.Evidence)

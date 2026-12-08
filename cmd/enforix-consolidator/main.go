@@ -25,9 +25,12 @@ func main() {
 	inv := flag.String("inventory", "", "optional CSV of expected endpoints (asset_id,computer,endpoint_id)")
 	org := flag.String("org", "", "organisation name as licensed (default: from the first valid file)")
 	maxAge := flag.Int("max-age-days", 30, "assessments older than this are STALE")
-	out := flag.String("out", "enforix-consolidated", "output file prefix (.pdf and .csv)")
+	out := flag.String("out", "", "output file prefix (.pdf and .csv); default: enforix-consolidated in the -in folder")
 	keys := flag.String("issuer-keys", "", "override Ametecs licence public keys (PEM)")
 	flag.Parse()
+	if *out == "" {
+		*out = filepath.Join(*in, "enforix-consolidated")
+	}
 
 	kb := issuerKeys
 	if *keys != "" {
