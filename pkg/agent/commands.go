@@ -104,7 +104,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		p, pv, _ := a.Engine.Current()
 		ls := a.LicenceStatus()
 		out := map[string]any{"version": a.cfg.Version, "caller": c.User, "role": c.Role.String(), "licence_state": ls.State,
-			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "device_key": devkey.Kind}
+			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
 		if p != nil {
 			out["policy"] = map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "mode": p.Mode, "applied_at": pv.CreatedAt}
 			var vr []evidence.ControlResult
@@ -324,7 +324,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		br, _ := a.Store.Get("org.branch")
 		as, _ := a.Store.Get("org.asset_id")
 		eula, _ := a.Store.Get("setup.eula_accepted_by")
-		return map[string]any{"completed_at": v, "organisation": org, "branch": br, "asset_id": as, "eula_accepted_by": eula, "endpoint_id": a.EndpointID()}, nil
+		return map[string]any{"completed_at": v, "organisation": org, "branch": br, "asset_id": as, "eula_accepted_by": eula, "endpoint_id": a.EndpointID(), "installation_id": sign.InstallationID(a.EndpointID())}, nil
 	})
 	d.Register("setup.accept_terms", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		a.Store.Set("setup.eula_accepted_by", c.User+" at "+a.now().Format(time.RFC3339))
@@ -432,6 +432,35 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		}
 		a.logAdmin(c, "org.updated", "ok", map[string]any{"organisation": x.Organisation, "branch": x.Branch, "asset_id": x.AssetID})
 		return "saved", nil
+	})
+	d.Register("asset.get", A, func(ipc.Caller, json.RawMessage) (any, error) {
+		var x evidence.Asset
+		if v, _ := a.Store.Get("org.asset"); v != "" {
+			json.Unmarshal([]byte(v), &x)
+		}
+		return x, nil
+	})
+	d.Register("asset.set", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[evidence.Asset](raw)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range []string{x.AssignedUser, x.EmployeeID, x.Designation, x.Department, x.Location, x.Email, x.Phone, x.Manager, x.ManagerEmail, x.Remarks} {
+			if len(v) > 300 {
+				return nil, errors.New("value too long (300 characters maximum)")
+			}
+		}
+		for _, e := range []string{x.Email, x.ManagerEmail} {
+			if e != "" && !strings.Contains(e, "@") {
+				return nil, fmt.Errorf("%q is not an email address", e)
+			}
+		}
+		b, _ := json.Marshal(x)
+		if err := a.Store.Set("org.asset", string(b)); err != nil {
+			return nil, err
+		}
+		a.logAdmin(c, "asset.updated", "ok", map[string]any{"assigned_user": x.AssignedUser, "employee_id": x.EmployeeID})
+		return x, nil
 	})
 	return d
 }

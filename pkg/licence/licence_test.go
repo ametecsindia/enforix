@@ -77,3 +77,22 @@ func TestDeviceRequestIdentity(t *testing.T) {
 		t.Fatal("tampered request accepted")
 	}
 }
+
+func TestUnboundEvaluation(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	kr := sign.Keyring{sign.KeyID(priv.Public()): priv.Public()}
+	now := time.Now()
+	dev, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	mk := func(trial, offline bool, days int) *sign.Envelope {
+		env, _ := sign.SignJSON(sign.TypeLicence, Licence{Product: "ENFORIX", Trial: trial, Offline: offline, ValidFrom: now.Add(-time.Hour), ValidUntil: now.Add(time.Duration(days) * 24 * time.Hour)}, priv, false)
+		return env
+	}
+	if s := Verify(mk(true, true, 3), kr, dev.Public(), now); s.State != StateActive && s.State != StateExpiringSoon {
+		t.Fatalf("3-day offline evaluation must be accepted on any PC: %+v", s)
+	}
+	for _, env := range []*sign.Envelope{mk(false, true, 3), mk(true, false, 3), mk(true, true, 40)} {
+		if s := Verify(env, kr, dev.Public(), now); s.State != StateInvalid {
+			t.Fatalf("unbound non-evaluation licence accepted: %+v", s)
+		}
+	}
+}

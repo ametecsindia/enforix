@@ -73,6 +73,31 @@ func Fingerprint(pub crypto.PublicKey) string {
 	return hex.EncodeToString(h[:])
 }
 
+// InstallationID is the human-readable form of an endpoint fingerprint
+// (64 hex chars): ENFX-XXXX-XXXX-XXXX-XXXX, Crockford-style base32 of the
+// first 10 bytes. Stable for the life of the device key.
+func InstallationID(fp string) string {
+	b, err := hex.DecodeString(fp)
+	if err != nil || len(b) < 10 {
+		return ""
+	}
+	const alpha = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	var bits uint64
+	var n uint
+	out := []byte("ENFX")
+	for _, x := range b[:10] {
+		bits, n = bits<<8|uint64(x), n+8
+		for n >= 5 {
+			if (len(out)-4)%5 == 0 {
+				out = append(out, '-')
+			}
+			out = append(out, alpha[(bits>>(n-5))&31])
+			n -= 5
+		}
+	}
+	return string(out)
+}
+
 // Sign signs payload with an Ed25519 or ECDSA private key.
 func Sign(typ string, payload []byte, key crypto.Signer, embedPub bool) (*Envelope, error) {
 	env := &Envelope{Type: typ, Payload: payload, KeyID: KeyID(key.Public())}

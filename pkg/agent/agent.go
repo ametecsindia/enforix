@@ -198,8 +198,17 @@ func (a *Agent) autoProvision(ctx context.Context) error {
 	}
 	var p struct {
 		ActivationCode string `json:"activation_code"`
+		sign.Envelope
 	}
-	if json.Unmarshal(b, &p) != nil || p.ActivationCode == "" {
+	if json.Unmarshal(b, &p) == nil && p.ActivationCode == "" && len(p.Payload) > 0 {
+		// a signed licence file shipped with the installer (offline evaluation)
+		if _, err := a.storeLicence(&p.Envelope, "installer", "imported"); err != nil {
+			a.Store.Append(store.Event{Kind: "admin", Type: "licence.provision_refused", Actor: "installer", Outcome: "invalid", Detail: map[string]any{"message": err.Error()}})
+			return os.Rename(a.provisionFile(), a.provisionFile()+".refused")
+		}
+		return os.Remove(a.provisionFile())
+	}
+	if p.ActivationCode == "" {
 		return os.Rename(a.provisionFile(), a.provisionFile()+".invalid")
 	}
 	env, err := a.activationRequest(p.ActivationCode, false)
@@ -265,14 +274,19 @@ var baseLimitations = []string{
 func (a *Agent) BuildReport(ctx context.Context) (*evidence.Report, error) {
 	now := a.now()
 	org, _ := a.Store.Get("org.name")
-	if s := a.LicenceStatus(); s.Licence != nil {
-		org = s.Licence.CustomerName // licence is authoritative
+	if s := a.LicenceStatus(); s.Licence != nil && s.Licence.DeviceFingerprint != "" {
+		org = s.Licence.CustomerName // a customer licence is authoritative (evaluation licences are not customer-specific)
 	}
 	branch, _ := a.Store.Get("org.branch")
 	asset, _ := a.Store.Get("org.asset_id")
 	host, _ := os.Hostname()
+	var assetInfo *evidence.Asset
+	if v, _ := a.Store.Get("org.asset"); v != "" {
+		assetInfo = &evidence.Asset{}
+		json.Unmarshal([]byte(v), assetInfo)
+	}
 	r := &evidence.Report{ReportID: evidence.NewReportID(now, a.EndpointID()), Kind: "endpoint-assessment", GeneratedAt: now,
-		Endpoint:    evidence.Endpoint{EndpointID: a.EndpointID(), Organisation: org, Branch: branch, AssetID: asset, Computer: host, OS: osVersion(a), AppVersion: a.cfg.Version},
+		Endpoint:    evidence.Endpoint{EndpointID: a.EndpointID(), InstallID: sign.InstallationID(a.EndpointID()), Organisation: org, Branch: branch, AssetID: asset, Computer: host, OS: osVersion(a), AppVersion: a.cfg.Version, Asset: assetInfo},
 		Limitations: append([]string{}, baseLimitations...)}
 	p, _, err := a.Engine.Current()
 	if err != nil {

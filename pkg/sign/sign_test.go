@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +65,15 @@ func TestPEMRoundTrip(t *testing.T) {
 	pubs, err := ParsePublicPEMs(append(p1, p2...))
 	if err != nil || len(pubs) != 2 {
 		t.Fatal("multi-PEM parse", err)
+	}
+}
+
+func TestInstallationID(t *testing.T) {
+	id := InstallationID(strings.Repeat("ab", 32))
+	if len(id) != 24 || !strings.HasPrefix(id, "ENFX-") || strings.Count(id, "-") != 4 || id != InstallationID(strings.Repeat("ab", 32)) {
+		t.Fatal(id)
+	}
+	if InstallationID("zz") != "" {
+		t.Fatal("bad input must give empty id")
 	}
 }

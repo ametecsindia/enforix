@@ -34,7 +34,7 @@ const NAV = [
   ['Protection', [['overview', 'Overview', '◉'], ['device', 'Device Control', '⌁'], ['application', 'Application Control', '▣'], ['web', 'Web & Internet Control', '◎'], ['media', 'Media Control', '▶'], ['data', 'Data Protection', '⛨'], ['network', 'Network Security', '⇄'], ['system', 'System Security', '⚙']]],
   ['Policy', [['policies', 'Security Policies', '☰'], ['approved', 'Approved Exceptions', '✓'], ['temporary', 'Temporary Exceptions', '⏱'], ['importexport', 'Policy Import & Export', '⇅']]],
   ['Evidence', [['events', 'Security Events', '⚑'], ['auditlog', 'Audit Logs', '≣'], ['reports', 'Audit Reports', '⎙'], ['hardware', 'Hardware Inventory', '▤'], ['software', 'Software Inventory', '▦']]],
-  ['ENFORIX', [['licence', 'Licence Management', '⚿'], ['updates', 'Software Updates', '⟳'], ['settings', 'Settings', '⚙'], ['help', 'Help & Support', '?'], ['about', 'About ENFORIX', 'ⓘ']]],
+  ['ENFORIX', [['pcdetails', 'PC Details', '☺'], ['licence', 'Licence Management', '⚿'], ['updates', 'Software Updates', '⟳'], ['settings', 'Settings', '⚙'], ['help', 'Help & Support', '?'], ['about', 'About ENFORIX', 'ⓘ']]],
 ];
 const EMPLOYEE_PAGES = ['overview', 'help', 'about'];
 
@@ -43,7 +43,7 @@ function renderNav() {
   $('nav').innerHTML = NAV.map(([g, items]) => `<h6>${g}</h6>` + items.filter(([id]) => isAuditor() || EMPLOYEE_PAGES.includes(id))
     .map(([id, label, ic]) => `<a href="#${id}" class="${id === page ? 'on' : ''}"><i>${ic}</i>${label}</a>`).join('')).join('');
   const st = S.status || {};
-  $('.who').innerHTML = `<b>${esc(st.caller || '')}</b><br>${esc(S.role)}${isAdmin() ? '' : ` · <a href="#" id="elev" style="color:var(--teal)">Run as administrator</a>`}`;
+  $('.who').innerHTML = `<b>${esc(st.caller || '')}</b><br>${esc(S.role)}<br><span class="mono" style="color:#8aa0b6">${esc(st.installation_id || '')}</span>${isAdmin() ? '' : ` · <a href="#" id="elev" style="color:var(--teal)">Run as administrator</a>`}`;
   const el = $('#elev'); if (el) el.onclick = (e) => { e.preventDefault(); if (window.elevate) window.elevate(); else toast('Restart ENFORIX with "Run as administrator".'); };
 }
 
@@ -305,8 +305,21 @@ PAGES.settings = async () => {
 PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p></div>
   <div class="card"><h3>Something important is blocked?</h3><ol class="clean"><li>An administrator can add a temporary exception (Temporary Exceptions).</li><li>Or roll back to the previous policy (Security Policies).</li><li>In an emergency, use Settings → Emergency recovery.</li></ol></div></div></div>`;
 PAGES.about = async () => head('About ENFORIX', '') + `<div class="wrap"><div class="card" style="text-align:center"><img src="${window.ENFX_LOGO}" style="height:150px"><h2 style="color:var(--navy);margin:8px 0 2px">Enforce. Protect. Comply.</h2>
-  <p class="muted">Version ${esc(S.status.version)} · © Ametecs India Private Limited · enforix.in</p>
+  <p class="muted">Version ${esc(S.status.version)} · © Ametecs India Private Limited · enforix.in</p><p>Installation ID: <b class="mono" style="font-size:14px">${esc(S.status.installation_id)}</b></p>
   <p>Built for India. Designed for Secure Business.</p><div class="note" style="text-align:left">No server. No screenshots. No surveillance. ENFORIX contains no screenshot, screen-recording, keylogging, webcam/microphone capture, browsing-history or productivity-tracking functions. ENFORIX complements your antivirus; it does not replace it. Reports are evidence, not regulatory certification.</div></div></div>`;
+
+// Asset details: typed by an administrator, never collected automatically.
+const ASSET_FIELDS = [['assigned_user', 'Assigned user (full name)'], ['employee_id', 'Employee ID'], ['designation', 'Designation'], ['department', 'Department'],
+  ['location', 'Location / branch'], ['email', 'User email'], ['phone', 'User phone'], ['manager', 'Reporting manager'], ['manager_email', 'Manager email'], ['remarks', 'Remarks']];
+const assetForm = (a, ro) => `<div class="grid g2">${ASSET_FIELDS.map(([k, l]) => `<div><label>${l}</label><input data-asset="${k}" style="width:100%" value="${esc(a[k] || '')}" ${ro ? 'disabled' : ''} maxlength="300"></div>`).join('')}</div>`;
+const readAsset = () => { const o = {}; document.querySelectorAll('[data-asset]').forEach((i) => { const v = i.value.trim(); if (v) o[i.dataset.asset] = v; }); return o; };
+PAGES.pcdetails = async () => { const a = await api('asset.get'); const s = await api('setup.state');
+  return head('PC Details', 'Who this computer is assigned to. Printed on audit reports.') + `<div class="wrap"><div class="card">
+    <h3>Asset identification <span class="mono">Installation ID: ${esc(s.installation_id)}</span></h3><div class="grid g2"><div><label>Organisation</label><input id="org" style="width:100%" value="${esc(s.organisation)}" ${isAdmin() ? '' : 'disabled'}></div><div><label>Asset tag / ID</label><input id="asset" style="width:100%" value="${esc(s.asset_id)}" ${isAdmin() ? '' : 'disabled'}></div></div>
+    <input id="branch" type="hidden" value="${esc(s.branch)}">
+    <h3 style="margin-top:18px">Assigned to</h3>${assetForm(a, !isAdmin())}
+    ${isAdmin() ? '<div class="row" style="margin-top:14px"><button class="p" id="saveasset">Save</button></div>' : ''}
+    <div class="note">Entered by an administrator and stored only on this PC and in the audit reports you generate. ENFORIX does not collect these details automatically or send them anywhere.</div></div></div>`; };
 
 // ---------------------------------------------------------------- actions
 async function applyPolicyEdit(mut, title) {
@@ -361,6 +374,7 @@ function bind(page) {
   on('licimp', async () => { const f = $('#licfile').files[0]; if (!f) throw new Error('Choose the licence file'); let j = JSON.parse(await f.text()); if (j.licence) j = j.licence; const l = await api('licence.import', j); toast('Licence ' + l.state); route(); });
   on('licref', async () => { const l = await api('licence.refresh'); toast('Licence ' + l.state); route(); });
   on('licrel', async () => { if (!confirm('Release this licence? Protection continues, but this PC will be unlicensed.')) return; const r = await api('licence.release'); await saveFiles([['enforix-release-receipt.json', btoa(JSON.stringify(r.receipt))]]); toast(r.submitted_online ? 'Released' : 'Receipt saved — upload it in the portal'); route(); });
+  on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value }); toast('Saved'); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('recexit', async () => { await api('recovery.exit'); await refreshStatus(); route(); });

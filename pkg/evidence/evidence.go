@@ -41,12 +41,44 @@ type ControlResult struct {
 
 type Endpoint struct {
 	EndpointID   string `json:"endpoint_id"` // device key fingerprint
+	InstallID    string `json:"installation_id,omitempty"`
 	Organisation string `json:"organisation"`
 	Branch       string `json:"branch,omitempty"`
 	AssetID      string `json:"asset_id,omitempty"`
 	Computer     string `json:"computer"`
 	OS           string `json:"os"`
 	AppVersion   string `json:"app_version"`
+	Asset        *Asset `json:"asset,omitempty"`
+}
+
+// Asset is typed in by an administrator (never collected automatically) to
+// identify who the PC is assigned to. Stored only on the PC and in reports.
+type Asset struct {
+	AssignedUser string `json:"assigned_user,omitempty"`
+	EmployeeID   string `json:"employee_id,omitempty"`
+	Designation  string `json:"designation,omitempty"`
+	Department   string `json:"department,omitempty"`
+	Location     string `json:"location,omitempty"`
+	Email        string `json:"email,omitempty"`
+	Phone        string `json:"phone,omitempty"`
+	Manager      string `json:"manager,omitempty"`
+	ManagerEmail string `json:"manager_email,omitempty"`
+	Remarks      string `json:"remarks,omitempty"`
+}
+
+// Rows returns the filled fields as label/value pairs, in display order.
+func (a *Asset) Rows() [][2]string {
+	if a == nil {
+		return nil
+	}
+	var out [][2]string
+	for _, kv := range [][2]string{{"Assigned user", a.AssignedUser}, {"Employee ID", a.EmployeeID}, {"Designation", a.Designation}, {"Department", a.Department},
+		{"Location", a.Location}, {"Email", a.Email}, {"Phone", a.Phone}, {"Reporting manager", a.Manager}, {"Manager email", a.ManagerEmail}, {"Remarks", a.Remarks}} {
+		if kv[1] != "" {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 type ExceptionSummary struct {
@@ -108,11 +140,18 @@ func SignReport(r *Report, deviceKey crypto.Signer, licence *sign.Envelope) (*Pa
 // LicenceBinding is the subset of the licence payload the evidence verifier
 // needs; it avoids an import cycle with the licence package.
 type LicenceBinding struct {
-	DeviceFingerprint string `json:"device_fp"`
-	CustomerID        string `json:"customer_id"`
-	CustomerName      string `json:"customer_name"`
-	SubscriptionID    string `json:"subscription_id"`
+	DeviceFingerprint string    `json:"device_fp"`
+	CustomerID        string    `json:"customer_id"`
+	CustomerName      string    `json:"customer_name"`
+	SubscriptionID    string    `json:"subscription_id"`
+	Trial             bool      `json:"trial,omitempty"`
+	Offline           bool      `json:"offline,omitempty"`
+	ValidFrom         time.Time `json:"valid_from"`
+	ValidUntil        time.Time `json:"valid_until"`
 }
+
+// Evaluation reports an unbound offline trial licence (see licence.Verify).
+func (b *LicenceBinding) Evaluation() bool { return b != nil && b.DeviceFingerprint == "" }
 
 type Verified struct {
 	Report       Report
@@ -154,7 +193,15 @@ func Verify(p *Package, issuerKeys sign.Keyring) (*Verified, error) {
 		v.LicenceError = "licence payload: " + err.Error()
 		return v, nil
 	}
-	if b.DeviceFingerprint != v.Fingerprint {
+	switch {
+	case b.DeviceFingerprint == "":
+		// evaluation licence: valid only as a short offline trial covering the assessment time
+		at := v.Report.GeneratedAt
+		if !b.Trial || !b.Offline || b.ValidUntil.Sub(b.ValidFrom) > 31*24*time.Hour || at.Before(b.ValidFrom) || at.After(b.ValidUntil) {
+			v.LicenceError = "evaluation licence not valid for this assessment date"
+			return v, nil
+		}
+	case b.DeviceFingerprint != v.Fingerprint:
 		v.LicenceError = "licence is bound to a different device"
 		return v, nil
 	}

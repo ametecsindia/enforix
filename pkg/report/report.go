@@ -212,8 +212,12 @@ func EndpointPDF(r *evidence.Report, keyID, docHash string, w io.Writer) error {
 		{"Organisation", e.Organisation}, {"Branch", dash(e.Branch)}, {"Asset ID", dash(e.AssetID)}, {"Computer", e.Computer},
 		{"Operating system", e.OS}, {"ENFORIX version", e.AppVersion},
 		{"Policy", fmt.Sprintf("%s v%s (%s mode)", r.PolicyName, r.PolicyVersion, r.PolicyMode)},
-		{"Assessment time", IST(r.GeneratedAt)}, {"Report ID", r.ReportID}, {"Endpoint identity", e.EndpointID[:16] + "..."},
+		{"Assessment time", IST(r.GeneratedAt)}, {"Report ID", r.ReportID}, {"Installation ID", dash(e.InstallID)}, {"Endpoint identity", e.EndpointID[:16] + "..."},
 	})
+	if rows := e.Asset.Rows(); len(rows) > 0 {
+		d.H("Assigned to")
+		d.KV(rows)
+	}
 	d.H("Summary")
 	d.Summary(r.Summary())
 	d.Para("PASS is only reported where the control was observed working or read from current Windows state. A configured but untested restriction is NOT VERIFIED. Controls this build cannot enforce are UNSUPPORTED.")

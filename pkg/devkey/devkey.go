@@ -12,6 +12,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -24,6 +25,9 @@ import (
 func LoadOrCreate(path string) (crypto.Signer, error) {
 	if _, err := os.Stat(path + ".tpm"); err == nil {
 		k, err := tpmOpen(false)
+		if err == nil {
+			err = selfTest(k)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("device key is in the TPM but cannot be opened (TPM cleared or replaced?): %w", err)
 		}
@@ -31,7 +35,7 @@ func LoadOrCreate(path string) (crypto.Signer, error) {
 		return k, nil
 	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		if k, err := tpmOpen(true); err == nil {
+		if k, err := tpmOpen(true); err == nil && selfTest(k) == nil {
 			if err := os.WriteFile(path+".tpm", []byte(tpmKeyName+"\n"), 0600); err != nil {
 				return nil, err
 			}
@@ -68,4 +72,19 @@ func LoadOrCreate(path string) (crypto.Signer, error) {
 		return nil, err
 	}
 	return k, os.Rename(tmp, path)
+}
+
+// selfTest signs and verifies a probe so a TPM that creates keys but cannot
+// sign is never adopted as the device identity.
+func selfTest(k crypto.Signer) error {
+	h := sha256.Sum256([]byte("ENFORIX device key self-test"))
+	sig, err := k.Sign(rand.Reader, h[:], crypto.SHA256)
+	if err != nil {
+		return err
+	}
+	pub, ok := k.Public().(*ecdsa.PublicKey)
+	if !ok || !ecdsa.VerifyASN1(pub, h[:], sig) {
+		return errors.New("device key self-test failed")
+	}
+	return nil
 }

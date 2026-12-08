@@ -8,8 +8,12 @@
 package main
 
 import (
+	"encoding/json"
+	"time"
+
 	"crypto/ed25519"
 	"crypto/rand"
+	"enforix.in/enforix/pkg/licence"
 	"flag"
 	"fmt"
 	"os"
@@ -19,6 +23,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "eval" {
+		evalLicence(os.Args[2:])
+		return
+	}
 	if len(os.Args) < 2 || os.Args[1] != "gen" {
 		fmt.Fprintln(os.Stderr, "usage: enfx-keytool gen -purpose licence|template|update -out FILE")
 		os.Exit(2)
@@ -50,3 +58,42 @@ func main() {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// evalLicence signs an offline evaluation licence: not bound to a PC, trial
+// only, at most 31 days, fixed end date. Shipped as enforix-licence.json.
+func evalLicence(args []string) {
+	fs := flag.NewFlagSet("eval", flag.ExitOnError)
+	keyFile := fs.String("key", "", "licence signing private key")
+	name := fs.String("customer", "ENFORIX Evaluation", "")
+	from := fs.String("from", "", "start, RFC3339")
+	until := fs.String("until", "", "end, RFC3339")
+	out := fs.String("out", "enforix-licence.json", "")
+	fs.Parse(args)
+	k, err := os.ReadFile(*keyFile)
+	must(err)
+	signer, err := sign.ParsePrivatePEM(k)
+	must(err)
+	f, err := time.Parse(time.RFC3339, *from)
+	must(err)
+	u, err := time.Parse(time.RFC3339, *until)
+	must(err)
+	if !u.After(f) || u.Sub(f) > licence.MaxEvaluation {
+		must(fmt.Errorf("evaluation period must be positive and at most 31 days"))
+	}
+	id := make([]byte, 8)
+	rand.Read(id)
+	l := licence.Licence{LicenceID: fmt.Sprintf("eval_%x", id), SubscriptionID: "evaluation", CustomerID: "evaluation", CustomerName: *name,
+		Product: "ENFORIX", Trial: true, Offline: true, IssuedAt: time.Now().UTC(), ValidFrom: f, ValidUntil: u, RefreshAfter: u}
+	env, err := sign.SignJSON(sign.TypeLicence, l, signer, false)
+	must(err)
+	b, _ := json.MarshalIndent(env, "", "  ")
+	must(os.WriteFile(*out, b, 0644))
+	fmt.Printf("evaluation licence %s valid %s to %s, key %s -> %s\n", l.LicenceID, f, u, env.KeyID, *out)
+}
+
+func must(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

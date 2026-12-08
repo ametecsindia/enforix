@@ -59,6 +59,7 @@ type Endpoint struct {
 	Computer   string                  `json:"computer,omitempty"`
 	AssetID    string                  `json:"asset_id,omitempty"`
 	Branch     string                  `json:"branch,omitempty"`
+	Asset      *evidence.Asset         `json:"asset,omitempty"`
 	ReportID   string                  `json:"report_id,omitempty"`
 	AssessedAt time.Time               `json:"assessed_at,omitempty"`
 	Policy     string                  `json:"policy,omitempty"`
@@ -107,15 +108,18 @@ func Consolidate(in []Input, o Options) *Result {
 			continue
 		}
 		r := v.Report
-		ep := Endpoint{File: f.Name, EndpointID: v.Fingerprint, Computer: r.Endpoint.Computer, AssetID: r.Endpoint.AssetID, Branch: r.Endpoint.Branch,
-			ReportID: r.ReportID, AssessedAt: r.GeneratedAt, Policy: r.PolicyID + " v" + r.PolicyVersion, Counts: r.Summary()}
+		ep := Endpoint{File: f.Name, EndpointID: v.Fingerprint, Computer: r.Endpoint.Computer, AssetID: r.Endpoint.AssetID, Branch: r.Endpoint.Branch, Asset: r.Endpoint.Asset,
+			ReportID: r.ReportID, AssessedAt: r.GeneratedAt, Policy: policyLabel(r), Counts: r.Summary()}
+		if v.Binding.Evaluation() {
+			ep.Reason = "evaluation licence (trial)"
+		}
 		if o.Issuers != nil && !v.Licensed {
 			ep.State, ep.Reason = Unlicensed, v.LicenceError
 			res.Endpoints = append(res.Endpoints, ep)
 			continue
 		}
 		org := r.Endpoint.Organisation
-		if v.Binding != nil {
+		if v.Binding != nil && !v.Binding.Evaluation() {
 			org = v.Binding.CustomerName // licence is authoritative, the report field is self-declared
 		}
 		if res.Organisation == "" {
@@ -146,7 +150,7 @@ func Consolidate(in []Input, o Options) *Result {
 	if pol == "" {
 		c := map[string]int{}
 		for _, g := range current {
-			c[g.rep.PolicyID+" v"+g.rep.PolicyVersion]++
+			c[policyLabel(g.rep)]++
 		}
 		best := 0
 		for k, n := range c {
@@ -270,6 +274,16 @@ func (r *Result) PDF(w io.Writer) error {
 		if e.AssetID != "" {
 			name += " / " + e.AssetID
 		}
+		if e.Asset != nil && e.Asset.AssignedUser != "" {
+			name += " (" + e.Asset.AssignedUser
+			if e.Asset.EmployeeID != "" {
+				name += ", " + e.Asset.EmployeeID
+			}
+			if e.Asset.Department != "" {
+				name += ", " + e.Asset.Department
+			}
+			name += ")"
+		}
 		if name == "" {
 			name = e.File
 		}
@@ -316,12 +330,23 @@ func (r *Result) PDF(w io.Writer) error {
 
 func (r *Result) CSV(w io.Writer) error {
 	cw := csv.NewWriter(w)
-	cw.Write([]string{"state", "computer", "asset_id", "branch", "endpoint_id", "report_id", "assessed_at_ist", "policy", "pass", "fail", "review", "not_verified", "failed_controls", "reason", "file"})
+	cw.Write([]string{"state", "installation_id", "computer", "asset_id", "branch", "assigned_user", "employee_id", "designation", "department", "location", "email", "phone", "manager", "manager_email", "remarks", "endpoint_id", "report_id", "assessed_at_ist", "policy", "pass", "fail", "review", "not_verified", "failed_controls", "reason", "file"})
 	for _, e := range r.Endpoints {
-		cw.Write([]string{string(e.State), e.Computer, e.AssetID, e.Branch, e.EndpointID, e.ReportID, report.IST(e.AssessedAt), e.Policy,
+		as := e.Asset
+		if as == nil {
+			as = &evidence.Asset{}
+		}
+		cw.Write([]string{string(e.State), sign.InstallationID(e.EndpointID), e.Computer, e.AssetID, e.Branch, as.AssignedUser, as.EmployeeID, as.Designation, as.Department, as.Location, as.Email, as.Phone, as.Manager, as.ManagerEmail, as.Remarks, e.EndpointID, e.ReportID, report.IST(e.AssessedAt), e.Policy,
 			fmt.Sprint(e.Counts[evidence.Pass]), fmt.Sprint(e.Counts[evidence.Fail]), fmt.Sprint(e.Counts[evidence.Review]), fmt.Sprint(e.Counts[evidence.NotVerified]),
 			strings.Join(e.Fails, " "), e.Reason, e.File})
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+func policyLabel(r evidence.Report) string {
+	if r.PolicyID == "" {
+		return "no policy applied"
+	}
+	return r.PolicyID + " v" + r.PolicyVersion
 }

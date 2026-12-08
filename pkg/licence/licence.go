@@ -15,6 +15,9 @@ import (
 
 const TypeRefreshReq = "enforix.refresh-request.v1"
 
+// MaxEvaluation bounds an unbound offline evaluation licence.
+const MaxEvaluation = 31 * 24 * time.Hour
+
 // Licence is the payload of an Ametecs-signed, device-bound entitlement.
 type Licence struct {
 	LicenceID         string    `json:"licence_id"` // = activation id
@@ -73,6 +76,15 @@ func Verify(env *sign.Envelope, issuers sign.Keyring, device crypto.PublicKey, n
 	}
 	if l.Product != "ENFORIX" {
 		return Status{State: StateInvalid, Reason: "licence is for another product"}
+	}
+	if l.DeviceFingerprint == "" {
+		// Offline evaluation licence: not bound to one PC, so it is only
+		// accepted as a short, fixed-date trial (it can be copied, but it
+		// expires on the date Ametecs signed into it).
+		if !l.Trial || !l.Offline || l.ValidUntil.Sub(l.ValidFrom) > MaxEvaluation {
+			return Status{State: StateInvalid, Reason: "unbound licence must be an offline trial of at most 31 days"}
+		}
+		return Classify(&l, now)
 	}
 	if device != nil && l.DeviceFingerprint != sign.Fingerprint(device) {
 		return Status{State: StateInvalid, Reason: "licence is bound to a different device"}

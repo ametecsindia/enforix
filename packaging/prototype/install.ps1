@@ -4,6 +4,7 @@
 # is blocked until an administrator applies a policy in the ENFORIX app.
 $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
+Get-ChildItem $src -File | Unblock-File -ErrorAction SilentlyContinue   # remove the downloaded-file mark
 $dst = Join-Path $env:ProgramFiles 'ENFORIX'
 
 $os = Get-CimInstance Win32_OperatingSystem
@@ -36,6 +37,7 @@ if (-not (Test-WebView2)) {
   if (-not (Test-WebView2)) { Write-Warning 'WebView2 Runtime still not detected; the ENFORIX window may not open until it is installed.' }
 }
 
+Get-Process enforix-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
 if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { Stop-Service ENFORIXService -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory $dst -Force | Out-Null
 Copy-Item (Join-Path $src 'enforix-service.exe'), (Join-Path $src 'enforixctl.exe'), (Join-Path $src 'enforix-desktop.exe'), (Join-Path $src 'enforix-consolidator.exe') $dst -Force
@@ -48,14 +50,18 @@ sc.exe failure ENFORIXService reset= 86400 actions= restart/5000/restart/30000/r
 sc.exe sdset ENFORIXService "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" | Out-Null
 if (-not [Diagnostics.EventLog]::SourceExists('ENFORIXService')) { New-EventLog -LogName Application -Source ENFORIXService }
 if (-not (Get-LocalGroup -Name 'ENFORIX Auditors' -ErrorAction SilentlyContinue)) { New-LocalGroup -Name 'ENFORIX Auditors' -Description 'Read-only access to ENFORIX evidence' | Out-Null }
-# Downloads from the customer portal include enforix-trial.json (that download's
-# trial activation code). The service activates it on first start: 3-day trial by default.
-$trial = Join-Path $src 'enforix-trial.json'
-if (Test-Path $trial) {
-  $data = Join-Path $env:ProgramData 'ENFORIX'
-  New-Item -ItemType Directory $data -Force | Out-Null
-  icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-  Copy-Item $trial (Join-Path $data 'provision.json') -Force  # ignored if this PC already has a licence
+# Licence shipped with this package: enforix-trial.json (portal download: trial
+# activation code) or enforix-licence.json (signed offline evaluation licence).
+# The service reads it once at first start; it is ignored if a licence exists.
+foreach ($f in 'enforix-licence.json', 'enforix-trial.json') {
+  $lic = Join-Path $src $f
+  if (Test-Path $lic) {
+    $data = Join-Path $env:ProgramData 'ENFORIX'
+    New-Item -ItemType Directory $data -Force | Out-Null
+    icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    Copy-Item $lic (Join-Path $data 'provision.json') -Force
+    break
+  }
 }
 Start-Service ENFORIXService
 
@@ -63,4 +69,7 @@ $lnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\ENFORIX
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $s.TargetPath = "$dst\enforix-desktop.exe"; $s.WorkingDirectory = $dst; $s.Description = 'ENFORIX'; $s.Save()
 
+Start-Sleep -Seconds 3
+if ((Get-Service ENFORIXService).Status -ne 'Running') { throw 'The ENFORIX service did not start. See Event Viewer > Windows Logs > Application (source ENFORIXService).' }
+& "$dst\enforixctl.exe" status
 Write-Host "ENFORIX installed. Open 'ENFORIX' from the Start menu; right-click > Run as administrator for the setup wizard."

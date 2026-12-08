@@ -30,6 +30,9 @@ const usage = `ENFORIX by AMETECS - enforixctl
   verify                                   re-verify enforcement and log integrity
   report   [-out DIR]                      endpoint assessment: PDF, CSV and signed .enfxevidence
   org      -name N [-branch B] [-asset A]
+  asset    [-assigned_user U] [-employee_id E] [-designation D] [-department D] [-location L]
+           [-email E] [-phone P] [-manager M] [-manager_email E] [-remarks R]   PC assignment details
+  assess                                   run the Windows security assessment now
   licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
   recovery enter -reason R | exit
 `
@@ -43,6 +46,26 @@ func main() {
 	switch os.Args[1] {
 	case "status":
 		show(do("status", nil))
+	case "assess":
+		show(do("posture.run", nil))
+	case "asset":
+		fs := flag.NewFlagSet("asset", flag.ExitOnError)
+		m := map[string]*string{}
+		for _, k := range []string{"assigned_user", "employee_id", "designation", "department", "location", "email", "phone", "manager", "manager_email", "remarks"} {
+			m[k] = fs.String(k, "", "")
+		}
+		fs.Parse(args)
+		if fs.NFlag() == 0 {
+			show(do("asset.get", nil))
+			return
+		}
+		out := map[string]string{}
+		for k, v := range m {
+			if *v != "" {
+				out[k] = *v
+			}
+		}
+		show(do("asset.set", out))
 	case "templates":
 		show(do("templates.list", nil))
 	case "preview":

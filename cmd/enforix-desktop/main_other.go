@@ -57,6 +57,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	go a.Run(context.Background()) // same background loop as the Windows service
 	caller := ipc.Caller{User: *user, Role: ipc.Role(*role)}
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -1,7 +1,9 @@
 # ENFORIX read-only posture collection. Runs as LocalSystem from the
-# ENFORIX service via stdin (no script file, no execution-policy change).
+# ENFORIX service via -EncodedCommand (no script file on disk).
 # It only reads; it never changes configuration.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $r = [ordered]@{ errors = @() }
 function Try-Get([string]$name, [scriptblock]$sb) {
   try { & $sb } catch { $script:r.errors += "${name}: $($_.Exception.Message)"; $null }
