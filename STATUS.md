@@ -109,6 +109,7 @@
 | 12 | Windows enforcement architecture + build/test | `docs/WINDOWS-BUILD-AND-TEST.md` |
 | 22–24 | Server deployment / backup / rollback | `deployment/DEPLOYMENT.md` (draft, not executed) |
 | 25 | Testing & QA report | `docs/TEST-REPORT.md` |
+| — | Milestone 1 report | `docs/MILESTONE-1-REPORT.md` |
 | 27 | Known limitations | `docs/KNOWN-LIMITATIONS.md` |
 | 7 | Regulatory mapping | NOT STARTED (ISO 27001:2022 Annex A refs only in templates) |
 | others | PRD, SRS, DB schema doc, user guides, SBOM, checklists | NOT STARTED |
