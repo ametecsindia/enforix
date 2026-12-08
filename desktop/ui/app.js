@@ -154,7 +154,7 @@ PAGES.overview = async () => {
     <div class="card kpi"><div class="v">${isAuditor() ? tot('PASS') : (counts.PASS || 0)}</div><div class="l">Verified controls (PASS)</div></div>
     <div class="card kpi"><div class="v">${isAuditor() ? tot('FAIL') : (counts.FAIL || 0)}</div><div class="l">Failed controls</div></div>
     <div class="card kpi"><div class="v">${isAuditor() ? tot('NOT VERIFIED') + tot('REVIEW') : (counts['NOT VERIFIED'] || 0) + (counts.REVIEW || 0)}</div><div class="l">Need review / not verified</div></div>
-    <div class="card kpi"><div class="v">${lic && lic.state !== 'not_activated' ? esc(lic.days_remaining) : '—'}</div><div class="l">Licence days remaining · ${esc(lic ? lic.state.replace(/_/g, ' ') : 'unknown')}</div></div>
+    <div class="card kpi"><div class="v">${lic && lic.state !== 'not_activated' ? esc(lic.days_remaining) : '—'}</div><div class="l">Licence days remaining · ${esc(lic ? lic.state.replace(/_/g, ' ') : 'unknown')}${lic && lic.licence && lic.licence.trial ? ' · free trial' : ''}</div></div>
   </div>
   ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Control verification <button id="reverify">Verify now</button></h3>
     ${cs.length ? `<table><tr><th>Control</th><th>Result</th><th>Detail</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}

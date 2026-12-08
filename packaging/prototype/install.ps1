@@ -48,6 +48,15 @@ sc.exe failure ENFORIXService reset= 86400 actions= restart/5000/restart/30000/r
 sc.exe sdset ENFORIXService "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" | Out-Null
 if (-not [Diagnostics.EventLog]::SourceExists('ENFORIXService')) { New-EventLog -LogName Application -Source ENFORIXService }
 if (-not (Get-LocalGroup -Name 'ENFORIX Auditors' -ErrorAction SilentlyContinue)) { New-LocalGroup -Name 'ENFORIX Auditors' -Description 'Read-only access to ENFORIX evidence' | Out-Null }
+# Downloads from the customer portal include enforix-trial.json (that download's
+# trial activation code). The service activates it on first start: 3-day trial by default.
+$trial = Join-Path $src 'enforix-trial.json'
+if (Test-Path $trial) {
+  $data = Join-Path $env:ProgramData 'ENFORIX'
+  New-Item -ItemType Directory $data -Force | Out-Null
+  icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+  Copy-Item $trial (Join-Path $data 'provision.json') -Force  # ignored if this PC already has a licence
+}
 Start-Service ENFORIXService
 
 $lnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\ENFORIX.lnk'

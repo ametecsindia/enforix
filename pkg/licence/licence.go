@@ -146,6 +146,9 @@ type ActivationRequest struct {
 	Nonce          string    `json:"nonce"`
 	CreatedAt      time.Time `json:"created_at"`
 	Offline        bool      `json:"offline,omitempty"`
+	// HardwareID is SHA-256 over the Windows MachineGuid; it survives
+	// reinstalls (unlike the device key) so a trial cannot be reset.
+	HardwareID string `json:"hardware_id,omitempty"`
 }
 
 type RefreshRequest struct {

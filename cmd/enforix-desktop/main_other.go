@@ -34,13 +34,14 @@ func main() {
 	facts := flag.String("posture", "", "JSON file with sample posture.Facts")
 	role := flag.Int("role", int(ipc.RoleAdmin), "0 employee, 1 auditor, 2 admin")
 	user := flag.String("user", `DEMO-PC\admin`, "")
+	hw := flag.String("hwid", "", "hashed hardware ID to send (testing trials)")
 	flag.Parse()
 
 	issuer, err := os.ReadFile(*keys)
 	if err != nil {
 		log.Fatal(err)
 	}
-	cfg := agent.Config{DataDir: *data, Version: "0.1.0-dev", IssuerKeysPEM: issuer, LicenceURL: *licURL, Reg: winreg.NewMem()}
+	cfg := agent.Config{DataDir: *data, Version: "0.1.0-dev", IssuerKeysPEM: issuer, LicenceURL: *licURL, Reg: winreg.NewMem(), HardwareID: func() string { return *hw }}
 	if *facts != "" {
 		cfg.CollectPosture = func(context.Context) (*posture.Facts, error) {
 			b, err := os.ReadFile(*facts)

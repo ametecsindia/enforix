@@ -53,3 +53,18 @@ Reminders at 30/15/7/3/1/0 days (computed client-side; email/portal notification
 ## Pricing
 
 Not in the desktop. GST computed in paise with intra-state CGST+SGST / inter-state IGST (`server/licensing/gst.go`). Rate (default 18%), HSN/SAC, supplier state and all prices are Central configuration to be confirmed by Ametecs accounts. Orders will store an immutable price snapshot (`subscriptions.price_snapshot`).
+
+
+## Identity used for licensing, and the portal trial (added 2026-12-08)
+
+| Identifier | What it is | Sent to Ametecs | Used for |
+|---|---|---|---|
+| Device key (endpoint ID) | ECDSA P-256 key pair generated on the PC at first start; private half DPAPI-protected (machine scope) in `C:\ProgramData\ENFORIX`, never leaves the PC. Endpoint ID = SHA-256 of the public key. | public key only | Binds every licence to one PC; signs activation, refresh, release, reports and policy packages. A copied licence file does not verify on another PC. |
+| Hardware ID | SHA-256 of `"ENFORIX-HWID-v1|"` + SMBIOS system UUID (from firmware, survives Windows reinstall); falls back to the Windows MachineGuid when firmware reports a placeholder UUID. | salted hash only, never the raw UUID | Trial anti-reset only: one trial per physical PC, across reinstalls and customer accounts. |
+| PC name, ENFORIX version, Windows version | as shown in Windows | yes | Shown to the customer in the portal device list. |
+
+No MAC address, disk serial, user name, IP-based fingerprint, or any personal data is used.
+
+Portal trial: every portal download carries a fresh code for the customer's single trial subscription (`enforix-trial.json` next to the installer). The service activates it on first start, without an administrator. Each PC's licence ends `trial.days` (default **3**, set in Central) after that PC's first trial activation; grace is 0. The organisation is capped at `trial.seats` PCs (default 10). One customer account per GSTIN (unique index). After the trial, normal expiry rules apply: the last approved policy stays enforced, nothing is unlocked or locked, and the customer can activate a paid code at any time.
+
+Known limits: a PC whose firmware has no real UUID falls back to MachineGuid, which a Windows reinstall changes; email-domain duplicate checks belong to the customer portal (not built yet); device keys are software keys until the TPM key provider lands (planned).

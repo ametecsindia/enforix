@@ -45,6 +45,7 @@ type Config struct {
 	CollectPosture func(context.Context) (*posture.Facts, error)
 	HTTP           *http.Client
 	Retention      time.Duration // log retention, default 365 days
+	HardwareID     func() string // hashed firmware/Machine ID, sent only for trial anti-reset
 }
 
 type Agent struct {
@@ -169,7 +170,55 @@ func (e *serverError) Error() string { return fmt.Sprintf("licence server: %s (%
 func (a *Agent) activationRequest(code string, offline bool) (*sign.Envelope, error) {
 	host, _ := os.Hostname()
 	return licence.SignActivation(licence.ActivationRequest{ActivationCode: strings.TrimSpace(code), DeviceName: host, AppVersion: a.cfg.Version,
-		OSVersion: osVersion(a), Nonce: nonce(), CreatedAt: time.Now().UTC(), Offline: offline}, a.key)
+		OSVersion: osVersion(a), Nonce: nonce(), CreatedAt: time.Now().UTC(), Offline: offline, HardwareID: a.hardwareID()}, a.key)
+}
+
+func (a *Agent) hardwareID() string {
+	if a.cfg.HardwareID == nil {
+		return ""
+	}
+	return a.cfg.HardwareID()
+}
+
+// ProvisionFile is written by the installer when the package was downloaded
+// from the customer portal; it carries that download's trial activation code.
+func (a *Agent) provisionFile() string { return filepath.Join(a.cfg.DataDir, "provision.json") }
+
+// autoProvision activates from the installer-supplied code once, without an
+// administrator, so a portal download starts its trial immediately. A
+// definitive refusal (code invalid, trial already used) is recorded and the
+// file is set aside; network errors are retried by Run's backoff.
+func (a *Agent) autoProvision(ctx context.Context) error {
+	if a.LicenceStatus().Licence != nil {
+		return nil
+	}
+	b, err := os.ReadFile(a.provisionFile())
+	if err != nil {
+		return nil
+	}
+	var p struct {
+		ActivationCode string `json:"activation_code"`
+	}
+	if json.Unmarshal(b, &p) != nil || p.ActivationCode == "" {
+		return os.Rename(a.provisionFile(), a.provisionFile()+".invalid")
+	}
+	env, err := a.activationRequest(p.ActivationCode, false)
+	if err != nil {
+		return err
+	}
+	lic, err := a.post(ctx, "/api/v1/activations", env)
+	var se *serverError
+	if errors.As(err, &se) && se.Status >= 400 && se.Status < 500 && se.Status != 429 && se.Code != "clock" {
+		a.Store.Append(store.Event{Kind: "admin", Type: "licence.provision_refused", Actor: "installer", Outcome: se.Code, Detail: map[string]any{"message": se.Msg}})
+		return os.Rename(a.provisionFile(), a.provisionFile()+".refused")
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := a.storeLicence(lic, "installer", "provisioned"); err != nil {
+		return err
+	}
+	return os.Remove(a.provisionFile())
 }
 
 func osVersion(a *Agent) string {
@@ -395,6 +444,9 @@ func (a *Agent) Run(ctx context.Context) {
 	nextCheckpoint := time.Now().Add(time.Hour)
 	nextPrune := time.Now().Add(10 * time.Minute)
 	nextLicence := time.Now().Add(time.Duration(mrand.Int64N(int64(30 * time.Minute))))
+	if _, err := os.Stat(a.provisionFile()); err == nil {
+		nextLicence = time.Now() // portal download: start the trial straight away
+	}
 	backoff := 15 * time.Minute
 	for {
 		now := time.Now()
@@ -414,7 +466,11 @@ func (a *Agent) Run(ctx context.Context) {
 			nextPrune = now.Add(24 * time.Hour)
 		}
 		if !now.Before(nextLicence) {
-			if err := a.RefreshLicence(ctx, false); err != nil {
+			err := a.autoProvision(ctx)
+			if err == nil {
+				err = a.RefreshLicence(ctx, false)
+			}
+			if err != nil {
 				nextLicence = now.Add(backoff + time.Duration(mrand.Int64N(int64(backoff))))
 				backoff = min(backoff*2, 24*time.Hour)
 			} else {

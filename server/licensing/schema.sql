@@ -73,3 +73,26 @@ CREATE TABLE IF NOT EXISTS audit_log (
 --   REVOKE UPDATE, DELETE ON audit_log FROM enforix_app;  (see deployment/)
 
 INSERT INTO schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
+
+-- Migration 0002: portal trials. Each customer has at most one trial
+-- subscription; every PC gets trial.days from its own first activation,
+-- once per hardware ID across all customers (reinstall does not reset it).
+CREATE TABLE IF NOT EXISTS settings (
+  key        text PRIMARY KEY,
+  value      jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO settings(key, value) VALUES ('trial', '{"days": 3, "seats": 10}') ON CONFLICT DO NOTHING;
+ALTER TABLE activations ADD COLUMN IF NOT EXISTS valid_until timestamptz;  -- per-device end (trials)
+ALTER TABLE activations ADD COLUMN IF NOT EXISTS hardware_id text;
+CREATE TABLE IF NOT EXISTS trials (
+  hardware_id text PRIMARY KEY CHECK (hardware_id ~ '^[0-9a-f]{64}$'),
+  customer_id text NOT NULL REFERENCES customers(id),
+  device_fp   text NOT NULL,
+  started_at  timestamptz NOT NULL,
+  ends_at     timestamptz NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_one_trial ON subscriptions(customer_id) WHERE trial;
+-- one customer account per legal entity (GSTIN), so a second account cannot claim a second trial
+CREATE UNIQUE INDEX IF NOT EXISTS customers_gstin_unique ON customers(gstin) WHERE gstin IS NOT NULL;
+INSERT INTO schema_migrations(version) VALUES (2) ON CONFLICT DO NOTHING;

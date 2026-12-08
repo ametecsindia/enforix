@@ -21,6 +21,7 @@ import (
 
 	"enforix.in/enforix/pkg/agent"
 	"enforix.in/enforix/pkg/engine"
+	"enforix.in/enforix/pkg/hwid"
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/posture"
 	"enforix.in/enforix/pkg/winreg"
@@ -66,7 +67,7 @@ func start(ctx context.Context, elog func(string)) error {
 	}
 	a, err := agent.New(agent.Config{DataDir: dir, Version: Version, IssuerKeysPEM: issuerKeys, LicenceURL: licenceURL, Reg: winreg.HKLM{},
 		Probes:         map[string]engine.Probe{"usb_storage": removableProbe, "sd_card": removableProbe},
-		CollectPosture: posture.Collect})
+		CollectPosture: posture.Collect, HardwareID: hwid.Get})
 	if err != nil {
 		return err
 	}

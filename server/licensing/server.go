@@ -18,6 +18,7 @@ import (
 	mrand "math/rand/v2"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -96,6 +97,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/renew", s.admin(s.handleRenew))
 	m.HandleFunc("POST /api/v1/admin/activations/{id}/revoke", s.admin(s.handleRevoke))
 	m.HandleFunc("GET /api/v1/admin/customers/{id}/summary", s.admin(s.handleSummary))
+	m.HandleFunc("POST /api/v1/admin/customers/{id}/trial", s.admin(s.handleCustomerTrial))
+	m.HandleFunc("PUT /api/v1/admin/settings/trial", s.admin(s.handleTrialSettings))
 	return secureHeaders(m)
 }
 
@@ -232,17 +235,24 @@ type subRow struct {
 	Trial                               bool
 }
 
-func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool) (*sign.Envelope, error) {
+func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validUntil *time.Time) (*sign.Envelope, error) {
 	now := s.Now()
+	end, grace := sub.TermEnd, sub.GraceDays
+	if validUntil != nil && validUntil.Before(end) {
+		end = *validUntil
+	}
+	if sub.Trial {
+		grace = 0 // a trial ends on its date; protection stays in place regardless
+	}
 	// Spread refreshes: 7 days + up to 3 days random jitter so 100k devices
 	// installed on the same day don't refresh in the same minute.
 	refresh := now.Add(7*24*time.Hour + time.Duration(mrand.Int64N(int64(72*time.Hour))))
-	if offline {
-		refresh = sub.TermEnd
+	if offline || refresh.After(end) {
+		refresh = end
 	}
 	l := licence.Licence{LicenceID: actID, SubscriptionID: sub.ID, CustomerID: sub.CustomerID, CustomerName: sub.CustomerName,
-		DeviceFingerprint: fp, Product: "ENFORIX", Trial: sub.Trial, IssuedAt: now, ValidFrom: sub.TermStart, ValidUntil: sub.TermEnd,
-		GraceDays: sub.GraceDays, RefreshAfter: refresh, Nonce: nonce, Offline: offline}
+		DeviceFingerprint: fp, Product: "ENFORIX", Trial: sub.Trial, IssuedAt: now, ValidFrom: sub.TermStart, ValidUntil: end,
+		GraceDays: grace, RefreshAfter: refresh, Nonce: nonce, Offline: offline}
 	return sign.SignJSON(sign.TypeLicence, l, s.Signer, false)
 }
 
@@ -316,8 +326,14 @@ func (s *Server) Activate(ctx context.Context, env *sign.Envelope, offline bool)
 		return nil, fail(403, "expired", "subscription term has ended; renew to activate new devices")
 	}
 	var actID string
-	err = tx.QueryRow(ctx, `SELECT id FROM activations WHERE subscription_id=$1 AND device_fp=$2 AND state='active'`, sub.ID, fp).Scan(&actID)
+	var validUntil *time.Time
+	err = tx.QueryRow(ctx, `SELECT id, valid_until FROM activations WHERE subscription_id=$1 AND device_fp=$2 AND state='active'`, sub.ID, fp).Scan(&actID, &validUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if sub.Trial {
+			if validUntil, err = s.startTrial(ctx, tx, sub.CustomerID, req.HardwareID, fp); err != nil {
+				return nil, err
+			}
+		}
 		var used int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM activations WHERE subscription_id=$1 AND state='active'`, sub.ID).Scan(&used); err != nil {
 			return nil, err
@@ -326,8 +342,8 @@ func (s *Server) Activate(ctx context.Context, env *sign.Envelope, offline bool)
 			return nil, fail(409, "no_seats", fmt.Sprintf("all %d licences are in use; release a device or purchase more", sub.Seats))
 		}
 		actID = NewID("act")
-		if _, err := tx.Exec(ctx, `INSERT INTO activations(id,subscription_id,device_fp,device_pub,device_name,app_version,os_version,state,offline,last_request_ts)
-			VALUES($1,$2,$3,$4,$5,$6,$7,'active',$8,$9)`, actID, sub.ID, fp, env.PublicKey, req.DeviceName, req.AppVersion, req.OSVersion, offline, req.CreatedAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO activations(id,subscription_id,device_fp,device_pub,device_name,app_version,os_version,state,offline,last_request_ts,valid_until,hardware_id)
+			VALUES($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,NULLIF($11,''))`, actID, sub.ID, fp, env.PublicKey, req.DeviceName, req.AppVersion, req.OSVersion, offline, req.CreatedAt, validUntil, req.HardwareID); err != nil {
 			return nil, err
 		}
 		if err := s.audit(ctx, tx, "device:"+fp[:16], "activation.created", "activation", actID, map[string]any{"subscription": sub.ID, "offline": offline, "device_name": req.DeviceName}); err != nil {
@@ -336,11 +352,125 @@ func (s *Server) Activate(ctx context.Context, env *sign.Envelope, offline bool)
 	} else if err != nil {
 		return nil, err
 	}
-	lic, err := s.issue(sub, actID, fp, req.Nonce, offline)
+	lic, err := s.issue(sub, actID, fp, req.Nonce, offline, validUntil)
 	if err != nil {
 		return nil, err
 	}
 	return lic, tx.Commit(ctx)
+}
+
+var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// startTrial returns this PC's trial end. The first activation on a hardware
+// ID starts the clock; any later activation (reinstall, new device key,
+// another customer's trial) gets the same end, so the trial cannot be reset.
+func (s *Server) startTrial(ctx context.Context, tx pgx.Tx, customerID, hwID, fp string) (*time.Time, error) {
+	if !hex64.MatchString(hwID) {
+		return nil, fail(400, "hardware_id_required", "trial activation needs the PC's hardware ID; update ENFORIX")
+	}
+	var end time.Time
+	err := tx.QueryRow(ctx, `SELECT ends_at FROM trials WHERE hardware_id=$1 FOR UPDATE`, hwID).Scan(&end)
+	if errors.Is(err, pgx.ErrNoRows) {
+		cfg, err := s.trialSettings(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		now := s.Now()
+		end = now.AddDate(0, 0, cfg.Days).Truncate(time.Microsecond) // PostgreSQL precision
+		if _, err := tx.Exec(ctx, `INSERT INTO trials(hardware_id,customer_id,device_fp,started_at,ends_at) VALUES($1,$2,$3,$4,$5)`, hwID, customerID, fp, now, end); err != nil {
+			return nil, err
+		}
+		return &end, s.audit(ctx, tx, "device:"+fp[:16], "trial.started", "customer", customerID, map[string]any{"ends_at": end, "days": cfg.Days})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !s.Now().Before(end) {
+		return nil, fail(403, "trial_used", "the free trial on this PC has already been used; purchase a licence to continue")
+	}
+	return &end, nil
+}
+
+type TrialSettings struct {
+	Days  int `json:"days"`
+	Seats int `json:"seats"`
+}
+
+func (s *Server) trialSettings(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (TrialSettings, error) {
+	var t TrialSettings
+	err := q.QueryRow(ctx, `SELECT value FROM settings WHERE key='trial'`).Scan(&t)
+	return t, err
+}
+
+// handleTrialSettings: Central sets the trial length (default 3 days) and
+// the per-organisation PC cap.
+func (s *Server) handleTrialSettings(w http.ResponseWriter, r *http.Request) {
+	var in TrialSettings
+	if err := decode(r, &in); err != nil {
+		s.respond(w, nil, err)
+		return
+	}
+	if in.Days < 1 || in.Days > 30 || in.Seats < 1 || in.Seats > 1000 {
+		s.respond(w, nil, fail(400, "invalid", "days must be 1-30 and seats 1-1000"))
+		return
+	}
+	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `UPDATE settings SET value=$1, updated_at=now() WHERE key='trial'`, in); err != nil {
+			return err
+		}
+		return s.audit(r.Context(), tx, "central-admin", "settings.trial", "settings", "trial", in)
+	})
+	s.respond(w, in, err)
+}
+
+// handleCustomerTrial is called by the customer portal for each download:
+// it creates the customer's single trial subscription on first use and
+// returns a fresh activation code to embed in that download package.
+func (s *Server) handleCustomerTrial(w http.ResponseWriter, r *http.Request) {
+	cust := r.PathValue("id")
+	var out struct {
+		SubscriptionID string `json:"subscription_id"`
+		ActivationCode string `json:"activation_code"`
+		TrialSettings
+	}
+	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
+		cfg, err := s.trialSettings(r.Context(), tx)
+		if err != nil {
+			return err
+		}
+		out.TrialSettings = cfg
+		var status string
+		if err := tx.QueryRow(r.Context(), `SELECT status FROM customers WHERE id=$1 FOR UPDATE`, cust).Scan(&status); errors.Is(err, pgx.ErrNoRows) {
+			return fail(404, "not_found", "customer not found")
+		} else if err != nil {
+			return err
+		}
+		if status != "active" {
+			return fail(403, "customer_inactive", "customer account is "+status)
+		}
+		err = tx.QueryRow(r.Context(), `SELECT id FROM subscriptions WHERE customer_id=$1 AND trial`, cust).Scan(&out.SubscriptionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			out.SubscriptionID = NewID("sub")
+			now := s.Now()
+			// ponytail: the trial bucket's own term is long; each PC's licence ends trial.days after its first activation.
+			if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,approved_by)
+				VALUES($1,$2,$3,'paid',$4,$5,0,true,'system: portal trial policy')`, out.SubscriptionID, cust, cfg.Seats, now, now.AddDate(5, 0, 0)); err != nil {
+				return err
+			}
+			if err := s.audit(r.Context(), tx, "customer-portal", "trial.subscription_created", "subscription", out.SubscriptionID, cfg); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+		code, hash := NewActivationCode()
+		out.ActivationCode = code
+		_, err = tx.Exec(r.Context(), `INSERT INTO activation_codes(code_hash,subscription_id) VALUES($1,$2)`, hash, out.SubscriptionID)
+		return err
+	})
+	s.respond(w, out, err)
 }
 
 func (s *Server) handleRefresh(offline bool) http.HandlerFunc {
@@ -375,8 +505,8 @@ func (s *Server) Refresh(ctx context.Context, env *sign.Envelope, offline bool) 
 	}
 	defer tx.Rollback(ctx)
 	var subID, state, storedFP string
-	var last *time.Time
-	err = tx.QueryRow(ctx, `SELECT subscription_id, state, device_fp, last_request_ts FROM activations WHERE id=$1 FOR UPDATE`, req.LicenceID).Scan(&subID, &state, &storedFP, &last)
+	var last, validUntil *time.Time
+	err = tx.QueryRow(ctx, `SELECT subscription_id, state, device_fp, last_request_ts, valid_until FROM activations WHERE id=$1 FOR UPDATE`, req.LicenceID).Scan(&subID, &state, &storedFP, &last, &validUntil)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && storedFP != fp) {
 		return nil, fail(404, "not_found", "licence not found for this device")
 	}
@@ -399,7 +529,7 @@ func (s *Server) Refresh(ctx context.Context, env *sign.Envelope, offline bool) 
 	if _, err := tx.Exec(ctx, `UPDATE activations SET last_refresh_at=now(), last_request_ts=$2, app_version=COALESCE(NULLIF($3,''),app_version) WHERE id=$1`, req.LicenceID, req.CreatedAt, req.AppVersion); err != nil {
 		return nil, err
 	}
-	lic, err := s.issue(sub, req.LicenceID, fp, req.Nonce, offline)
+	lic, err := s.issue(sub, req.LicenceID, fp, req.Nonce, offline, validUntil)
 	if err != nil {
 		return nil, err
 	}

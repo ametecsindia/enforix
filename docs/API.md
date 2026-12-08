@@ -19,6 +19,8 @@ the device identity from that key.
 | `POST /api/v1/admin/subscriptions/{id}/renew` | admin | `{years 1-5 | co_terminate, reference}` | `{term_end}` | 409 not_paid |
 | `POST /api/v1/admin/activations/{id}/revoke` | admin | `{reason, transfer?}` | `{state, note}` | 409 |
 | `GET /api/v1/admin/customers/{id}/summary` | admin | — | purchased/active/available/released/transferred/revoked, per subscription | |
+| `POST /api/v1/admin/customers/{id}/trial` | admin (portal) | — | `{subscription_id, activation_code, days, seats}`: creates the customer's single trial subscription on first call, fresh code per download | 403 customer_inactive |
+| `PUT /api/v1/admin/settings/trial` | admin | `{days 1-30, seats 1-1000}` (default 3 days, 10 PCs per organisation) | settings | 400 |
 | `GET /healthz` | none | — | `ok` | |
 
 Admin auth is an interim bearer token (`ENFX_ADMIN_TOKEN_FILE`); it will be replaced by Central Admin sessions with MFA and per-user RBAC. Planned (blueprint step 33): `GET /api/v1/releases/latest`, `GET /api/v1/policy-templates[/{id}]`, `POST /api/v1/payments/webhook`.
