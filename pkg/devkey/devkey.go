@@ -1,9 +1,10 @@
 // Package devkey manages the endpoint's cryptographic identity: an ECDSA
 // P-256 key generated on first start. On Windows the private key file is
 // encrypted with DPAPI (machine scope) and the directory is ACL-restricted
-// to SYSTEM and Administrators. Moving to a TPM-backed CNG key (Microsoft
-// Platform Crypto Provider) is planned; P-256 was chosen so that move keeps
-// the same signature format.
+// to SYSTEM and Administrators. New installs on PCs with a working TPM use a
+// non-exportable TPM key (Microsoft Platform Crypto Provider) instead; the
+// "<path>.tpm" marker records that choice so the identity never silently
+// switches (which would orphan the licence).
 package devkey
 
 import (
@@ -12,6 +13,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 
@@ -20,6 +22,24 @@ import (
 
 // LoadOrCreate returns the device key stored at path, creating it if absent.
 func LoadOrCreate(path string) (crypto.Signer, error) {
+	if _, err := os.Stat(path + ".tpm"); err == nil {
+		k, err := tpmOpen(false)
+		if err != nil {
+			return nil, fmt.Errorf("device key is in the TPM but cannot be opened (TPM cleared or replaced?): %w", err)
+		}
+		Kind = "tpm"
+		return k, nil
+	}
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		if k, err := tpmOpen(true); err == nil {
+			if err := os.WriteFile(path+".tpm", []byte(tpmKeyName+"\n"), 0600); err != nil {
+				return nil, err
+			}
+			Kind = "tpm"
+			return k, nil
+		}
+		// no usable TPM: fall back to the DPAPI-protected software key
+	}
 	b, err := os.ReadFile(path)
 	if err == nil {
 		raw, err := unprotect(b)

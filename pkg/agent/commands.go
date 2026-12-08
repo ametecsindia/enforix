@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"enforix.in/enforix/pkg/devkey"
 	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/licence"
@@ -103,7 +104,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		p, pv, _ := a.Engine.Current()
 		ls := a.LicenceStatus()
 		out := map[string]any{"version": a.cfg.Version, "caller": c.User, "role": c.Role.String(), "licence_state": ls.State,
-			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery()}
+			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "device_key": devkey.Kind}
 		if p != nil {
 			out["policy"] = map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "mode": p.Mode, "applied_at": pv.CreatedAt}
 			var vr []evidence.ControlResult
