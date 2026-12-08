@@ -47,7 +47,7 @@ type Target struct {
 	Path          string `json:"path,omitempty"`
 	PackageFamily string `json:"package_family,omitempty"`
 	// web
-	Domain      string `json:"domain,omitempty"`     // matches domain and its subdomains
+	Domain      string `json:"domain,omitempty"`       // matches domain and its subdomains
 	ExactDomain bool   `json:"exact_domain,omitempty"` // only the exact host
 	WebCategory string `json:"web_category,omitempty"`
 }
@@ -200,7 +200,7 @@ type Request struct {
 }
 
 type Decision struct {
-	Action      Action `json:"action"`  // effective action after mode
+	Action      Action `json:"action"`   // effective action after mode
 	Intended    Action `json:"intended"` // action the policy would take in enforce mode
 	RuleID      string `json:"rule_id,omitempty"`
 	ExceptionID string `json:"exception_id,omitempty"`

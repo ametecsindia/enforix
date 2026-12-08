@@ -34,22 +34,22 @@ var restrictiveness = map[Action]int{Allow: 0, Audit: 1, ReadOnly: 2, Block: 3}
 type EnforcementMethod string
 
 const (
-	Direct          EnforcementMethod = "directly_enforced"
-	WindowsNative   EnforcementMethod = "windows_integration"
-	BrowserPolicy   EnforcementMethod = "browser_integration"
-	ThirdPartyPol   EnforcementMethod = "third_party_service_policy"
-	AuditOnly       EnforcementMethod = "audit_only"
-	Unsupported     EnforcementMethod = "unsupported"
+	Direct        EnforcementMethod = "directly_enforced"
+	WindowsNative EnforcementMethod = "windows_integration"
+	BrowserPolicy EnforcementMethod = "browser_integration"
+	ThirdPartyPol EnforcementMethod = "third_party_service_policy"
+	AuditOnly     EnforcementMethod = "audit_only"
+	Unsupported   EnforcementMethod = "unsupported"
 )
 
 // ImplStatus is the honest state of the code in this build.
 type ImplStatus string
 
 const (
-	Implemented   ImplStatus = "implemented_unverified" // code exists, not yet validated on Windows
-	Verified      ImplStatus = "verified"               // validated on Windows test matrix (none yet)
-	Planned       ImplStatus = "planned"                // policy model only; no enforcement adapter yet
-	NotSupported  ImplStatus = "unsupported"            // no reliable documented mechanism identified
+	Implemented  ImplStatus = "implemented_unverified" // code exists, not yet validated on Windows
+	Verified     ImplStatus = "verified"               // validated on Windows test matrix (none yet)
+	Planned      ImplStatus = "planned"                // policy model only; no enforcement adapter yet
+	NotSupported ImplStatus = "unsupported"            // no reliable documented mechanism identified
 )
 
 type Category struct {

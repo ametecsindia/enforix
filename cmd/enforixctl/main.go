@@ -1,0 +1,249 @@
+// enforixctl is the command-line administration tool for the ENFORIX
+// service (the desktop UI uses the same IPC commands). Run it elevated for
+// administrator commands; authorisation is enforced by the service.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"enforix.in/enforix/pkg/ipc"
+	"enforix.in/enforix/pkg/sign"
+)
+
+const usage = `ENFORIX by AMETECS - enforixctl
+
+  status                                   protection status
+  templates                                list built-in policy templates
+  preview  <template>|-file F.enfxpolicy   show impact without changing anything
+  apply    <template> [-audit] [-keep]     apply template (-audit: record only; -keep: keep exceptions)
+  import   F.enfxpolicy                    apply a policy exported from another PC of your organisation
+  export   F.enfxpolicy                    export the current policy
+  rollback                                 re-apply the previous approved policy
+  exception add -category C -domain D|-vid V -pid P -serial S -reason R [-minutes N]
+  exception remove -id ID -reason R
+  events   [-kind security|admin] [-days N]
+  verify                                   re-verify enforcement and log integrity
+  report   [-out DIR]                      endpoint assessment: PDF, CSV and signed .enfxevidence
+  org      -name N [-branch B] [-asset A]
+  licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
+  recovery enter -reason R | exit
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	args := os.Args[2:]
+	switch os.Args[1] {
+	case "status":
+		show(do("status", nil))
+	case "templates":
+		show(do("templates.list", nil))
+	case "preview":
+		show(do("policy.preview", source(args)))
+	case "apply":
+		fs := flag.NewFlagSet("apply", flag.ExitOnError)
+		audit := fs.Bool("audit", false, "audit mode")
+		keep := fs.Bool("keep", true, "keep approved exceptions")
+		fs.Parse(reorder(args))
+		src := map[string]any{"template": fs.Arg(0), "keep_exceptions": *keep}
+		if *audit {
+			src["mode"] = "audit"
+		}
+		show(do("policy.apply", src))
+	case "import":
+		show(do("policy.apply", map[string]any{"package": read(arg(args, 0))}))
+	case "export":
+		var b []byte
+		json.Unmarshal(do("policy.export", nil), &b)
+		write(arg(args, 0), b)
+	case "rollback":
+		show(do("policy.rollback", nil))
+	case "exception":
+		exception(args)
+	case "events":
+		fs := flag.NewFlagSet("events", flag.ExitOnError)
+		kind := fs.String("kind", "", "security or admin")
+		days := fs.Int("days", 7, "days")
+		fs.Parse(args)
+		show(do("events.list", map[string]any{"kind": *kind, "days": *days}))
+	case "verify":
+		show(do("verify.run", nil))
+	case "report":
+		fs := flag.NewFlagSet("report", flag.ExitOnError)
+		out := fs.String("out", ".", "output directory")
+		fs.Parse(args)
+		var r struct {
+			ReportID           string
+			PDF, CSV, Evidence []byte
+			SHA256             string
+		}
+		json.Unmarshal(do("report.generate", nil), &r)
+		write(filepath.Join(*out, r.ReportID+".pdf"), r.PDF)
+		write(filepath.Join(*out, r.ReportID+".csv"), r.CSV)
+		write(filepath.Join(*out, r.ReportID+".enfxevidence"), r.Evidence)
+		fmt.Println("evidence SHA-256:", r.SHA256)
+	case "org":
+		fs := flag.NewFlagSet("org", flag.ExitOnError)
+		n, b, a := fs.String("name", "", ""), fs.String("branch", "", ""), fs.String("asset", "", "")
+		fs.Parse(args)
+		show(do("org.set", map[string]string{"organisation": *n, "branch": *b, "asset_id": *a}))
+	case "licence", "license":
+		licenceCmd(args)
+	case "recovery":
+		if arg(args, 0) == "exit" {
+			show(do("recovery.exit", nil))
+			return
+		}
+		fs := flag.NewFlagSet("recovery", flag.ExitOnError)
+		reason := fs.String("reason", "", "why enforcement must be suspended")
+		fs.Parse(args[min(1, len(args)):])
+		show(do("recovery.enter", map[string]string{"reason": *reason}))
+	default:
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+}
+
+// reorder lets flags follow the positional argument (apply banking -audit).
+func reorder(a []string) []string {
+	var f, p []string
+	for _, x := range a {
+		if strings.HasPrefix(x, "-") {
+			f = append(f, x)
+		} else {
+			p = append(p, x)
+		}
+	}
+	return append(f, p...)
+}
+
+func source(args []string) map[string]any {
+	if len(args) == 2 && args[0] == "-file" {
+		return map[string]any{"package": read(args[1])}
+	}
+	return map[string]any{"template": arg(args, 0)}
+}
+
+func exception(args []string) {
+	if arg(args, 0) == "remove" {
+		fs := flag.NewFlagSet("remove", flag.ExitOnError)
+		id, reason := fs.String("id", "", ""), fs.String("reason", "", "")
+		fs.Parse(args[1:])
+		show(do("exception.remove", map[string]string{"id": *id, "reason": *reason}))
+		return
+	}
+	fs := flag.NewFlagSet("add", flag.ExitOnError)
+	cat := fs.String("category", "", "catalog category, e.g. usb_storage, web_category")
+	dom, vid, pid, serial := fs.String("domain", "", ""), fs.String("vid", "", ""), fs.String("pid", "", ""), fs.String("serial", "", "")
+	reason := fs.String("reason", "", "business justification (required)")
+	minutes := fs.Int("minutes", 0, "15, 30, 60, 240, 1440; 0 = permanent")
+	readonly := fs.Bool("readonly", false, "grant read-only instead of full access")
+	fs.Parse(args[min(1, len(args)):])
+	act := "allow"
+	if *readonly {
+		act = "readonly"
+	}
+	show(do("exception.add", map[string]any{"category": *cat, "action": act, "reason": *reason, "minutes": *minutes,
+		"target": map[string]string{"domain": *dom, "vendor_id": *vid, "product_id": *pid, "serial": *serial}}))
+}
+
+func licenceCmd(args []string) {
+	switch arg(args, 0) {
+	case "status", "":
+		show(do("licence.status", nil))
+	case "activate":
+		show(do("licence.activate", map[string]string{"code": arg(args, 1)}))
+	case "offline-request", "offline-renewal":
+		fs := flag.NewFlagSet("offline", flag.ExitOnError)
+		out := fs.String("out", "enforix-activation-request.json", "file to carry to the customer portal")
+		code := ""
+		rest := args[1:]
+		if args[0] == "offline-request" {
+			code = arg(args, 1)
+			rest = args[min(2, len(args)):]
+		}
+		fs.Parse(rest)
+		var raw json.RawMessage
+		if args[0] == "offline-request" {
+			raw = do("licence.offline_request", map[string]string{"code": code})
+		} else {
+			raw = do("licence.offline_renewal_request", nil)
+		}
+		write(*out, raw)
+	case "import":
+		var env sign.Envelope
+		b := read(arg(args, 1))
+		var wrapped struct{ Licence *sign.Envelope }
+		if json.Unmarshal(b, &wrapped) == nil && wrapped.Licence != nil {
+			env = *wrapped.Licence
+		} else if err := json.Unmarshal(b, &env); err != nil {
+			fail("not a licence file")
+		}
+		show(do("licence.import", env))
+	case "refresh":
+		show(do("licence.refresh", nil))
+	case "release":
+		fs := flag.NewFlagSet("release", flag.ExitOnError)
+		out := fs.String("out", "enforix-release-receipt.json", "")
+		fs.Parse(args[1:])
+		raw := do("licence.release", nil)
+		var r struct{ Receipt json.RawMessage }
+		json.Unmarshal(raw, &r)
+		write(*out, r.Receipt)
+		show(raw)
+	default:
+		fmt.Print(usage)
+	}
+}
+
+func do(cmd string, args any) json.RawMessage {
+	r, err := ipc.Call(cmd, args)
+	if err != nil {
+		fail(err.Error())
+	}
+	if !r.OK {
+		fail(r.Error)
+	}
+	return r.Data
+}
+
+func show(b json.RawMessage) {
+	var v any
+	json.Unmarshal(b, &v)
+	out, _ := json.MarshalIndent(v, "", "  ")
+	fmt.Println(string(out))
+}
+
+func arg(a []string, i int) string {
+	if i < len(a) {
+		return a[i]
+	}
+	return ""
+}
+
+func read(p string) []byte {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		fail(err.Error())
+	}
+	return b
+}
+
+func write(p string, b []byte) {
+	if err := os.WriteFile(p, b, 0600); err != nil {
+		fail(err.Error())
+	}
+	fmt.Println("wrote", p)
+}
+
+func fail(m string) {
+	fmt.Fprintln(os.Stderr, "error:", m)
+	os.Exit(1)
+}

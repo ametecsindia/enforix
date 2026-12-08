@@ -1,0 +1,136 @@
+//go:build windows
+
+// ENFORIX Windows Security Service. Service name "ENFORIXService"; runs as
+// LocalSystem (required to write HKLM policy keys); data in
+// %ProgramData%\ENFORIX restricted to SYSTEM and Administrators.
+package main
+
+import (
+	"context"
+	_ "embed"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
+
+	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/engine"
+	"enforix.in/enforix/pkg/ipc"
+	"enforix.in/enforix/pkg/posture"
+	"enforix.in/enforix/pkg/winreg"
+)
+
+const ServiceName = "ENFORIXService"
+
+var Version = "0.1.0-dev" // set by -ldflags at release build
+
+//go:embed issuer_keys.pem
+var issuerKeys []byte
+
+var licenceURL = "https://license.enforix.in"
+
+func dataDir() string {
+	pd := os.Getenv("ProgramData")
+	if pd == "" {
+		pd = `C:\ProgramData`
+	}
+	return filepath.Join(pd, "ENFORIX")
+}
+
+// secureDir applies a protected DACL: SYSTEM and Administrators full, nobody else.
+func secureDir(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+}
+
+func start(ctx context.Context, elog func(string)) error {
+	dir := dataDir()
+	if err := secureDir(dir); err != nil {
+		return fmt.Errorf("secure data dir: %w", err)
+	}
+	a, err := agent.New(agent.Config{DataDir: dir, Version: Version, IssuerKeysPEM: issuerKeys, LicenceURL: licenceURL, Reg: winreg.HKLM{},
+		Probes:         map[string]engine.Probe{"usb_storage": removableProbe, "sd_card": removableProbe},
+		CollectPosture: posture.Collect})
+	if err != nil {
+		return err
+	}
+	var auditors *windows.SID
+	if sid, _, _, err := windows.LookupSID("", "ENFORIX Auditors"); err == nil {
+		auditors = sid
+	}
+	stop := make(chan struct{})
+	go func() {
+		if err := ipc.Serve(a.Disp, auditors, stop); err != nil {
+			elog("IPC stopped: " + err.Error())
+		}
+	}()
+	a.Run(ctx)
+	close(stop)
+	return a.Close()
+}
+
+type service struct{ elog *eventlog.Log }
+
+func (s *service) Execute(args []string, r <-chan svc.ChangeRequest, st chan<- svc.Status) (bool, uint32) {
+	st <- svc.Status{State: svc.StartPending}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- start(ctx, func(m string) { s.elog.Warning(1, m) }) }()
+	st <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				s.elog.Error(1, "ENFORIX service failed: "+err.Error())
+				return true, 1 // non-zero exit => SCM recovery actions restart the service
+			}
+			return false, 0
+		case c := <-r:
+			switch c.Cmd {
+			case svc.Interrogate:
+				st <- c.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				st <- svc.Status{State: svc.StopPending}
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(20 * time.Second):
+				}
+				return false, 0
+			}
+		}
+	}
+}
+
+func main() {
+	console := flag.Bool("console", false, "run in the foreground (debugging, as Administrator)")
+	flag.Parse()
+	if is, _ := svc.IsWindowsService(); is && !*console {
+		el, _ := eventlog.Open(ServiceName)
+		if err := svc.Run(ServiceName, &service{elog: el}); err != nil && el != nil {
+			el.Error(1, err.Error())
+		}
+		return
+	}
+	log.Println("ENFORIX service (console mode)", Version)
+	if err := start(context.Background(), func(m string) { log.Println(m) }); err != nil {
+		log.Fatal(err)
+	}
+}

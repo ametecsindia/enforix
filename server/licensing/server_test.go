@@ -132,7 +132,10 @@ func TestConcurrentSeatAllocation(t *testing.T) {
 func summary(t *testing.T, ts *httptest.Server, cus string) Summary {
 	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/admin/customers/"+cus+"/summary", nil)
 	req.Header.Set("Authorization", "Bearer test-admin-token")
-	res, _ := http.DefaultClient.Do(req)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer res.Body.Close()
 	var sum Summary
 	json.NewDecoder(res.Body).Decode(&sum)

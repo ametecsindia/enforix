@@ -9,3 +9,5 @@
 .env*
 /dist/
 /secrets/
+!cmd/enforix-service/issuer_keys.pem
+!cmd/enforix-consolidator/issuer_keys.pem

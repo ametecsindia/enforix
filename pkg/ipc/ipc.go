@@ -1,0 +1,82 @@
+// Package ipc is the authenticated local channel between the desktop UI /
+// enforixctl and the ENFORIX service. Authorisation happens in the service:
+// the caller's Windows token (obtained by impersonating the pipe client) is
+// mapped to a role, and every command declares the minimum role it needs.
+// Hiding buttons in the UI is never the control.
+package ipc
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+const PipeName = `\\.\pipe\ENFORIX.Service`
+
+type Role int
+
+const (
+	RoleEmployee Role = iota // any signed-in user: protection status only
+	RoleAuditor              // member of local group "ENFORIX Auditors": read-only evidence
+	RoleAdmin                // elevated member of BUILTIN\Administrators (UAC consent = re-authentication)
+)
+
+func (r Role) String() string { return [...]string{"employee", "auditor", "security-administrator"}[r] }
+
+type Request struct {
+	Cmd  string          `json:"cmd"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+type Response struct {
+	OK    bool            `json:"ok"`
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"`
+}
+
+// Caller is established by the transport from the OS, never from the request.
+type Caller struct {
+	User string // DOMAIN\user
+	SID  string
+	Role Role
+}
+
+type Handler func(c Caller, args json.RawMessage) (any, error)
+
+type command struct {
+	min Role
+	h   Handler
+}
+
+type Dispatcher struct{ cmds map[string]command }
+
+func NewDispatcher() *Dispatcher { return &Dispatcher{cmds: map[string]command{}} }
+
+func (d *Dispatcher) Register(name string, min Role, h Handler) { d.cmds[name] = command{min, h} }
+
+func (d *Dispatcher) Handle(c Caller, req Request) Response {
+	cmd, ok := d.cmds[req.Cmd]
+	if !ok {
+		return Response{Error: "unknown command"}
+	}
+	if c.Role < cmd.min {
+		return Response{Error: fmt.Sprintf("access denied: %s requires %s (you are %s)", req.Cmd, cmd.min, c.Role)}
+	}
+	v, err := cmd.h(c, req.Args)
+	if err != nil {
+		return Response{Error: err.Error()}
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return Response{Error: err.Error()}
+	}
+	return Response{OK: true, Data: b}
+}
+
+// Commands lists registered commands and their minimum role (for docs/tests).
+func (d *Dispatcher) Commands() map[string]Role {
+	m := map[string]Role{}
+	for k, v := range d.cmds {
+		m[k] = v.min
+	}
+	return m
+}

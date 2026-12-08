@@ -1,0 +1,457 @@
+// Package agent is the ENFORIX Windows Security Service core: it wires the
+// store, policy engine, licence client, posture assessment, reporting and
+// the authenticated IPC command set. OS specifics are injected (registry,
+// probes, posture collector) so the whole command surface is testable.
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	mrand "math/rand/v2"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"enforix.in/enforix/pkg/devkey"
+	"enforix.in/enforix/pkg/engine"
+	"enforix.in/enforix/pkg/evidence"
+	"enforix.in/enforix/pkg/ipc"
+	"enforix.in/enforix/pkg/licence"
+	"enforix.in/enforix/pkg/policy"
+	"enforix.in/enforix/pkg/posture"
+	"enforix.in/enforix/pkg/report"
+	"enforix.in/enforix/pkg/sign"
+	"enforix.in/enforix/pkg/store"
+	"enforix.in/enforix/pkg/winreg"
+)
+
+type Config struct {
+	DataDir        string
+	Version        string
+	IssuerKeysPEM  []byte // Ametecs licence verification keys (public only)
+	LicenceURL     string // https://license.enforix.in
+	Reg            winreg.Registry
+	Probes         map[string]engine.Probe
+	CollectPosture func(context.Context) (*posture.Facts, error)
+	HTTP           *http.Client
+	Retention      time.Duration // log retention, default 365 days
+}
+
+type Agent struct {
+	cfg     Config
+	Store   *store.Store
+	Engine  *engine.Engine
+	key     crypto.Signer
+	issuers sign.Keyring
+	Disp    *ipc.Dispatcher
+}
+
+func New(cfg Config) (*Agent, error) {
+	if cfg.Retention == 0 {
+		cfg.Retention = 365 * 24 * time.Hour
+	}
+	if cfg.HTTP == nil {
+		cfg.HTTP = &http.Client{Timeout: 30 * time.Second}
+	}
+	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
+		return nil, err
+	}
+	pubs, err := sign.ParsePublicPEMs(cfg.IssuerKeysPEM)
+	if err != nil {
+		return nil, fmt.Errorf("issuer keys: %w", err)
+	}
+	key, err := devkey.LoadOrCreate(filepath.Join(cfg.DataDir, "device.key"))
+	if err != nil {
+		return nil, fmt.Errorf("device key: %w", err)
+	}
+	st, err := store.Open(filepath.Join(cfg.DataDir, "enforix.db"))
+	if err != nil {
+		return nil, err
+	}
+	a := &Agent{cfg: cfg, Store: st, key: key, issuers: sign.NewKeyring(pubs...), Engine: engine.New(st, cfg.Reg, cfg.Probes)}
+	a.Disp = a.commands()
+	return a, nil
+}
+
+func (a *Agent) Close() error { return a.Store.Close() }
+
+func (a *Agent) EndpointID() string { return sign.Fingerprint(a.key.Public()) }
+
+func (a *Agent) now() time.Time { t, _ := a.Store.Now(); return t }
+
+func (a *Agent) logAdmin(c ipc.Caller, typ, outcome string, d map[string]any) {
+	a.Store.Append(store.Event{Kind: "admin", Type: typ, Actor: c.User, Outcome: outcome, Detail: d})
+}
+
+// ---- licence --------------------------------------------------------------
+
+func (a *Agent) licenceEnv() *sign.Envelope {
+	v, _ := a.Store.Get("licence.envelope")
+	if v == "" {
+		return nil
+	}
+	var e sign.Envelope
+	if json.Unmarshal([]byte(v), &e) != nil {
+		return nil
+	}
+	return &e
+}
+
+func (a *Agent) LicenceStatus() licence.Status {
+	return licence.Verify(a.licenceEnv(), a.issuers, a.key.Public(), a.now())
+}
+
+func (a *Agent) storeLicence(env *sign.Envelope, actor, how string) (licence.Status, error) {
+	s := licence.Verify(env, a.issuers, a.key.Public(), a.now())
+	if s.State == licence.StateInvalid || s.State == licence.StateNone {
+		return s, fmt.Errorf("licence rejected: %s", s.Reason)
+	}
+	if cur := a.LicenceStatus(); cur.Licence != nil && cur.Licence.IssuedAt.After(s.Licence.IssuedAt) {
+		return s, errors.New("licence is older than the one already installed")
+	}
+	b, _ := json.Marshal(env)
+	if err := a.Store.Set("licence.envelope", string(b)); err != nil {
+		return s, err
+	}
+	a.Store.Append(store.Event{Kind: "admin", Type: "licence." + how, Actor: actor, Outcome: string(s.State),
+		Detail: map[string]any{"licence_id": s.Licence.LicenceID, "valid_until": s.Licence.ValidUntil, "customer": s.Licence.CustomerName}})
+	return s, nil
+}
+
+func nonce() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (a *Agent) post(ctx context.Context, path string, body any) (*sign.Envelope, error) {
+	if a.cfg.LicenceURL == "" {
+		return nil, errors.New("no licence server configured; use offline activation")
+	}
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(a.cfg.LicenceURL, "/")+path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "ENFORIX/"+a.cfg.Version)
+	res, err := a.cfg.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	var out struct {
+		Licence *sign.Envelope `json:"licence"`
+		Error   string         `json:"error"`
+		Message string         `json:"message"`
+	}
+	json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out)
+	if res.StatusCode != 200 {
+		return nil, &serverError{res.StatusCode, out.Error, out.Message}
+	}
+	return out.Licence, nil
+}
+
+type serverError struct {
+	Status    int
+	Code, Msg string
+}
+
+func (e *serverError) Error() string { return fmt.Sprintf("licence server: %s (%d)", e.Msg, e.Status) }
+
+func (a *Agent) activationRequest(code string, offline bool) (*sign.Envelope, error) {
+	host, _ := os.Hostname()
+	return licence.SignActivation(licence.ActivationRequest{ActivationCode: strings.TrimSpace(code), DeviceName: host, AppVersion: a.cfg.Version,
+		OSVersion: osVersion(a), Nonce: nonce(), CreatedAt: time.Now().UTC(), Offline: offline}, a.key)
+}
+
+func osVersion(a *Agent) string {
+	v, _ := a.Store.Get("posture.os")
+	return v
+}
+
+// RefreshLicence contacts the Licence Manager if the licence asks to be
+// refreshed. It is called with jittered exponential backoff by Run.
+func (a *Agent) RefreshLicence(ctx context.Context, force bool) error {
+	s := a.LicenceStatus()
+	if s.Licence == nil || s.Licence.Offline || (!force && a.now().Before(s.Licence.RefreshAfter)) {
+		return nil
+	}
+	env, err := licence.SignRefresh(licence.RefreshRequest{LicenceID: s.Licence.LicenceID, AppVersion: a.cfg.Version, Nonce: nonce(), CreatedAt: time.Now().UTC()}, a.key)
+	if err != nil {
+		return err
+	}
+	lic, err := a.post(ctx, "/api/v1/licences/verify", env)
+	var se *serverError
+	if errors.As(err, &se) && se.Status == 410 {
+		// released/revoked centrally. Keep enforcing (never unprotect);
+		// the local licence simply runs to its signed expiry.
+		a.Store.Append(store.Event{Kind: "security", Type: "licence.revoked_centrally", Actor: "service", Outcome: "noted", Detail: map[string]any{"message": se.Msg}})
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = a.storeLicence(lic, "service", "refreshed")
+	return err
+}
+
+// ---- reports ----------------------------------------------------------------
+
+var baseLimitations = []string{
+	"This assessment reflects the state of this computer at the time shown; it is not a certification and does not guarantee the outcome of any bank or regulatory audit.",
+	"ENFORIX complements, and does not replace, antivirus/EDR, network firewalls and organisational controls.",
+	"A local Windows administrator can disable or remove software controls; strict environments should give employees standard user accounts.",
+	"Controls marked NOT VERIFIED were configured and read back from Windows but not functionally tested; UNSUPPORTED controls are not enforced by this build.",
+}
+
+// BuildReport assembles the endpoint assessment from current verified data.
+func (a *Agent) BuildReport(ctx context.Context) (*evidence.Report, error) {
+	now := a.now()
+	org, _ := a.Store.Get("org.name")
+	if s := a.LicenceStatus(); s.Licence != nil {
+		org = s.Licence.CustomerName // licence is authoritative
+	}
+	branch, _ := a.Store.Get("org.branch")
+	asset, _ := a.Store.Get("org.asset_id")
+	host, _ := os.Hostname()
+	r := &evidence.Report{ReportID: evidence.NewReportID(now, a.EndpointID()), Kind: "endpoint-assessment", GeneratedAt: now,
+		Endpoint:    evidence.Endpoint{EndpointID: a.EndpointID(), Organisation: org, Branch: branch, AssetID: asset, Computer: host, OS: osVersion(a), AppVersion: a.cfg.Version},
+		Limitations: append([]string{}, baseLimitations...)}
+	p, _, err := a.Engine.Current()
+	if err != nil {
+		return nil, err
+	}
+	if p != nil {
+		r.PolicyID, r.PolicyName, r.PolicyVersion, r.PolicyMode = p.ID, p.Name, p.Version, string(p.Mode)
+		cs, err := a.Engine.Verify()
+		if err != nil {
+			return nil, err
+		}
+		r.Controls = cs
+		for _, ex := range p.Exceptions {
+			if ex.ActiveAt(now) {
+				r.Exceptions = append(r.Exceptions, evidence.ExceptionSummary{ID: ex.ID, Category: ex.Category, Target: targetString(ex.Target), Reason: ex.Reason, ApprovedBy: ex.ApprovedBy, ExpiresAt: ex.ExpiresAt})
+			}
+		}
+	} else {
+		r.Controls = append(r.Controls, evidence.ControlResult{ID: "ENFX-POL-000", Title: "Security policy applied", Module: "policy", Status: evidence.Fail, Detail: "no ENFORIX policy has been applied", CheckedAt: now})
+	}
+	if a.cfg.CollectPosture != nil {
+		f, err := a.cfg.CollectPosture(ctx)
+		if err != nil {
+			r.Controls = append(r.Controls, evidence.ControlResult{ID: "SYS-ALL", Title: "Windows security posture", Module: "system", Status: evidence.NotVerified, Detail: "posture collection failed: " + err.Error(), CheckedAt: now})
+		} else {
+			if f.OSCaption != "" {
+				a.Store.Set("posture.os", fmt.Sprintf("%s (build %d.%d)", f.OSCaption, f.OSBuild, f.OSUBR))
+				r.Endpoint.OS = osVersion(a)
+			}
+			r.Controls = append(r.Controls, posture.Assess(f, now)...)
+		}
+	}
+	head, _, broken, err := a.Store.VerifyChain()
+	r.LogHeadHash, r.LogIntact = head, err == nil && broken == 0
+	r.Controls = append(r.Controls, a.selfChecks(now, r.LogIntact)...)
+	ls := a.LicenceStatus()
+	if ls.State == licence.StateExpired {
+		r.Limitations = append(r.Limitations, "The ENFORIX licence for this computer has expired; protection continued with the last verified policy.")
+	}
+	return r, nil
+}
+
+func (a *Agent) selfChecks(now time.Time, logOK bool) []evidence.ControlResult {
+	var out []evidence.ControlResult
+	st, d := evidence.Pass, "hash chain of security and administrator logs verified"
+	if !logOK {
+		st, d = evidence.Fail, "local audit log failed hash-chain verification (records edited or deleted)"
+	}
+	out = append(out, evidence.ControlResult{ID: "ENFX-INT-001", Title: "ENFORIX audit log integrity", Module: "enforix", Status: st, Detail: d, CheckedAt: now, Evidence: []string{"SHA-256 chain recomputed at " + now.Format(time.RFC3339)}})
+	ls := a.LicenceStatus()
+	lst := evidence.Pass
+	switch ls.State {
+	case licence.StateGrace, licence.StateExpiringSoon:
+		lst = evidence.Review
+	case licence.StateActive:
+	default:
+		lst = evidence.Fail
+	}
+	out = append(out, evidence.ControlResult{ID: "ENFX-LIC-001", Title: "ENFORIX licence valid", Module: "enforix", Status: lst, Detail: fmt.Sprintf("licence state: %s, %d days remaining", ls.State, ls.DaysRemaining), CheckedAt: now})
+	if rb := a.Store.ClockRollback(); rb > 5*time.Minute {
+		out = append(out, evidence.ControlResult{ID: "ENFX-CLK-001", Title: "System clock not rolled back", Module: "enforix", Status: evidence.Fail, Detail: fmt.Sprintf("system clock is %s behind the latest time observed by ENFORIX", rb.Round(time.Minute)), CheckedAt: now})
+	}
+	if a.Engine.InRecovery() {
+		out = append(out, evidence.ControlResult{ID: "ENFX-REC-001", Title: "Enforcement active (not in emergency recovery)", Module: "enforix", Status: evidence.Fail, Detail: "emergency recovery mode is active; ENFORIX restrictions are suspended", CheckedAt: now})
+	}
+	return out
+}
+
+func targetString(t policy.Target) string {
+	b, _ := json.Marshal(t)
+	s := strings.Trim(string(b), "{}")
+	return strings.ReplaceAll(s, `"`, "")
+}
+
+type ReportFiles struct {
+	ReportID string `json:"report_id"`
+	PDF      []byte `json:"pdf"`
+	CSV      []byte `json:"csv"`
+	Evidence []byte `json:"evidence"` // .enfxevidence (signed JSON)
+	SHA256   string `json:"sha256"`
+}
+
+func (a *Agent) GenerateReport(ctx context.Context, actor string) (*ReportFiles, error) {
+	r, err := a.BuildReport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pkg, err := evidence.SignReport(r, a.key, a.licenceEnv())
+	if err != nil {
+		return nil, err
+	}
+	ev, _ := json.MarshalIndent(pkg, "", " ")
+	h := evidence.SHA256Hex(ev)
+	var pdf, csvb bytes.Buffer
+	if err := report.EndpointPDF(r, pkg.Evidence.KeyID, h, &pdf); err != nil {
+		return nil, err
+	}
+	meta := [][]string{{"organisation", r.Endpoint.Organisation}, {"computer", r.Endpoint.Computer}, {"report_id", r.ReportID}, {"generated_ist", report.IST(r.GeneratedAt)}, {"evidence_sha256", h}}
+	report.ControlsCSV(&csvb, meta, r.Controls)
+	a.Store.DB().Exec(`INSERT INTO reports(report_id,created_at,kind,sha256) VALUES(?,?,?,?)`, r.ReportID, r.GeneratedAt.Format(time.RFC3339), r.Kind, h)
+	a.Store.Append(store.Event{Kind: "admin", Type: "report.generated", Actor: actor, Outcome: "ok", Detail: map[string]any{"report_id": r.ReportID, "sha256": h, "summary": r.Summary()}})
+	return &ReportFiles{ReportID: r.ReportID, PDF: pdf.Bytes(), CSV: csvb.Bytes(), Evidence: ev, SHA256: h}, nil
+}
+
+// ---- policy packages (.enfxpolicy) -------------------------------------------
+
+// PolicyPackage carries a policy signed by the exporting endpoint plus that
+// endpoint's Ametecs-signed licence. Importers trust it only when the
+// licence is genuine and belongs to the same customer as their own licence.
+type PolicyPackage struct {
+	Policy  *sign.Envelope `json:"policy"`
+	Licence *sign.Envelope `json:"licence"`
+}
+
+func (a *Agent) ExportPolicy(actor string) ([]byte, error) {
+	p, _, err := a.Engine.Current()
+	if err != nil || p == nil {
+		return nil, errors.New("no applied policy to export")
+	}
+	env, err := sign.SignJSON(sign.TypePolicy, p, a.key, true)
+	if err != nil {
+		return nil, err
+	}
+	b, _ := json.MarshalIndent(PolicyPackage{Policy: env, Licence: a.licenceEnv()}, "", " ")
+	a.Store.Append(store.Event{Kind: "admin", Type: "policy.exported", Actor: actor, Outcome: "ok", Detail: map[string]any{"policy_id": p.ID, "version": p.Version}})
+	return b, nil
+}
+
+func (a *Agent) OpenPolicyPackage(b []byte) (*policy.Policy, string, error) {
+	var pkg PolicyPackage
+	if err := json.Unmarshal(b, &pkg); err != nil || pkg.Policy == nil {
+		return nil, "", errors.New("not an ENFORIX policy package")
+	}
+	payload, pub, err := sign.VerifySelf(pkg.Policy, sign.TypePolicy)
+	if err != nil {
+		return nil, "", fmt.Errorf("policy signature invalid: %w", err)
+	}
+	mine := a.LicenceStatus()
+	if mine.Licence == nil {
+		return nil, "", errors.New("activate this computer before importing policies")
+	}
+	theirs := licence.Verify(pkg.Licence, a.issuers, pub, a.now())
+	if theirs.Licence == nil {
+		return nil, "", fmt.Errorf("exporting computer's licence is not valid: %s", theirs.Reason)
+	}
+	if theirs.Licence.CustomerID != mine.Licence.CustomerID {
+		return nil, "", errors.New("policy was exported by a different organisation")
+	}
+	var p policy.Policy
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return nil, "", err
+	}
+	if p.Schema != policy.SchemaVersion {
+		return nil, "", fmt.Errorf("policy schema %d is not supported by this version", p.Schema)
+	}
+	return &p, theirs.Licence.LicenceID, nil
+}
+
+// ---- background loop -------------------------------------------------------------
+
+// Run performs scheduled work until ctx ends. No high-frequency polling:
+// reconcile wakes exactly at the next exception expiry or every 15 min.
+func (a *Agent) Run(ctx context.Context) {
+	a.Store.Append(store.Event{Kind: "security", Type: "service.started", Actor: "service", Outcome: "ok", Detail: map[string]any{"version": a.cfg.Version}})
+	if rb := a.Store.ClockRollback(); rb > 5*time.Minute {
+		a.Store.Append(store.Event{Kind: "security", Type: "clock.rollback_detected", Actor: "service", Outcome: "review", Detail: map[string]any{"behind": rb.String()}})
+	}
+	nextReconcile := time.Now()
+	nextCheckpoint := time.Now().Add(time.Hour)
+	nextPrune := time.Now().Add(10 * time.Minute)
+	nextLicence := time.Now().Add(time.Duration(mrand.Int64N(int64(30 * time.Minute))))
+	backoff := 15 * time.Minute
+	for {
+		now := time.Now()
+		if !now.Before(nextReconcile) {
+			n, err := a.Engine.Reconcile()
+			nextReconcile = n
+			if err != nil || n.Sub(time.Now()) < time.Second {
+				nextReconcile = time.Now().Add(time.Minute)
+			}
+		}
+		if !now.Before(nextCheckpoint) {
+			a.Checkpoint()
+			nextCheckpoint = now.Add(time.Hour)
+		}
+		if !now.Before(nextPrune) {
+			a.Store.PruneBefore(now.Add(-a.cfg.Retention))
+			nextPrune = now.Add(24 * time.Hour)
+		}
+		if !now.Before(nextLicence) {
+			if err := a.RefreshLicence(ctx, false); err != nil {
+				nextLicence = now.Add(backoff + time.Duration(mrand.Int64N(int64(backoff))))
+				backoff = min(backoff*2, 24*time.Hour)
+			} else {
+				backoff = 15 * time.Minute
+				nextLicence = now.Add(6*time.Hour + time.Duration(mrand.Int64N(int64(6*time.Hour))))
+			}
+		}
+		wake := minTime(nextReconcile, nextCheckpoint, nextPrune, nextLicence)
+		select {
+		case <-ctx.Done():
+			a.Store.Append(store.Event{Kind: "security", Type: "service.stopping", Actor: "service", Outcome: "ok"})
+			return
+		case <-time.After(time.Until(wake)):
+		}
+	}
+}
+
+func minTime(ts ...time.Time) time.Time {
+	sort.Slice(ts, func(i, j int) bool { return ts[i].Before(ts[j]) })
+	return ts[0]
+}
+
+// Checkpoint signs the current log head with the device key.
+func (a *Agent) Checkpoint() error {
+	head, n, broken, err := a.Store.VerifyChain()
+	if err != nil {
+		return err
+	}
+	if broken != 0 {
+		a.Store.Append(store.Event{Kind: "security", Type: "log.integrity_failure", Actor: "service", Outcome: "fail", Detail: map[string]any{"first_broken_seq": broken}})
+		return nil
+	}
+	env, err := sign.SignJSON(sign.TypeCheckpoint, map[string]any{"head": head, "count": n, "at": time.Now().UTC()}, a.key, true)
+	if err != nil {
+		return err
+	}
+	b, _ := json.Marshal(env)
+	_, err = a.Store.DB().Exec(`INSERT OR REPLACE INTO checkpoints(seq,head_hash,ts,envelope) VALUES(?,?,?,?)`, n, head, time.Now().UTC().Format(time.RFC3339), string(b))
+	return err
+}

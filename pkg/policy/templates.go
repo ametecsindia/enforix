@@ -24,16 +24,16 @@ type Template struct {
 // personal Google accounts needs Chrome's AllowedDomainsForApps policy
 // (planned).
 var WebCategories = map[string][]string{
-	"social_media":     {"facebook.com", "instagram.com", "x.com", "twitter.com", "snapchat.com", "threads.net", "sharechat.com", "mojapp.in", "pinterest.com", "tumblr.com"},
-	"streaming":        {"youtube.com", "youtu.be", "netflix.com", "primevideo.com", "hotstar.com", "jiocinema.com", "sonyliv.com", "zee5.com", "mxplayer.in", "twitch.tv", "spotify.com", "gaana.com", "jiosaavn.com"},
-	"online_gaming":    {"roblox.com", "epicgames.com", "steampowered.com", "miniclip.com", "poki.com", "crazygames.com", "chess.com"},
-	"gambling":         {"bet365.com", "1xbet.com", "betway.com", "parimatch.com", "stake.com", "pokerstars.com"},
-	"personal_webmail": {"mail.yahoo.com", "outlook.live.com", "rediffmail.com", "proton.me", "protonmail.com", "gmx.com", "tutanota.com"},
-	"cloud_storage":    {"dropbox.com", "mega.nz", "mega.io", "box.com", "pcloud.com", "mediafire.com", "icedrive.net", "terabox.com"},
-	"file_sharing":     {"wetransfer.com", "sendspace.com", "file.io", "gofile.io", "filemail.com", "transfer.sh", "sendanywhere.com"},
-	"web_messaging":    {"web.whatsapp.com", "web.telegram.org", "discord.com", "messenger.com"},
-	"generative_ai":    {"chatgpt.com", "chat.openai.com", "gemini.google.com", "claude.ai", "perplexity.ai", "copilot.microsoft.com", "deepseek.com", "poe.com"},
-	"proxy_anonymiser": {"torproject.org", "hidemyass.com", "kproxy.com", "croxyproxy.com", "proxysite.com", "hide.me", "4everproxy.com"},
+	"social_media":      {"facebook.com", "instagram.com", "x.com", "twitter.com", "snapchat.com", "threads.net", "sharechat.com", "mojapp.in", "pinterest.com", "tumblr.com"},
+	"streaming":         {"youtube.com", "youtu.be", "netflix.com", "primevideo.com", "hotstar.com", "jiocinema.com", "sonyliv.com", "zee5.com", "mxplayer.in", "twitch.tv", "spotify.com", "gaana.com", "jiosaavn.com"},
+	"online_gaming":     {"roblox.com", "epicgames.com", "steampowered.com", "miniclip.com", "poki.com", "crazygames.com", "chess.com"},
+	"gambling":          {"bet365.com", "1xbet.com", "betway.com", "parimatch.com", "stake.com", "pokerstars.com"},
+	"personal_webmail":  {"mail.yahoo.com", "outlook.live.com", "rediffmail.com", "proton.me", "protonmail.com", "gmx.com", "tutanota.com"},
+	"cloud_storage":     {"dropbox.com", "mega.nz", "mega.io", "box.com", "pcloud.com", "mediafire.com", "icedrive.net", "terabox.com"},
+	"file_sharing":      {"wetransfer.com", "sendspace.com", "file.io", "gofile.io", "filemail.com", "transfer.sh", "sendanywhere.com"},
+	"web_messaging":     {"web.whatsapp.com", "web.telegram.org", "discord.com", "messenger.com"},
+	"generative_ai":     {"chatgpt.com", "chat.openai.com", "gemini.google.com", "claude.ai", "perplexity.ai", "copilot.microsoft.com", "deepseek.com", "poe.com"},
+	"proxy_anonymiser":  {"torproject.org", "hidemyass.com", "kproxy.com", "croxyproxy.com", "proxysite.com", "hide.me", "4everproxy.com"},
 	"software_download": {"softonic.com", "filehippo.com", "uptodown.com", "softpedia.com", "apkpure.com"},
 }
 

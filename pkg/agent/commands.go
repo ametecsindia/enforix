@@ -1,0 +1,367 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"enforix.in/enforix/pkg/evidence"
+	"enforix.in/enforix/pkg/ipc"
+	"enforix.in/enforix/pkg/licence"
+	"enforix.in/enforix/pkg/policy"
+	"enforix.in/enforix/pkg/sign"
+)
+
+func parse[T any](raw json.RawMessage) (T, error) {
+	var v T
+	if len(raw) == 0 {
+		return v, nil
+	}
+	d := json.NewDecoder(strings.NewReader(string(raw)))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&v); err != nil {
+		return v, fmt.Errorf("invalid arguments: %w", err)
+	}
+	return v, nil
+}
+
+type policySource struct {
+	Template string         `json:"template,omitempty"`
+	Policy   *policy.Policy `json:"policy,omitempty"`
+	Package  []byte         `json:"package,omitempty"` // .enfxpolicy
+	Mode     policy.Mode    `json:"mode,omitempty"`    // override template mode (audit first)
+	Keep     bool           `json:"keep_exceptions,omitempty"`
+}
+
+func (a *Agent) resolve(src policySource) (*policy.Policy, error) {
+	var p *policy.Policy
+	switch {
+	case src.Template != "":
+		t, ok := policy.TemplateByID(src.Template)
+		if !ok {
+			return nil, fmt.Errorf("unknown template %q", src.Template)
+		}
+		p = &t.Policy
+		p.CreatedAt = a.now()
+	case src.Policy != nil:
+		p = src.Policy
+	case len(src.Package) > 0:
+		var err error
+		if p, _, err = a.OpenPolicyPackage(src.Package); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("specify template, policy or package")
+	}
+	if src.Mode != "" {
+		p.Mode = src.Mode
+	}
+	// Template updates never silently drop approved exceptions (§22).
+	if src.Keep {
+		if cur, _, _ := a.Engine.Current(); cur != nil {
+			have := map[string]bool{}
+			for _, e := range p.Exceptions {
+				have[e.ID] = true
+			}
+			for _, e := range cur.Exceptions {
+				if !have[e.ID] {
+					p.Exceptions = append(p.Exceptions, e)
+				}
+			}
+		}
+	}
+	return p, nil
+}
+
+type exceptionArgs struct {
+	Category  string        `json:"category"`
+	Target    policy.Target `json:"target"`
+	Action    policy.Action `json:"action"`
+	Reason    string        `json:"reason"`
+	Minutes   int           `json:"minutes,omitempty"` // 0 + no expires_at = permanent
+	ExpiresAt *time.Time    `json:"expires_at,omitempty"`
+	Users     []string      `json:"users,omitempty"`
+}
+
+func bump(v string) string {
+	parts := strings.Split(v, ".")
+	var n int
+	fmt.Sscan(parts[len(parts)-1], &n)
+	parts[len(parts)-1] = fmt.Sprint(n + 1)
+	return strings.Join(parts, ".")
+}
+
+func (a *Agent) commands() *ipc.Dispatcher {
+	d := ipc.NewDispatcher()
+	E, A, S := ipc.RoleEmployee, ipc.RoleAuditor, ipc.RoleAdmin
+
+	d.Register("status", E, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		p, pv, _ := a.Engine.Current()
+		ls := a.LicenceStatus()
+		out := map[string]any{"version": a.cfg.Version, "caller": c.User, "role": c.Role.String(), "licence_state": ls.State,
+			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery()}
+		if p != nil {
+			out["policy"] = map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "mode": p.Mode, "applied_at": pv.CreatedAt}
+			var vr []evidence.ControlResult
+			json.Unmarshal(pv.Verify, &vr)
+			counts := map[evidence.Status]int{}
+			for _, r := range vr {
+				counts[r.Status]++
+			}
+			out["last_verification"] = counts
+		}
+		return out, nil
+	})
+	d.Register("templates.list", A, func(ipc.Caller, json.RawMessage) (any, error) {
+		type t struct {
+			ID, Name, Version, Applicability string
+			Limitations                      []string
+			Rules                            int
+			Mode                             policy.Mode
+		}
+		var out []t
+		for _, x := range policy.Templates() {
+			out = append(out, t{x.ID, x.Name, x.Version, x.Applicability, x.Limitations, len(x.Policy.Rules), x.Policy.Mode})
+		}
+		return out, nil
+	})
+	d.Register("catalog", A, func(ipc.Caller, json.RawMessage) (any, error) { return policy.Catalog, nil })
+	d.Register("policy.current", A, func(ipc.Caller, json.RawMessage) (any, error) {
+		p, pv, err := a.Engine.Current()
+		if err != nil || p == nil {
+			return nil, errors.New("no policy applied")
+		}
+		return map[string]any{"policy": p, "seq": pv.Seq, "status": pv.Status, "verification": pv.Verify, "next_change": p.NextChange(a.now())}, nil
+	})
+	d.Register("policy.history", A, func(ipc.Caller, json.RawMessage) (any, error) {
+		h, err := a.Engine.Store.PolicyHistory(100)
+		for i := range h {
+			h[i].Body, h[i].Snapshot = nil, nil
+		}
+		return h, err
+	})
+	d.Register("policy.preview", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		src, err := parse[policySource](raw)
+		if err != nil {
+			return nil, err
+		}
+		p, err := a.resolve(src)
+		if err != nil {
+			return nil, err
+		}
+		return a.Engine.Preview(p)
+	})
+	d.Register("policy.apply", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		if !a.LicenceStatus().Entitled(licence.FeatPolicyAuthoring) {
+			return nil, errors.New("licence is not active: policy changes are unavailable. Enforcement, exceptions, rollback and recovery continue to work")
+		}
+		src, err := parse[policySource](raw)
+		if err != nil {
+			return nil, err
+		}
+		if len(src.Package) > 0 && !a.LicenceStatus().Entitled(licence.FeatPolicyImport) {
+			return nil, errors.New("licence is not active: policy import unavailable")
+		}
+		p, err := a.resolve(src)
+		if err != nil {
+			return nil, err
+		}
+		if cur, _, _ := a.Engine.Current(); cur != nil && cur.ID == p.ID && cur.Version == p.Version && src.Template == "" {
+			p.Version = bump(cur.Version)
+		}
+		for i := range p.Rules {
+			if p.Rules[i].ModifiedBy == "" {
+				p.Rules[i].ModifiedBy = c.User
+			}
+		}
+		return a.Engine.Apply(p, c.User)
+	})
+	d.Register("policy.rollback", S, func(c ipc.Caller, _ json.RawMessage) (any, error) { return a.Engine.Rollback(c.User) })
+	d.Register("policy.export", S, func(c ipc.Caller, _ json.RawMessage) (any, error) { return a.ExportPolicy(c.User) })
+
+	d.Register("exception.add", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[exceptionArgs](raw)
+		if err != nil {
+			return nil, err
+		}
+		p, _, err := a.Engine.Current()
+		if err != nil || p == nil {
+			return nil, errors.New("apply a policy before adding exceptions")
+		}
+		now := a.now()
+		ex := policy.Exception{ID: fmt.Sprintf("EXC-%s", now.Format("20060102150405")), Category: x.Category, Target: x.Target, Action: x.Action,
+			Reason: x.Reason, ApprovedBy: c.User, ApprovedAt: now, Scope: policy.Scope{Users: x.Users}}
+		if ex.Action == "" {
+			ex.Action = policy.Allow
+		}
+		switch {
+		case x.ExpiresAt != nil:
+			ex.ExpiresAt = x.ExpiresAt
+		case x.Minutes > 0:
+			t := now.Add(time.Duration(x.Minutes) * time.Minute)
+			ex.ExpiresAt = &t
+		}
+		p.Exceptions = append(p.Exceptions, ex)
+		p.Version = bump(p.Version)
+		res, err := a.Engine.Apply(p, c.User)
+		if err == nil && res.Status == "applied" {
+			a.logAdmin(c, "exception.created", "applied", map[string]any{"id": ex.ID, "category": ex.Category, "target": targetString(ex.Target), "reason": ex.Reason, "expires_at": ex.ExpiresAt})
+		}
+		return res, err
+	})
+	d.Register("exception.remove", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			ID     string `json:"id"`
+			Reason string `json:"reason"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		p, _, err := a.Engine.Current()
+		if err != nil || p == nil {
+			return nil, errors.New("no policy applied")
+		}
+		var keep []policy.Exception
+		for _, e := range p.Exceptions {
+			if e.ID != x.ID {
+				keep = append(keep, e)
+			}
+		}
+		if len(keep) == len(p.Exceptions) {
+			return nil, errors.New("exception not found")
+		}
+		p.Exceptions = keep
+		p.Version = bump(p.Version)
+		res, err := a.Engine.Apply(p, c.User)
+		if err == nil {
+			a.logAdmin(c, "exception.removed", res.Status, map[string]any{"id": x.ID, "reason": x.Reason})
+		}
+		return res, err
+	})
+	d.Register("events.list", A, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			Kind  string `json:"kind"`
+			Days  int    `json:"days"`
+			Limit int    `json:"limit"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		if x.Days <= 0 {
+			x.Days = 30
+		}
+		if x.Limit <= 0 || x.Limit > 5000 {
+			x.Limit = 500
+		}
+		return a.Store.Events(x.Kind, time.Now().AddDate(0, 0, -x.Days), x.Limit)
+	})
+	d.Register("verify.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		cs, err := a.Engine.Verify()
+		head, n, broken, _ := a.Store.VerifyChain()
+		return map[string]any{"controls": cs, "log_records": n, "log_head": head, "log_broken_at": broken}, err
+	})
+	d.Register("report.generate", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		return a.GenerateReport(context.Background(), c.User)
+	})
+	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.LicenceStatus(), nil })
+	d.Register("licence.activate", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			Code string `json:"code"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		env, err := a.activationRequest(x.Code, false)
+		if err != nil {
+			return nil, err
+		}
+		lic, err := a.post(context.Background(), "/api/v1/activations", env)
+		if err != nil {
+			a.logAdmin(c, "licence.activation_failed", "error", map[string]any{"error": err.Error()})
+			return nil, err
+		}
+		return a.storeLicence(lic, c.User, "activated")
+	})
+	d.Register("licence.offline_request", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			Code string `json:"code"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		env, err := a.activationRequest(x.Code, true)
+		if err == nil {
+			a.logAdmin(c, "licence.offline_request_created", "ok", nil)
+		}
+		return env, err
+	})
+	d.Register("licence.offline_renewal_request", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		s := a.LicenceStatus()
+		if s.Licence == nil {
+			return nil, errors.New("not activated")
+		}
+		return licence.SignRefresh(licence.RefreshRequest{LicenceID: s.Licence.LicenceID, AppVersion: a.cfg.Version, Nonce: nonce(), CreatedAt: time.Now().UTC()}, a.key)
+	})
+	d.Register("licence.import", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		env, err := parse[sign.Envelope](raw)
+		if err != nil {
+			return nil, err
+		}
+		return a.storeLicence(&env, c.User, "imported")
+	})
+	d.Register("licence.refresh", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		if err := a.RefreshLicence(context.Background(), true); err != nil {
+			return nil, err
+		}
+		return a.LicenceStatus(), nil
+	})
+	d.Register("licence.release", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		s := a.LicenceStatus()
+		if s.Licence == nil {
+			return nil, errors.New("not activated")
+		}
+		rcpt, err := licence.SignRelease(licence.ReleaseReceipt{LicenceID: s.Licence.LicenceID, ReleasedAt: time.Now().UTC(), Nonce: nonce()}, a.key)
+		if err != nil {
+			return nil, err
+		}
+		_, perr := a.post(context.Background(), "/api/v1/licences/release", rcpt)
+		a.Store.Set("licence.envelope", "")
+		a.logAdmin(c, "licence.released", "ok", map[string]any{"licence_id": s.Licence.LicenceID, "online": perr == nil})
+		// The policy keeps being enforced; releasing a licence never unprotects the PC.
+		return map[string]any{"receipt": rcpt, "submitted_online": perr == nil, "note": "if not submitted online, upload the receipt in the customer portal to free the seat"}, nil
+	})
+	d.Register("recovery.enter", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			Reason string `json:"reason"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return "recovery mode active: ENFORIX restrictions removed until recovery.exit", a.Engine.EnterRecovery(c.User, x.Reason)
+	})
+	d.Register("recovery.exit", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		return "enforcement resumed", a.Engine.ExitRecovery(c.User)
+	})
+	d.Register("org.set", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			Organisation string `json:"organisation"`
+			Branch       string `json:"branch"`
+			AssetID      string `json:"asset_id"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range map[string]string{"org.name": x.Organisation, "org.branch": x.Branch, "org.asset_id": x.AssetID} {
+			if len(v) > 200 {
+				return nil, errors.New("value too long")
+			}
+			a.Store.Set(k, v)
+		}
+		a.logAdmin(c, "org.updated", "ok", map[string]any{"organisation": x.Organisation, "branch": x.Branch, "asset_id": x.AssetID})
+		return "saved", nil
+	})
+	return d
+}

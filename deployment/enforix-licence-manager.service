@@ -1,0 +1,30 @@
+# /etc/systemd/system/enforix-licence-manager.service  (DRAFT - not deployed)
+[Unit]
+Description=ENFORIX Licence Manager
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=enforix
+Group=enforix
+ExecStart=/opt/enforix/bin/licence-manager
+Environment=ENFX_LISTEN=127.0.0.1:8081
+Environment=ENFX_DB_DSN=postgres://enforix_app@/enforix?host=/run/postgresql
+Environment=ENFX_LICENCE_KEY_FILE=/etc/enforix/keys/licence.key
+Environment=ENFX_ADMIN_TOKEN_FILE=/etc/enforix/admin.token
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+ReadOnlyPaths=/etc/enforix
+
+[Install]
+WantedBy=multi-user.target
