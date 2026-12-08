@@ -12,6 +12,7 @@ import (
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/licence"
 	"enforix.in/enforix/pkg/policy"
+	"enforix.in/enforix/pkg/posture"
 	"enforix.in/enforix/pkg/sign"
 )
 
@@ -127,6 +128,34 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			out = append(out, t{x.ID, x.Name, x.Version, x.Applicability, x.Limitations, len(x.Policy.Rules), x.Policy.Mode})
 		}
 		return out, nil
+	})
+	d.Register("templates.get", A, func(_ ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			ID string `json:"id"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		t, ok := policy.TemplateByID(x.ID)
+		if !ok {
+			return nil, errors.New("unknown template")
+		}
+		return t, nil
+	})
+	d.Register("policy.evaluate", A, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			Category string        `json:"category"`
+			Item     policy.Target `json:"item"`
+			User     string        `json:"user"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		p, _, err := a.Engine.Current()
+		if err != nil || p == nil {
+			return policy.Decision{Action: policy.Allow, Intended: policy.Allow, Reason: "no policy applied"}, nil
+		}
+		return p.Evaluate(policy.Request{Category: x.Category, Item: x.Item, User: x.User, At: a.now()}), nil
 	})
 	d.Register("catalog", A, func(ipc.Caller, json.RawMessage) (any, error) { return policy.Catalog, nil })
 	d.Register("policy.current", A, func(ipc.Caller, json.RawMessage) (any, error) {
@@ -265,6 +294,46 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	})
 	d.Register("report.generate", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		return a.GenerateReport(context.Background(), c.User)
+	})
+	d.Register("posture.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		if a.cfg.CollectPosture == nil {
+			return nil, errors.New("posture collection is not available on this platform")
+		}
+		f, err := a.cfg.CollectPosture(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		b, _ := json.Marshal(f)
+		a.Store.Set("posture.facts", string(b))
+		if f.OSCaption != "" {
+			a.Store.Set("posture.os", fmt.Sprintf("%s (build %d.%d)", f.OSCaption, f.OSBuild, f.OSUBR))
+		}
+		return map[string]any{"results": posture.Assess(f, a.now()), "facts": f}, nil
+	})
+	d.Register("inventory.get", A, func(ipc.Caller, json.RawMessage) (any, error) {
+		v, _ := a.Store.Get("posture.facts")
+		if v == "" {
+			return nil, errors.New("no inventory collected yet; run a security assessment")
+		}
+		return json.RawMessage(v), nil
+	})
+	d.Register("setup.state", E, func(ipc.Caller, json.RawMessage) (any, error) {
+		v, _ := a.Store.Get("setup.completed_at")
+		org, _ := a.Store.Get("org.name")
+		br, _ := a.Store.Get("org.branch")
+		as, _ := a.Store.Get("org.asset_id")
+		eula, _ := a.Store.Get("setup.eula_accepted_by")
+		return map[string]any{"completed_at": v, "organisation": org, "branch": br, "asset_id": as, "eula_accepted_by": eula, "endpoint_id": a.EndpointID()}, nil
+	})
+	d.Register("setup.accept_terms", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		a.Store.Set("setup.eula_accepted_by", c.User+" at "+a.now().Format(time.RFC3339))
+		a.logAdmin(c, "setup.terms_accepted", "ok", nil)
+		return "accepted", nil
+	})
+	d.Register("setup.complete", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		a.Store.Set("setup.completed_at", a.now().Format(time.RFC3339))
+		a.logAdmin(c, "setup.completed", "ok", nil)
+		return "completed", nil
 	})
 	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.LicenceStatus(), nil })
 	d.Register("licence.activate", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {

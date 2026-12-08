@@ -20,3 +20,14 @@
 | L-16 | Website category lists are curated static lists | new sites not covered | template updates |
 | L-17 | Windows lifecycle table is static | must be updated with releases | template/regulatory updates |
 | L-18 | No desktop UI, installer, updates, portal, website, payments yet | — | next milestones |
+
+## Windows version and edition support (added 2026-12-08)
+
+| Target | Status |
+|---|---|
+| Windows 11 23H2/24H2/25H2, LTSC 2024 (x64) | Primary target. Not yet validated on Windows (see WINDOWS-BUILD-AND-TEST.md). |
+| Windows 10 22H2 (19045), Windows 10 Enterprise LTSC 2021 (19044) | Supported target. Same registry mechanisms; posture marks 22H2 REVIEW (patched only under ESU: consumer to 2027-10-12, commercial up to 2028-10-10). Needs its own Windows test pass. |
+| Older Windows 10, 32-bit, ARM64 | Not supported (installer refuses). |
+| Home editions | Not supported for device control: Device Installation / Removable Storage policies are documented for Pro, Enterprise and Education. Posture check SYS-OS-002 reports REVIEW. |
+| WebView2 Runtime | Built into Windows 11; install.ps1 installs it on Windows 10 if missing (Microsoft-signed bootstrapper, signature checked). |
+| App Control for Business (planned adapter) | Will target Windows 10 1903+ and Windows 11; availability per edition to be confirmed during that work. |

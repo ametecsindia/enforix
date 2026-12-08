@@ -76,23 +76,23 @@ const rsa = `HKLM\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices (d
 
 var Catalog = []Category{
 	// ---- Device control
-	{ID: "usb_storage", Module: ModDevice, Title: "USB mass storage, pen drives, external HDD/SSD", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + `; per-device approvals via Device Installation Restrictions (AllowDenyLayered)`, Status: Implemented, TargetFields: devFields,
-		Limitation: "Machine-wide; per-Windows-user scope not supported by this mechanism. Per-device approval requires Windows 10 21H2+/Windows 11 layered device-install evaluation."},
+	{ID: "usb_storage", Module: ModDevice, Title: "USB mass storage, pen drives, external HDD/SSD", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + `; "approved devices only" uses Device Installation Restrictions (deny USBSTOR\Disk, allow approved instance/VID-PID IDs, layered)`, Status: Implemented, TargetFields: devFields,
+		Limitation: "Machine-wide; per-Windows-user scope not supported. Approved devices must be identified by device instance ID or VID/PID; a serial number alone cannot be enforced. Layered evaluation needs Windows 10 21H2+/Windows 11."},
 	{ID: "sd_card", Module: ModDevice, Title: "SD cards and memory card readers", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (Removable Disks class)", Status: Implemented, TargetFields: devFields,
 		Limitation: "Shares the Removable Disks class with USB storage; cannot be set independently of usb_storage."},
 	{ID: "cd_dvd", Module: ModDevice, Title: "CD/DVD drives", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (CD and DVD class)", Status: Implemented, TargetFields: devFields},
 	{ID: "mobile_mtp", Module: ModDevice, Title: "Mobile phone MTP/PTP file transfer", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (WPD Devices class)", Status: Implemented, TargetFields: devFields,
 		Limitation: "Charging continues. Phones exposing a USB mass-storage interface fall under usb_storage."},
 	{ID: "bluetooth_transfer", Module: ModDevice, Title: "Bluetooth file transfer (OBEX)", Actions: allActs, Method: WindowsNative, Mechanism: "Policy CSP Bluetooth/ServicesAllowedList (to evaluate)", Status: Planned, TargetFields: devFields},
-	{ID: "bluetooth_adapter", Module: ModDevice, Title: "Bluetooth adapters", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions by setup class {e0cbf06c-cd8b-4647-bb8a-263b43f0f974}", Status: Planned, TargetFields: devFields,
+	{ID: "bluetooth_adapter", Module: ModDevice, Title: "Bluetooth adapters", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions by setup class {e0cbf06c-cd8b-4647-bb8a-263b43f0f974}", Status: Implemented, TargetFields: devFields,
 		Limitation: "Blocking the adapter also blocks approved Bluetooth headsets."},
-	{ID: "usb_network", Module: ModDevice, Title: "USB tethering and USB network adapters", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions (Net class + RNDIS compatible IDs)", Status: Planned, TargetFields: devFields},
-	{ID: "printer", Module: ModDevice, Title: "Printers", Actions: allActs, Method: WindowsNative, Mechanism: "Point and Print restrictions / printer driver install restrictions (to evaluate)", Status: Planned, TargetFields: devFields},
+	{ID: "usb_network", Module: ModDevice, Title: "USB tethering and USB network adapters", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions: deny RNDIS/NCM/ECM compatible IDs (retroactive)", Status: Implemented, TargetFields: devFields},
+	{ID: "printer", Module: ModDevice, Title: "Printers", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions: deny Printer and PrintQueue classes, allow approved device IDs (non-retroactive)", Status: Implemented, TargetFields: devFields},
 	{ID: "virtual_printer", Module: ModData, Title: "Virtual printers (Print to PDF/XPS)", Actions: allActs, Method: WindowsNative, Mechanism: "Remove/disable Windows optional features Printing-PrintToPDFServices-Features (to evaluate)", Status: Planned, TargetFields: []string{"product_name"}},
-	{ID: "scanner", Module: ModDevice, Title: "Scanners", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions (Image class)", Status: Planned, TargetFields: devFields},
-	{ID: "webcam", Module: ModMedia, Title: "Camera access", Actions: allActs, Method: WindowsNative, Mechanism: `Privacy capability access (HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy LetAppsAccessCamera)`, Status: Planned, TargetFields: appFields,
-		Limitation: "Desktop (Win32) apps are governed by the global camera switch, not per-app lists."},
-	{ID: "microphone", Module: ModMedia, Title: "Microphone access", Actions: allActs, Method: WindowsNative, Mechanism: "AppPrivacy LetAppsAccessMicrophone", Status: Planned, TargetFields: appFields,
+	{ID: "scanner", Module: ModDevice, Title: "Scanners", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions (Image class)", Status: Implemented, TargetFields: devFields},
+	{ID: "webcam", Module: ModMedia, Title: "Camera access", Actions: allActs, Method: WindowsNative, Mechanism: `AppPrivacy LetAppsAccessCamera=2 + device-wide ConsentStore webcam=Deny`, Status: Implemented, TargetFields: appFields,
+		Limitation: "All-or-nothing: no per-application approval. Blocking breaks video calls."},
+	{ID: "microphone", Module: ModMedia, Title: "Microphone access", Actions: allActs, Method: WindowsNative, Mechanism: "AppPrivacy LetAppsAccessMicrophone=2 + device-wide ConsentStore microphone=Deny", Status: Implemented, TargetFields: appFields,
 		Limitation: "Blocking the microphone globally breaks Meet/Teams/SmartDCM calls; prefer per-service browser policy."},
 
 	// ---- Application control

@@ -1,0 +1,385 @@
+// ENFORIX Desktop UI. Every value shown comes from the ENFORIX service over
+// authenticated IPC; nothing is simulated. Authorisation is enforced by the
+// service; the UI only hides controls the caller cannot use.
+'use strict';
+
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const IST = (t) => { if (!t) return '-'; const d = new Date(t); if (isNaN(d) || d.getFullYear() < 2000) return '-'; return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' IST'; };
+const badge = (s) => `<span class="b ${esc(String(s).replace(' ', ''))}">${esc(s)}</span>`;
+
+async function api(cmd, args) {
+  const r = await window.enfx(cmd, args === undefined ? null : args);
+  if (!r || !r.ok) throw new Error((r && r.error) || 'no response from ENFORIX service');
+  return r.data;
+}
+function toast(msg, err) {
+  const t = document.createElement('div'); t.className = 'toast' + (err ? ' e' : ''); t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), err ? 7000 : 3500);
+}
+function modal(html) {
+  const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = `<div class="card">${html}</div>`;
+  m.addEventListener('click', (e) => { if (e.target === m || e.target.dataset.close !== undefined) m.remove(); });
+  document.body.appendChild(m); return m;
+}
+const b64ToBytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+const fileToB64 = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(f); });
+
+const S = { status: null, catalog: [], role: 'employee', current: null, verify: null };
+const isAdmin = () => S.role === 'security-administrator';
+const isAuditor = () => S.role !== 'employee';
+
+// ---------------------------------------------------------------- navigation
+const NAV = [
+  ['Protection', [['overview', 'Overview', '◉'], ['device', 'Device Control', '⌁'], ['application', 'Application Control', '▣'], ['web', 'Web & Internet Control', '◎'], ['media', 'Media Control', '▶'], ['data', 'Data Protection', '⛨'], ['network', 'Network Security', '⇄'], ['system', 'System Security', '⚙']]],
+  ['Policy', [['policies', 'Security Policies', '☰'], ['approved', 'Approved Exceptions', '✓'], ['temporary', 'Temporary Exceptions', '⏱'], ['importexport', 'Policy Import & Export', '⇅']]],
+  ['Evidence', [['events', 'Security Events', '⚑'], ['auditlog', 'Audit Logs', '≣'], ['reports', 'Audit Reports', '⎙'], ['hardware', 'Hardware Inventory', '▤'], ['software', 'Software Inventory', '▦']]],
+  ['ENFORIX', [['licence', 'Licence Management', '⚿'], ['updates', 'Software Updates', '⟳'], ['settings', 'Settings', '⚙'], ['help', 'Help & Support', '?'], ['about', 'About ENFORIX', 'ⓘ']]],
+];
+const EMPLOYEE_PAGES = ['overview', 'help', 'about'];
+
+function renderNav() {
+  const page = location.hash.slice(1) || 'overview';
+  $('nav').innerHTML = NAV.map(([g, items]) => `<h6>${g}</h6>` + items.filter(([id]) => isAuditor() || EMPLOYEE_PAGES.includes(id))
+    .map(([id, label, ic]) => `<a href="#${id}" class="${id === page ? 'on' : ''}"><i>${ic}</i>${label}</a>`).join('')).join('');
+  const st = S.status || {};
+  $('.who').innerHTML = `<b>${esc(st.caller || '')}</b><br>${esc(S.role)}${isAdmin() ? '' : ` · <a href="#" id="elev" style="color:var(--teal)">Run as administrator</a>`}`;
+  const el = $('#elev'); if (el) el.onclick = (e) => { e.preventDefault(); if (window.elevate) window.elevate(); else toast('Restart ENFORIX with "Run as administrator".'); };
+}
+
+const PAGES = {};
+async function route() {
+  const page = location.hash.slice(1) || 'overview';
+  renderNav();
+  const fn = PAGES[page] || PAGES.overview;
+  $('main').innerHTML = `<div class="wrap"><div class="empty"><span class="spin"></span> Loading…</div></div>`;
+  try { $('main').innerHTML = await fn(); bind(page); }
+  catch (e) { $('main').innerHTML = head('Error', '') + `<div class="wrap"><div class="note e">${esc(e.message)}</div></div>`; }
+}
+const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>`;
+
+// ---------------------------------------------------------------- helpers
+async function loadCurrent() { try { S.current = await api('policy.current'); } catch { S.current = null; } return S.current; }
+async function loadVerify() { try { S.verify = await api('verify.run'); } catch { S.verify = null; } return S.verify; }
+const results = () => ((S.verify && S.verify.controls) || []);
+const rulesFor = (cat) => ((S.current && S.current.policy.rules) || []).filter((r) => r.category === cat);
+const statusTag = (c) => c.Status === 'implemented_unverified' ? '<span class="tag impl">Implemented · not yet verified on Windows</span>'
+  : c.Status === 'verified' ? '<span class="tag impl">Verified</span>' : c.Status === 'planned' ? '<span class="tag plan">Not enforced in this version</span>' : '<span class="tag unsup">Unsupported</span>';
+const methodName = { directly_enforced: 'Directly enforced', windows_integration: 'Windows integration', browser_integration: 'Browser integration', third_party_service_policy: 'Third-party service policy', audit_only: 'Audit only', unsupported: 'Unsupported' };
+const actionLabel = { allow: 'Allow', block: 'Block', readonly: 'Read-only', audit: 'Audit only' };
+function categoryAction(cat) { const r = rulesFor(cat).find((x) => x.target.any); return r ? r.action : 'allow'; }
+function resultFor(cat) {
+  const ids = rulesFor(cat).map((r) => r.id);
+  return results().find((x) => ids.includes(x.id));
+}
+const targetText = (t) => Object.entries(t || {}).filter(([k, v]) => v && k !== 'any').map(([k, v]) => `${k.replace('_', ' ')}: ${v}`).join(', ') || (t && t.any ? 'all' : '-');
+
+function categoryTable(module) {
+  const cats = S.catalog.filter((c) => c.Module === module);
+  return `<table><tr><th>Control</th><th>Setting</th><th>Enforcement</th><th>Last verification</th></tr>${cats.map((c) => {
+    const act = categoryAction(c.ID); const res = resultFor(c.ID);
+    const sel = isAdmin() ? `<select data-cat="${c.ID}">${c.Actions.map((a) => `<option value="${a}" ${a === act ? 'selected' : ''}>${actionLabel[a]}</option>`).join('')}</select>`
+      : `<b>${actionLabel[act]}</b>`;
+    return `<tr><td><b>${esc(c.Title)}</b><small>${esc(c.Mechanism)}</small>${c.Limitation ? `<small>⚠ ${esc(c.Limitation)}</small>` : ''}</td>
+      <td>${sel}</td><td>${esc(methodName[c.Method])}<br>${statusTag(c)}</td>
+      <td>${res ? badge(res.status) + `<small>${esc(res.detail).slice(0, 220)}</small>` : '<span class="muted">—</span>'}</td></tr>`;
+  }).join('')}</table>`;
+}
+
+async function basePolicy() {
+  if (S.current) return JSON.parse(JSON.stringify(S.current.policy));
+  const t = await api('templates.get', { id: 'custom' }); return t.policy;
+}
+function nextId(p, cat) {
+  const c = S.catalog.find((x) => x.ID === cat) || {}; const pfx = { device: 'DEV', application: 'APP', web: 'WEB', media: 'MED', data: 'DLP', network: 'NET', system: 'SYS' }[c.Module] || 'GEN';
+  let n = 100; (p.rules || []).forEach((r) => { const m = r.id.match(new RegExp(`^ENFX-${pfx}-(\\d+)$`)); if (m) n = Math.max(n, +m[1]); });
+  return `ENFX-${pfx}-${String(n + 1).padStart(3, '0')}`;
+}
+function setCategory(p, cat, action) {
+  p.rules = (p.rules || []).filter((r) => !(r.category === cat && r.target.any));
+  if (action !== 'allow') { const c = S.catalog.find((x) => x.ID === cat); p.rules.push({ id: nextId(p, cat), category: cat, title: c ? c.Title : cat, target: { any: true }, action, priority: 100, audit: true }); }
+}
+function addItem(p, cat, target, action, title) {
+  p.rules = p.rules || []; p.rules.push({ id: nextId(p, cat), category: cat, title: title || `${actionLabel[action]}: ${targetText(target)}`, target, action, priority: 100, audit: true });
+}
+
+// Draft -> Validate/Preview -> confirm -> Apply -> Verify result
+async function previewAndApply(src, title) {
+  const pv = await api('policy.preview', src);
+  const errs = (pv.issues || []).filter((i) => i.severity === 'error'); const warns = (pv.issues || []).filter((i) => i.severity !== 'error');
+  const list = (a, cls) => a.length ? `<ul class="clean ${cls || ''}">${a.map((x) => `<li>${esc(typeof x === 'string' ? x : `${x.ref}: ${x.message}`)}</li>`).join('')}</ul>` : '<p class="muted">None</p>';
+  const m = modal(`<h3>Policy impact preview — ${esc(title)}</h3>
+    ${errs.length ? `<div class="note e"><b>Validation errors — cannot apply</b>${list(errs)}</div>` : ''}
+    <h4>Windows settings that will change (${(pv.changes || []).length})</h4>${list(pv.changes || [])}
+    <h4>Conflicts with other policy sources (left untouched)</h4>${list(pv.conflicts || [])}
+    <h4>Notes and limitations</h4>${list([...(pv.notes || []), ...warns])}
+    <div class="note">A backup of every affected setting is taken before applying. If verification finds a mismatch the change is rolled back automatically.</div>
+    <div class="row"><button class="p" id="go" ${errs.length ? 'disabled' : ''}>Back up, apply and verify</button><button data-close>Cancel</button></div>`);
+  return new Promise((resolve) => {
+    m.querySelector('#go').onclick = async () => {
+      m.querySelector('#go').disabled = true; m.querySelector('#go').innerHTML = '<span class="spin"></span> Applying…';
+      try {
+        const r = await api('policy.apply', src); m.remove(); showApplyResult(r); resolve(r);
+      } catch (e) { m.remove(); toast(e.message, true); resolve(null); }
+    };
+  });
+}
+function showApplyResult(r) {
+  const cs = r.controls || [];
+  modal(`<h3>Result: ${esc(r.status)}</h3>${r.error ? `<div class="note e">${esc(r.error)}</div>` : ''}
+    ${r.status === 'applied' ? '<div class="note">Policy applied. PASS appears only where enforcement was observed; configured but untested controls show NOT VERIFIED.</div>' : ''}
+    ${cs.length ? `<table><tr><th>Control</th><th>Result</th><th>Detail</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td></tr>`).join('')}</table>` : ''}
+    <div class="row" style="margin-top:12px"><button class="p" data-close>Close</button></div>`);
+  refreshStatus().then(route);
+}
+
+async function refreshStatus() {
+  S.status = await api('status'); S.role = S.status.role;
+  if (isAuditor() && !S.catalog.length) S.catalog = await api('catalog');
+}
+
+// ---------------------------------------------------------------- pages
+PAGES.overview = async () => {
+  const st = S.status; let lic = null; try { lic = await api('licence.status'); } catch { }
+  if (isAuditor()) { await loadCurrent(); await loadVerify(); }
+  const counts = st.last_verification || {}; const cs = results();
+  const tot = (k) => cs.filter((c) => c.status === k).length;
+  const protectedOk = st.policy && st.policy.mode === 'enforce' && !st.recovery_mode;
+  const heroCls = st.recovery_mode ? 'bad' : protectedOk ? 'ok' : 'warn';
+  const heroTitle = st.recovery_mode ? 'Emergency recovery — restrictions suspended' : !st.policy ? 'No security policy applied' : st.policy.mode === 'audit' ? 'Audit mode — activity recorded, not blocked' : 'Policy enforced';
+  return head('Overview', 'Current protection status of this computer') + `<div class="wrap">
+  <div class="card hero"><div class="shield ${heroCls}">⛨</div><div><h2>${esc(heroTitle)}</h2>
+    <p>${st.policy ? `${esc(st.policy.name)} v${esc(st.policy.version)} · applied ${IST(st.policy.applied_at)}` : 'An administrator must choose and apply a policy.'}</p></div></div>
+  <div class="grid g4" style="margin-top:16px">
+    <div class="card kpi"><div class="v">${isAuditor() ? tot('PASS') : (counts.PASS || 0)}</div><div class="l">Verified controls (PASS)</div></div>
+    <div class="card kpi"><div class="v">${isAuditor() ? tot('FAIL') : (counts.FAIL || 0)}</div><div class="l">Failed controls</div></div>
+    <div class="card kpi"><div class="v">${isAuditor() ? tot('NOT VERIFIED') + tot('REVIEW') : (counts['NOT VERIFIED'] || 0) + (counts.REVIEW || 0)}</div><div class="l">Need review / not verified</div></div>
+    <div class="card kpi"><div class="v">${lic && lic.state !== 'not_activated' ? esc(lic.days_remaining) : '—'}</div><div class="l">Licence days remaining · ${esc(lic ? lic.state.replace(/_/g, ' ') : 'unknown')}</div></div>
+  </div>
+  ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Control verification <button id="reverify">Verify now</button></h3>
+    ${cs.length ? `<table><tr><th>Control</th><th>Result</th><th>Detail</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}
+    ${S.verify ? `<p class="muted">Audit log: ${S.verify.log_records} records, ${S.verify.log_broken_at ? `<b style="color:var(--fail)">integrity broken at record ${S.verify.log_broken_at}</b>` : 'hash chain intact'}.</p>` : ''}</div>`
+      : `<div class="note" style="margin-top:16px">This computer is protected by your organisation's ENFORIX security policy. Contact your IT administrator for exceptions. ENFORIX does not take screenshots, record your screen, log keystrokes or track your browsing.</div>`}
+  </div>`;
+};
+
+function modulePage(module, title, sub, extra = async () => '') {
+  return async () => {
+    await loadCurrent(); await loadVerify();
+    return head(title, sub, isAdmin() ? '' : '<span class="lock">Read-only — run as administrator to change</span>') + `<div class="wrap">
+      ${!S.current ? '<div class="note w">No policy is applied yet. Changes here start a new custom policy in enforcement mode — consider applying a template in audit mode first (Security Policies).</div>' : ''}
+      <div class="card">${categoryTable(module)}</div>${await extra()}</div>`;
+  };
+}
+async function itemList(cats, label) {
+  const items = ((S.current && S.current.policy.rules) || []).filter((r) => cats.includes(r.category) && !r.target.any);
+  return `<div class="card" style="margin-top:16px"><h3>${esc(label)}</h3>${items.length ? `<table><tr><th>Rule</th><th>Target</th><th>Action</th><th></th></tr>${items.map((r) => `<tr><td><b>${esc(r.id)}</b><small>${esc(r.category)}</small></td><td>${esc(targetText(r.target))}</td><td>${esc(actionLabel[r.action])}</td><td>${isAdmin() ? `<button class="d" data-delrule="${esc(r.id)}">Remove</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No device- or site-specific rules.</div>'}</div>`;
+}
+
+PAGES.device = modulePage('device', 'Device Control', 'USB storage, phones, Bluetooth, printers, scanners and network adapters', async () => {
+  let devs = []; try { devs = ((await api('inventory.get')).devices) || []; } catch { }
+  const rows = devs.filter((d) => /^(USB|USBSTOR|BTH|SWD\\PRINTENUM|SD)/i.test(d.instance_id) || ['Printer', 'Bluetooth', 'WPD', 'DiskDrive', 'Camera', 'Image'].includes(d.class));
+  return (await itemList(['usb_storage', 'sd_card', 'cd_dvd', 'mobile_mtp', 'bluetooth_adapter', 'usb_network', 'printer', 'scanner'], 'Approved and blocked devices')) +
+    `<div class="card" style="margin-top:16px"><h3>Devices present at last assessment <button data-go="system">Run assessment</button></h3>
+    ${rows.length ? `<table><tr><th>Device</th><th>Class</th><th>Instance ID</th><th></th></tr>${rows.map((d) => `<tr><td>${esc(d.name)}</td><td>${esc(d.class)}</td><td class="mono">${esc(d.instance_id)}</td>
+      <td>${isAdmin() ? `<div class="row"><button data-approve="${esc(d.instance_id)}" data-class="${esc(d.class)}">Approve</button><button class="d" data-blockdev="${esc(d.instance_id)}" data-class="${esc(d.class)}">Block</button></div>` : ''}</td></tr>`).join('')}</table>`
+      : '<div class="empty">No device inventory yet. Run a security assessment from System Security.</div>'}
+    <div class="note">Devices are identified by Windows device instance ID, never by display name. Keyboards, mice and headsets are not affected by storage, printer or tethering rules.</div></div>`;
+});
+PAGES.application = modulePage('application', 'Application Control', 'Allow-listing and block-listing by publisher, hash and path', async () =>
+  `<div class="note w">Application enforcement (Windows App Control for Business) is not yet active in this version. Rules can be prepared and are reported as UNSUPPORTED until the enforcement adapter is validated. Unmanaged browsers are detected by the System Security assessment.</div>`);
+PAGES.web = modulePage('web', 'Web & Internet Control', 'Category and domain rules for Google Chrome and Microsoft Edge', async () => {
+  const cats = Object.keys((S.current && S.current.policy.web_categories) || {});
+  const catRules = rulesFor('web_category');
+  const tmpl = await api('templates.get', { id: 'banking-recovery-agency' });
+  const all = Object.keys(tmpl.policy.web_categories || {});
+  const actOf = (c) => { const r = catRules.find((x) => x.target.web_category === c); return r ? r.action : 'allow'; };
+  return `<div class="card" style="margin-top:16px"><h3>Website categories</h3><table><tr><th>Category</th><th>Example sites</th><th>Setting</th></tr>
+    ${all.map((c) => `<tr><td><b>${esc(c.replace(/_/g, ' '))}</b></td><td><small>${esc((tmpl.policy.web_categories[c] || []).slice(0, 6).join(', '))}…</small></td>
+    <td>${isAdmin() ? `<select data-webcat="${c}">${['allow', 'block', 'audit'].map((a) => `<option value="${a}" ${actOf(c) === a ? 'selected' : ''}>${actionLabel[a]}</option>`).join('')}</select>` : actionLabel[actOf(c)]}</td></tr>`).join('')}</table>
+    <div class="note">Business services such as Google Meet, Google Workspace, Microsoft Teams, Zoom, Webex, SmartDCM and banking portals are not in any category list. Shared Google/Microsoft/CDN domains are never blocked.</div></div>
+    ${await itemList(['web_domain', 'media_streaming', 'personal_cloud'], 'Specific websites')}
+    ${isAdmin() ? `<div class="card" style="margin-top:16px"><h3>Add a website rule</h3><div class="row"><input id="dom" placeholder="example.com" style="flex:1"><select id="domact"><option value="block">Block</option><option value="allow">Allow (approved business site)</option></select><button class="p" id="adddom">Add</button></div></div>` : ''}`;
+});
+PAGES.media = modulePage('media', 'Media Control', 'Business communication allowed, entertainment streaming restricted', async () => {
+  const svc = [['Google Meet', 'meet.google.com'], ['Google Workspace', 'mail.google.com'], ['Microsoft Teams', 'teams.microsoft.com'], ['Zoom', 'zoom.us'], ['Cisco Webex', 'webex.com'], ['YouTube', 'youtube.com'], ['Netflix', 'netflix.com'], ['Instagram', 'instagram.com']];
+  const extra = (localStorage.getItem('smartdcm') || '').trim(); if (extra) svc.splice(5, 0, ['SmartDCM', extra]);
+  const ds = await Promise.all(svc.map(([, d]) => api('policy.evaluate', { category: 'web_domain', item: { domain: d } }).catch((e) => ({ action: 'error', reason: e.message }))));
+  return `<div class="card" style="margin-top:16px"><h3>How the current policy treats these services</h3><table><tr><th>Service</th><th>Domain</th><th>Decision</th><th>Reason</th></tr>
+    ${svc.map(([n, d], i) => `<tr><td><b>${esc(n)}</b></td><td class="mono">${esc(d)}</td><td>${ds[i].action === 'allow' ? '<span class="b PASS">ALLOWED</span>' : ds[i].action === 'block' ? '<span class="b FAIL">BLOCKED</span>' : badge(String(ds[i].action).toUpperCase())}</td><td><small>${esc(ds[i].reason)}</small></td></tr>`).join('')}</table>
+    <div class="row" style="margin-top:10px"><input id="sdcm" placeholder="SmartDCM domain to check, e.g. yourbank.smartdcm.in" value="${esc(extra)}" style="flex:1"><button id="sdcmsave">Check</button></div>
+    <div class="note">These decisions are evaluated live by the ENFORIX policy engine. Selective controls for microphone, camera and screen sharing per service are not available in this version; blocking the camera or microphone below affects all applications, including calls.</div></div>`;
+});
+PAGES.data = modulePage('data', 'Data Protection', 'Channel-based controls on where data can go', async () =>
+  `<div class="note">ENFORIX never reads or stores document, clipboard, email or message contents. Removable storage and phone transfer channels are under Device Control; cloud storage, file sharing and personal webmail sites under Web & Internet Control.</div>`);
+PAGES.network = modulePage('network', 'Network Security', 'Firewall assessment, tethering and VPN restrictions', async () => {
+  return `<div class="note">ENFORIX assesses Windows Firewall but does not change firewall rules, VPN or domain network policies. See System Security for the firewall, Remote Desktop and DNS-related checks. USB tethering is controlled under Device Control.</div>`;
+});
+PAGES.system = async () => {
+  const last = S.lastPosture;
+  return head('System Security', 'Windows security posture: detection and recommendations only', isAuditor() ? '<button class="p" id="runposture">Run assessment</button>' : '') + `<div class="wrap">
+    ${last ? `<div class="card"><h3>Assessment ${IST(last.facts.collected_at)}</h3><table><tr><th>Check</th><th>Result</th><th>Detail</th><th>Recommendation</th></tr>
+      ${last.results.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td><td><small>${esc(c.recommendation || '')}</small></td></tr>`).join('')}</table></div>`
+      : '<div class="card empty">Run an assessment to read the current Windows security configuration. It is read-only: ENFORIX never disables antivirus and never enables BitLocker without your approval.</div>'}</div>`;
+};
+PAGES.policies = async () => {
+  await loadCurrent(); const ts = await api('templates.list'); let hist = []; try { hist = await api('policy.history'); } catch { }
+  const cur = S.current && S.current.policy;
+  return head('Security Policies', 'Built-in templates, version history and rollback', isAdmin() && hist.length > 1 ? '<button id="rollback">Roll back to previous version</button>' : '') + `<div class="wrap">
+  <div class="card"><h3>Effective policy</h3>${cur ? `<p><b>${esc(cur.name)}</b> v${esc(cur.version)} · mode <b>${esc(cur.mode)}</b> · ${cur.rules.length} rules · ${(cur.exceptions || []).length} exceptions ${S.current.next_change ? `· next scheduled change ${IST(S.current.next_change)}` : ''}</p>` : '<p class="muted">No policy applied.</p>'}</div>
+  <div class="grid g2" style="margin-top:16px">${ts.map((t) => `<div class="card"><h3>${esc(t.Name)} <span class="tag">v${esc(t.Version)}</span></h3><p>${esc(t.Applicability)}</p>
+    <p class="muted">${t.Rules} rules · default mode ${esc(t.Mode)}</p><details><summary class="muted">Known limitations</summary><ul class="clean">${t.Limitations.map((l) => `<li><small>${esc(l)}</small></li>`).join('')}</ul></details>
+    ${isAdmin() ? `<div class="row" style="margin-top:10px"><button data-tmpl="${t.ID}" data-mode="audit">Preview in audit mode</button><button class="p" data-tmpl="${t.ID}" data-mode="enforce">Review and enforce</button></div>` : ''}</div>`).join('')}</div>
+  <div class="card" style="margin-top:16px"><h3>Version history</h3><table><tr><th>#</th><th>Policy</th><th>Status</th><th>By</th><th>When</th></tr>${hist.map((h) => `<tr><td>${h.seq}</td><td>${esc(h.policy_id)} v${esc(h.version)}</td><td>${esc(h.status)}</td><td>${esc(h.actor)}</td><td>${IST(h.created_at)}</td></tr>`).join('')}</table></div></div>`;
+};
+function exceptionPage(temp) {
+  return async () => {
+    await loadCurrent(); const now = Date.now();
+    const exs = ((S.current && S.current.policy.exceptions) || []).filter((e) => temp ? !!e.expires_at : !e.expires_at);
+    const cats = S.catalog.filter((c) => c.Status !== 'unsupported');
+    return head(temp ? 'Temporary Exceptions' : 'Approved Exceptions', temp ? 'Time-limited approvals; the original policy is restored automatically on expiry' : 'Permanent authorised deviations from policy') + `<div class="wrap">
+    <div class="card"><table><tr><th>ID</th><th>Category</th><th>Target</th><th>Reason</th><th>Approved by</th><th>${temp ? 'Expires' : 'Approved'}</th><th></th></tr>
+      ${exs.length ? exs.map((e) => `<tr><td><b>${esc(e.id)}</b></td><td>${esc(e.category)}</td><td>${esc(targetText(e.target))}</td><td>${esc(e.reason)}</td><td>${esc(e.approved_by)}</td>
+        <td>${temp ? `${IST(e.expires_at)}${new Date(e.expires_at) < now ? ' <span class="tag">expired</span>' : ''}` : IST(e.approved_at)}</td><td>${isAdmin() ? `<button class="d" data-delexc="${esc(e.id)}">Revoke</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="7" class="empty">None</td></tr>'}</table></div>
+    ${isAdmin() ? `<div class="card" style="margin-top:16px"><h3>New ${temp ? 'temporary' : 'permanent'} exception</h3><div class="grid g3">
+      <div><label>Control</label><select id="ecat">${cats.map((c) => `<option value="${c.ID}">${esc(c.Title)}</option>`).join('')}</select></div>
+      <div><label>Website domain (web controls)</label><input id="edom" placeholder="youtube.com"></div>
+      <div><label>Device instance ID or VID:PID (device controls)</label><input id="edev" placeholder="USBSTOR\\DISK&VEN_… or 0781:5581"></div>
+      <div><label>Access granted</label><select id="eact"><option value="allow">Allow</option><option value="readonly">Read-only (storage)</option></select></div>
+      ${temp ? `<div><label>Duration</label><select id="emin"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440">24 hours</option><option value="custom">Custom date/time</option></select></div><div><label>Custom expiry</label><input id="eexp" type="datetime-local"></div>` : ''}
+      <div><label>Windows users (optional, comma-separated DOMAIN\\user)</label><input id="eusers"></div></div>
+      <label>Business justification (required)</label><input id="ereason" style="width:100%" placeholder="e.g. Bank-mandated training video">
+      <div class="row" style="margin-top:12px"><button class="p" id="addexc" data-temp="${temp ? 1 : ''}">Approve exception</button><span class="muted">Recorded with your Windows identity and time.</span></div></div>` : ''}</div>`;
+  };
+}
+PAGES.approved = exceptionPage(false);
+PAGES.temporary = exceptionPage(true);
+PAGES.importexport = async () => head('Policy Import & Export', 'Configure one PC, deploy the signed policy to others in your organisation') + `<div class="wrap"><div class="grid g2">
+  <div class="card"><h3>Export</h3><p>Creates a <b>.enfxpolicy</b> file signed by this computer. It contains rules and exceptions only — never passwords, keys, activation codes or documents.</p>${isAdmin() ? '<button class="p" id="export">Export current policy</button>' : ''}</div>
+  <div class="card"><h3>Import</h3><p>Only policies exported by a licensed ENFORIX computer of <b>your own organisation</b> are accepted. You will see a full impact preview before anything changes.</p>${isAdmin() ? '<input type="file" id="impfile" accept=".enfxpolicy,.json"> <button class="p" id="import">Preview import</button>' : ''}</div></div></div>`;
+async function eventsPage(kind, title, sub) {
+  const evs = await api('events.list', { kind, days: 90, limit: 500 });
+  return head(title, sub, kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + `<div class="wrap"><div class="card">${evs && evs.length ? `<table><tr><th>Time</th><th>Event</th><th>Control</th><th>Outcome</th><th>Actor</th><th>Detail</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(e.type)}</b></td><td>${esc(e.control_id || '')}</td><td>${esc(e.outcome || '')}</td><td>${esc(e.actor || '')}</td><td><small class="mono">${esc(JSON.stringify(e.detail || {})).slice(0, 260)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No events in the last 90 days.</div>'}</div>
+  <p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
+}
+PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, conflict, drift and service health events');
+PAGES.auditlog = () => eventsPage('admin', 'Audit Logs', 'Every administrator action with Windows identity');
+PAGES.reports = async () => head('Audit Reports', 'Signed endpoint evidence for auditors') + `<div class="wrap"><div class="card"><h3>Complete Endpoint Security Assessment</h3>
+  <p>Runs verification and the Windows posture assessment, then produces a branded PDF, a CSV and a signed <b>.enfxevidence</b> file for the ENFORIX Audit Consolidator. Files are saved to <span class="mono">Documents\\ENFORIX</span>.</p>
+  ${isAuditor() ? '<button class="p" id="genreport">Generate report</button>' : ''}<div id="repout"></div></div>
+  <div class="note">Additional report layouts (device, USB, Bluetooth, application, web, exceptions, violations, administrator trail, inventory, regulatory mapping) are planned; their data is already included in the complete assessment and the signed evidence.</div></div>`;
+async function inventoryPage(hw) {
+  let f = null; try { f = await api('inventory.get'); } catch (e) { }
+  if (!f) return head(hw ? 'Hardware Inventory' : 'Software Inventory', '') + '<div class="wrap"><div class="card empty">No inventory yet. Run an assessment in System Security.</div></div>';
+  if (hw) { const h = f.hardware || {}; return head('Hardware Inventory', `Collected ${IST(f.collected_at)}`) + `<div class="wrap"><div class="card"><table>${[['Computer', f.computer_name], ['Manufacturer', h.manufacturer], ['Model', h.model], ['Serial number', h.serial], ['Processor', h.cpu], ['Memory', h.ram_gb + ' GB'], ['Disk', h.disk_gb + ' GB'], ['Operating system', `${f.os_caption} ${f.display_version || ''} (build ${f.os_build}.${f.os_ubr})`], ['TPM', f.tpm_version || '-'], ['Secure Boot', f.secure_boot == null ? 'unknown' : f.secure_boot ? 'on' : 'off']].map(([k, v]) => `<tr><td class="muted" style="width:220px">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table></div>
+    <div class="card" style="margin-top:16px"><h3>Devices (${(f.devices || []).length})</h3><table><tr><th>Name</th><th>Class</th><th>Status</th></tr>${(f.devices || []).map((d) => `<tr><td>${esc(d.name)}<small class="mono">${esc(d.instance_id)}</small></td><td>${esc(d.class)}</td><td>${esc(d.status)}</td></tr>`).join('')}</table></div></div>`; }
+  const sw = f.software || [];
+  return head('Software Inventory', `${sw.length} installed applications · collected ${IST(f.collected_at)}`) + `<div class="wrap"><div class="card"><input id="swq" placeholder="Search" style="width:300px;margin-bottom:10px"><table id="swt"><tr><th>Application</th><th>Publisher</th><th>Version</th></tr>${sw.map((s) => `<tr><td>${esc(s.name)}</td><td>${esc(s.publisher)}</td><td>${esc(s.version)}</td></tr>`).join('')}</table></div></div>`;
+}
+PAGES.hardware = () => inventoryPage(true);
+PAGES.software = () => inventoryPage(false);
+PAGES.licence = async () => {
+  const l = await api('licence.status'); const L = l.licence;
+  return head('Licence Management', 'Annual ENFORIX licence for this computer') + `<div class="wrap"><div class="grid g2">
+  <div class="card"><h3>Status</h3><p><b style="font-size:18px">${esc(l.state.replace(/_/g, ' ').toUpperCase())}</b> ${l.reason ? `<br><span class="muted">${esc(l.reason)}</span>` : ''}</p>
+    ${L ? `<table>${[['Organisation', L.customer_name], ['Valid from', IST(L.valid_from)], ['Valid until', IST(L.valid_until)], ['Grace period ends', IST(l.grace_ends)], ['Days remaining', l.days_remaining], ['Activation', L.offline ? 'Offline file' : 'Online'], ['Licence ID', L.licence_id], ['Next online check', L.offline ? '—' : IST(L.refresh_after)]].map(([k, v]) => `<tr><td class="muted">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : '<p class="muted">This computer is not activated. Protection features can be configured after activation.</p>'}
+    <div class="note">If the licence expires, ENFORIX keeps enforcing your last verified policy. Exceptions, rollback, recovery, reports and uninstall always remain available.</div></div>
+  <div class="card"><h3>Activate or renew</h3>${isAdmin() ? `<label>Activation code (from the customer portal)</label><div class="row"><input id="code" placeholder="ENFX-XXXX-XXXX-XXXX-XXXX-XXXX" style="flex:1"><button class="p" id="activate">Activate online</button></div>
+    <h4>No internet on this PC?</h4><div class="row"><button id="offreq">Create offline activation request</button><button id="offren" ${L ? '' : 'disabled'}>Create offline renewal request</button></div>
+    <label>Import licence file from the portal</label><div class="row"><input type="file" id="licfile"><button id="licimp">Import</button></div>
+    <h4>Other</h4><div class="row"><button id="licref" ${L && !L.offline ? '' : 'disabled'}>Check for renewal now</button><button class="d" id="licrel" ${L ? '' : 'disabled'}>Release licence (move to another PC)</button></div>` : '<p class="muted">Run as administrator to activate or renew.</p>'}</div></div></div>`;
+};
+PAGES.updates = async () => head('Software Updates', 'Signed updates from updates.enforix.in') + `<div class="wrap"><div class="card"><p>Installed version: <b>${esc(S.status.version)}</b></p>
+  <div class="note w">The signed update service is not yet live. Updates will be verified against Ametecs signing keys and package hashes before installation, with rollback and offline update packages. Downgrades to vulnerable versions will be refused.</div></div></div>`;
+PAGES.settings = async () => {
+  const s = await api('setup.state');
+  return head('Settings', 'Organisation identity, administration and recovery') + `<div class="wrap"><div class="grid g2">
+  <div class="card"><h3>Organisation and asset</h3><label>Organisation</label><input id="org" value="${esc(s.organisation)}" style="width:100%" ${isAdmin() ? '' : 'disabled'}>
+    <label>Branch</label><input id="branch" value="${esc(s.branch)}" style="width:100%" ${isAdmin() ? '' : 'disabled'}><label>Asset ID</label><input id="asset" value="${esc(s.asset_id)}" style="width:100%" ${isAdmin() ? '' : 'disabled'}>
+    ${isAdmin() ? '<div class="row" style="margin-top:12px"><button class="p" id="saveorg">Save</button></div>' : ''}<p class="muted">Endpoint identity: <span class="mono">${esc(s.endpoint_id)}</span></p></div>
+  <div class="card"><h3>Administrator access</h3><ul class="clean"><li><b>Security Administrator:</b> members of the Windows Administrators group, running ENFORIX elevated (UAC).</li><li><b>Read-only Auditor:</b> members of the local group "ENFORIX Auditors".</li><li><b>Employees:</b> protection status only.</li></ul>
+    <p class="muted">ENFORIX has no separate or hidden master password. Administrator recovery is through your own Windows administrator accounts.</p>
+    <h3 style="margin-top:18px">Emergency recovery</h3><p>Removes all ENFORIX restrictions immediately (your other policies are untouched) until you resume. Use when a business-critical application is blocked.</p>
+    ${isAdmin() ? (S.status.recovery_mode ? '<button class="p" id="recexit">Resume enforcement</button>' : '<div class="row"><input id="recreason" placeholder="Reason (required)" style="flex:1"><button class="d" id="recenter">Enter recovery</button></div>') : ''}</div></div></div>`;
+};
+PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p></div>
+  <div class="card"><h3>Something important is blocked?</h3><ol class="clean"><li>An administrator can add a temporary exception (Temporary Exceptions).</li><li>Or roll back to the previous policy (Security Policies).</li><li>In an emergency, use Settings → Emergency recovery.</li></ol></div></div></div>`;
+PAGES.about = async () => head('About ENFORIX', '') + `<div class="wrap"><div class="card" style="text-align:center"><img src="${window.ENFX_LOGO}" style="height:150px"><h2 style="color:var(--navy);margin:8px 0 2px">Enforce. Protect. Comply.</h2>
+  <p class="muted">Version ${esc(S.status.version)} · © Ametecs India Private Limited · enforix.in</p>
+  <p>Built for India. Designed for Secure Business.</p><div class="note" style="text-align:left">No server. No screenshots. No surveillance. ENFORIX contains no screenshot, screen-recording, keylogging, webcam/microphone capture, browsing-history or productivity-tracking functions. ENFORIX complements your antivirus; it does not replace it. Reports are evidence, not regulatory certification.</div></div></div>`;
+
+// ---------------------------------------------------------------- actions
+async function applyPolicyEdit(mut, title) {
+  try { const p = await basePolicy(); mut(p); await previewAndApply({ policy: p }, title); }
+  catch (e) { toast(e.message, true); }
+}
+async function saveFiles(files) {
+  const saved = []; for (const [name, b64] of files) saved.push(await window.saveFile(name, b64)); return saved;
+}
+
+function bind(page) {
+  document.querySelectorAll('select[data-cat]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => setCategory(p, s.dataset.cat, s.value), `${s.dataset.cat} → ${s.value}`));
+  document.querySelectorAll('select[data-webcat]').forEach((s) => s.onchange = async () => {
+    const t = await api('templates.get', { id: 'banking-recovery-agency' });
+    applyPolicyEdit((p) => { p.web_categories = p.web_categories || {}; p.web_categories[s.dataset.webcat] = t.policy.web_categories[s.dataset.webcat];
+      p.rules = (p.rules || []).filter((r) => !(r.category === 'web_category' && r.target.web_category === s.dataset.webcat));
+      if (s.value !== 'allow') addItem(p, 'web_category', { web_category: s.dataset.webcat }, s.value, 'Website category: ' + s.dataset.webcat); }, `category ${s.dataset.webcat} → ${s.value}`);
+  });
+  document.querySelectorAll('[data-delrule]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => { p.rules = p.rules.filter((r) => r.id !== b.dataset.delrule); }, 'remove ' + b.dataset.delrule));
+  const devCat = (cls, id) => /^USBSTOR/i.test(id) || cls === 'DiskDrive' ? 'usb_storage' : cls === 'Printer' ? 'printer' : cls === 'Bluetooth' || /^BTH/i.test(id) ? 'bluetooth_adapter' : cls === 'Net' ? 'usb_network' : cls === 'Image' ? 'scanner' : cls === 'WPD' ? 'mobile_mtp' : 'usb_storage';
+  document.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.approve), { instance_id: b.dataset.approve }, 'allow', 'Approved device'), 'approve device'));
+  document.querySelectorAll('[data-blockdev]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.blockdev), { instance_id: b.dataset.blockdev }, 'block', 'Blocked device'), 'block device'));
+  document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
+  document.querySelectorAll('[data-tmpl]').forEach((b) => b.onclick = () => previewAndApply({ template: b.dataset.tmpl, mode: b.dataset.mode, keep_exceptions: true }, `${b.dataset.tmpl} (${b.dataset.mode})`).catch((e) => toast(e.message, true)));
+  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason })); } catch (e) { toast(e.message, true); } });
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
+  on('reverify', () => route());
+  on('adddom', () => { const d = $('#dom').value.trim().toLowerCase(); if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)) throw new Error('Enter a domain like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
+  on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
+  on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });
+  on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback')); });
+  on('addexc', async (el) => {
+    const cat = $('#ecat').value, dom = $('#edom').value.trim(), dev = $('#edev').value.trim(), reason = $('#ereason').value.trim();
+    if (!reason) throw new Error('A business justification is required');
+    const target = {}; if (dom) target.domain = dom.toLowerCase();
+    if (dev) { const m = dev.match(/^([0-9a-f]{4}):([0-9a-f]{4})$/i); if (m) { target.vendor_id = m[1]; target.product_id = m[2]; } else target.instance_id = dev; }
+    if (!dom && !dev) throw new Error('Enter a website domain or a device identifier');
+    const args = { category: cat, target, action: $('#eact').value, reason };
+    const users = ($('#eusers').value || '').split(',').map((x) => x.trim()).filter(Boolean); if (users.length) args.users = users;
+    if (el.dataset.temp) { const v = $('#emin').value; if (v === 'custom') { const t = $('#eexp').value; if (!t) throw new Error('Choose the custom expiry'); args.expires_at = new Date(t).toISOString(); } else args.minutes = +v; }
+    showApplyResult(await api('exception.add', args));
+  });
+  on('export', async () => { const b = await api('policy.export'); const p = await saveFiles([[`ENFORIX-policy-${new Date().toISOString().slice(0, 10)}.enfxpolicy`, b]]); toast('Saved ' + p[0]); });
+  on('import', async () => { const f = $('#impfile').files[0]; if (!f) throw new Error('Choose a .enfxpolicy file'); await previewAndApply({ package: await fileToB64(f), keep_exceptions: true }, 'imported policy'); });
+  on('genreport', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing and signing…'; const r = await api('report.generate');
+    const paths = await saveFiles([[r.report_id + '.pdf', r.pdf], [r.report_id + '.csv', r.csv], [r.report_id + '.enfxevidence', r.evidence]]);
+    $('#repout').innerHTML = `<div class="note">Report <b>${esc(r.report_id)}</b> saved:<ul class="clean">${paths.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul>Evidence SHA-256: <span class="mono">${esc(r.sha256)}</span></div>`;
+    el.textContent = 'Generate report'; });
+  on('activate', async () => { const l = await api('licence.activate', { code: $('#code').value }); toast('Licence ' + l.state); route(); });
+  on('offreq', async () => { const code = prompt('Activation code'); if (!code) return; const env = await api('licence.offline_request', { code }); const p = await saveFiles([['enforix-activation-request.json', btoa(JSON.stringify(env))]]); toast('Saved ' + p[0] + ' — upload it in the customer portal'); });
+  on('offren', async () => { const env = await api('licence.offline_renewal_request'); const p = await saveFiles([['enforix-renewal-request.json', btoa(JSON.stringify(env))]]); toast('Saved ' + p[0]); });
+  on('licimp', async () => { const f = $('#licfile').files[0]; if (!f) throw new Error('Choose the licence file'); let j = JSON.parse(await f.text()); if (j.licence) j = j.licence; const l = await api('licence.import', j); toast('Licence ' + l.state); route(); });
+  on('licref', async () => { const l = await api('licence.refresh'); toast('Licence ' + l.state); route(); });
+  on('licrel', async () => { if (!confirm('Release this licence? Protection continues, but this PC will be unlicensed.')) return; const r = await api('licence.release'); await saveFiles([['enforix-release-receipt.json', btoa(JSON.stringify(r.receipt))]]); toast(r.submitted_online ? 'Released' : 'Receipt saved — upload it in the portal'); route(); });
+  on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value }); toast('Saved'); });
+  on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
+  on('recexit', async () => { await api('recovery.exit'); await refreshStatus(); route(); });
+  on('chain', async () => { const v = await api('verify.run'); toast(v.log_broken_at ? `Integrity BROKEN at record ${v.log_broken_at}` : `Hash chain intact (${v.log_records} records)`, !!v.log_broken_at); });
+  const q = $('#swq'); if (q) q.oninput = () => document.querySelectorAll('#swt tr').forEach((tr, i) => { if (i) tr.style.display = tr.textContent.toLowerCase().includes(q.value.toLowerCase()) ? '' : 'none'; });
+}
+
+// ---------------------------------------------------------------- start
+async function start() {
+  try { await refreshStatus(); }
+  catch (e) {
+    document.body.innerHTML = `<main style="display:grid;place-items:center"><div class="card" style="max-width:620px;text-align:center"><img src="${window.ENFX_LOGO}" style="height:120px">
+      <h2 style="color:var(--navy)">ENFORIX service is not running</h2><p>${esc(e.message)}</p>
+      <div class="note" style="text-align:left">Install or start the <b>ENFORIX Security Service</b> (run <span class="mono">install.ps1</span> from the ENFORIX package as administrator), then reopen this window. The desktop application only displays and changes what the service actually enforces.</div></div></main>`;
+    return;
+  }
+  if (isAdmin()) { const s = await api('setup.state'); if (!s.completed_at && !sessionStorage.getItem('skipwiz')) return window.ENFX_WIZARD(s); }
+  main();
+}
+function main() { window.onhashchange = route; route(); }
+window.ENFX = { api, esc, IST, badge, toast, modal, S, previewAndApply, saveFiles, route, refreshStatus, start, main, fileToB64, head };
+document.addEventListener('DOMContentLoaded', start);

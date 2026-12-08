@@ -52,6 +52,7 @@ type Facts struct {
 
 	Hardware Hardware   `json:"hardware"`
 	Software []Software `json:"software"`
+	Devices  []Device   `json:"devices"` // present USB/Bluetooth/storage/printer/camera devices
 	Errors   []string   `json:"errors,omitempty"`
 }
 
@@ -75,6 +76,13 @@ type Hardware struct {
 	DiskGB       int    `json:"disk_gb"`
 }
 
+type Device struct {
+	Name       string `json:"name"`
+	Class      string `json:"class"`
+	InstanceID string `json:"instance_id"`
+	Status     string `json:"status"`
+}
+
 type Software struct {
 	Name      string `json:"name"`
 	Publisher string `json:"publisher"`
@@ -92,6 +100,10 @@ var win11 = map[int]lifecycle{
 	26200: {"25H2", "2027-10-12", "2028-10-10"},
 	26300: {"26H2", "2028-10-10", "2029-10-09"},
 }
+
+var win10LTSC2021End = time.Date(2027, 1, 12, 0, 0, 0, 0, time.UTC)
+
+const win10Source = "Microsoft Windows 10 lifecycle and ESU announcements (retrieved 2026-12-08)"
 
 const lifecycleSource = "Microsoft Windows 11 release information (retrieved 2026-12-08)"
 
@@ -132,9 +144,17 @@ func Assess(f *Facts, now time.Time) []evidence.ControlResult {
 			add(unknown(id, t))
 		case strings.Contains(f.OSCaption, "LTSC") && f.OSBuild == 26100:
 			add(r(id, t, evidence.Pass, f.OSCaption+" (LTSC 2024, updates until 2029-10-09)", []string{lifecycleSource}, "", "CIS Windows benchmark"))
+		case f.OSBuild == 19044 && strings.Contains(f.OSCaption, "LTSC"):
+			add(r(id, t, map[bool]evidence.Status{true: evidence.Pass, false: evidence.Fail}[now.Before(win10LTSC2021End)],
+				f.OSCaption+" (LTSC 2021, Enterprise updates until 2027-01-12)", []string{win10Source}, "Plan the move to Windows 11 LTSC 2024 before 2027-01-12."))
+		case f.OSBuild == 19045:
+			// Windows 10 22H2 left mainstream support on 2025-10-14; it is patched only
+			// under Extended Security Updates, which ENFORIX cannot confirm locally.
+			add(r(id, t, evidence.Review, fmt.Sprintf("%s 22H2 (build %d.%d): mainstream support ended 2025-10-14; security updates continue only for PCs enrolled in Extended Security Updates (consumer ESU to 2027-10-12, commercial ESU up to 2028-10-10)", f.OSCaption, f.OSBuild, f.OSUBR), []string{win10Source},
+				"Confirm ESU enrolment (see SYS-PATCH-001 for the last update date) and record it as an approved exception, or upgrade to Windows 11."))
 		case f.OSBuild < 22000:
-			add(r(id, t, evidence.Fail, fmt.Sprintf("%s build %d: Windows 10 reached end of support on 2025-10-14", f.OSCaption, f.OSBuild), []string{lifecycleSource},
-				"Upgrade to a supported Windows 11 release, or confirm Extended Security Updates enrolment and record it as an approved exception."))
+			add(r(id, t, evidence.Fail, fmt.Sprintf("%s build %d: this Windows 10 release no longer receives security updates", f.OSCaption, f.OSBuild), []string{win10Source},
+				"Update to Windows 10 22H2 with Extended Security Updates, or upgrade to Windows 11."))
 		case !ok:
 			add(r(id, t, evidence.Review, fmt.Sprintf("%s build %d is not in ENFORIX's lifecycle table", f.OSCaption, f.OSBuild), nil, "Confirm support status with Microsoft lifecycle information."))
 		default:
@@ -149,6 +169,15 @@ func Assess(f *Facts, now time.Time) []evidence.ControlResult {
 				add(r(id, t, evidence.Fail, fmt.Sprintf("%s %s servicing ended on %s", f.OSCaption, lc.name, end), []string{lifecycleSource}, "Install the current Windows 11 feature update."))
 			}
 		}
+	}
+	// Edition: device-control policies ENFORIX writes are documented by
+	// Microsoft for Pro, Enterprise and Education; Home is not supported.
+	if strings.Contains(f.OSCaption, "Home") {
+		add(r("SYS-OS-002", "Windows edition supports ENFORIX device controls", evidence.Review,
+			f.OSCaption+": Device Installation and Removable Storage policies are documented for Pro, Enterprise and Education only; enforcement on Home is not verified", []string{"Microsoft Policy CSP edition tables"},
+			"Use Windows 10/11 Pro or higher on business PCs."))
+	} else if f.OSCaption != "" {
+		add(r("SYS-OS-002", "Windows edition supports ENFORIX device controls", evidence.Pass, f.OSCaption, nil, ""))
 	}
 	// Patch currency
 	if f.LastHotfixDate == nil {

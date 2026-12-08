@@ -32,7 +32,7 @@ type Engine struct {
 }
 
 func New(s *store.Store, r winreg.Registry, probes map[string]Probe) *Engine {
-	return &Engine{Store: s, Reg: r, Adapters: []Adapter{RemovableStorage{}, BrowserPolicy{}}, Probes: probes}
+	return &Engine{Store: s, Reg: r, Adapters: []Adapter{RemovableStorage{}, BrowserPolicy{}, DeviceInstall{}, Privacy{}}, Probes: probes}
 }
 
 type Preview struct {
@@ -203,6 +203,16 @@ func (e *Engine) verify(p *policy.Policy, compiled map[string]*policy.CategorySt
 		}
 		for _, cat := range a.Categories() {
 			st := compiled[cat]
+			if st == nil {
+				continue
+			}
+			// only adapters that actually enforce this category's state report on it
+			if own, _ := a.Desired(map[string]*policy.CategoryState{cat: st}); len(own) == 0 && st.Action != policy.Allow {
+				if _, seen := catResult[cat]; !seen {
+					catResult[cat] = evidence.ControlResult{Status: evidence.NotVerified, Detail: "no enforcement values required by " + a.Name(), CheckedAt: now}
+				}
+				continue
+			}
 			r := evidence.ControlResult{CheckedAt: now}
 			ev := []string{"registry readback of " + a.Name() + " policy values at " + now.Format(time.RFC3339)}
 			switch {
@@ -238,6 +248,9 @@ func (e *Engine) verify(p *policy.Policy, compiled map[string]*policy.CategorySt
 				}
 			}
 			r.Evidence = ev
+			if prev, ok := catResult[cat]; ok && !strings.HasPrefix(prev.Detail, "no enforcement values") {
+				r = worse(prev, r)
+			}
 			catResult[cat] = r
 		}
 	}
@@ -412,4 +425,17 @@ func (e *Engine) log(kind, typ, control, ver, actor, outcome string, detail map[
 // Log exposes the audit log for other components (licence, reports).
 func (e *Engine) Log(kind, typ, actor, outcome string, detail map[string]any) {
 	e.log(kind, typ, "", "", actor, outcome, detail)
+}
+
+var severity = map[evidence.Status]int{evidence.Pass: 0, evidence.Exception: 1, evidence.NotVerified: 2, evidence.Review: 3, evidence.Unsupported: 4, evidence.Fail: 5}
+
+// worse merges results from two adapters enforcing the same category.
+func worse(a, b evidence.ControlResult) evidence.ControlResult {
+	out := a
+	if severity[b.Status] > severity[a.Status] {
+		out = b
+	}
+	out.Detail = a.Detail + " | " + b.Detail
+	out.Evidence = append(append([]string{}, a.Evidence...), b.Evidence...)
+	return out
 }

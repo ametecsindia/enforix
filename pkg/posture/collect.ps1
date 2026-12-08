@@ -73,5 +73,7 @@ $r.hardware = [ordered]@{
 $paths = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
 $r.software = @(Try-Get 'software' { Get-ItemProperty $paths -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and -not $_.SystemComponent } |
   Sort-Object DisplayName -Unique | ForEach-Object { [ordered]@{ name = [string]$_.DisplayName; publisher = [string]$_.Publisher; version = [string]$_.DisplayVersion } } })
+$r.devices = @(Try-Get 'devices' { Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^(USB|USBSTOR|BTH|SWD\\PRINTENUM|SCSI|SD)' -or $_.Class -in @('Printer','Camera','Image','Bluetooth','WPD','DiskDrive','Net') } |
+  ForEach-Object { [ordered]@{ name = [string]$_.FriendlyName; class = [string]$_.Class; instance_id = [string]$_.InstanceId; status = [string]$_.Status } } })
 $r.collected_at = (Get-Date).ToUniversalTime().ToString('o')
 $r | ConvertTo-Json -Depth 5 -Compress

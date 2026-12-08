@@ -1,0 +1,30 @@
+{
+  "_note": "SYNTHETIC sample for the Linux UI harness and screenshots only. Not collected from a real PC.",
+  "collected_at": "2026-12-08T17:00:00Z",
+  "computer_name": "SAMPLE-PC-01",
+  "os_caption": "Microsoft Windows 11 Pro", "os_build": 26200, "os_ubr": 7462, "display_version": "25H2",
+  "domain_joined": false,
+  "last_hotfix_date": "2026-11-12T00:00:00Z", "wu_service_start": "Manual",
+  "av_products": [{"name": "Windows Defender", "product_state": 397568}],
+  "defender_realtime": true, "defender_sig_age_days": 1, "defender_service_on": true,
+  "firewall_profiles": {"Domain": true, "Private": true, "Public": true},
+  "bitlocker_os_protected": false, "bitlocker_recovery_password": false,
+  "secure_boot": true, "tpm_present": true, "tpm_ready": true, "tpm_version": "2.0",
+  "min_password_length": 8, "password_complexity": true, "lockout_threshold": 10, "inactivity_timeout_sec": 900,
+  "local_admins": ["SAMPLE-PC-01\\Administrator", "SAMPLE-PC-01\\itadmin"], "guest_enabled": false,
+  "rdp_enabled": false, "rdp_nla": true, "time_service_running": true, "eventlog_running": true, "security_log_max_mb": 20,
+  "hardware": {"manufacturer": "Sample Manufacturer", "model": "Sample Desktop", "serial": "SAMPLE-0001", "cpu": "Intel Core i5-12400", "ram_gb": 16, "disk_gb": 512},
+  "software": [
+    {"name": "Google Chrome", "publisher": "Google LLC", "version": "143.0.7499.41"},
+    {"name": "Microsoft Edge", "publisher": "Microsoft Corporation", "version": "143.0.3650.66"},
+    {"name": "Microsoft 365 Apps for business", "publisher": "Microsoft Corporation", "version": "16.0.19328"},
+    {"name": "AnyDesk", "publisher": "AnyDesk Software GmbH", "version": "9.5.2"},
+    {"name": "7-Zip 24.09 (x64)", "publisher": "Igor Pavlov", "version": "24.09"}
+  ],
+  "devices": [
+    {"name": "SanDisk Cruzer Blade USB Device", "class": "DiskDrive", "instance_id": "USBSTOR\\DISK&VEN_SANDISK&PROD_CRUZER_BLADE&REV_1.00\\4C530001230418101234&0", "status": "OK"},
+    {"name": "HP LaserJet M1136 MFP", "class": "Printer", "instance_id": "USBPRINT\\HPLASERJET_M1136_MFP\\7&1A2B3C4D&0&USB001", "status": "OK"},
+    {"name": "Intel(R) Wireless Bluetooth(R)", "class": "Bluetooth", "instance_id": "USB\\VID_8087&PID_0033\\5&2C4E1A2&0&10", "status": "OK"},
+    {"name": "Integrated Webcam", "class": "Camera", "instance_id": "USB\\VID_0C45&PID_6A13&MI_00\\6&1F2E3D4C&0&0000", "status": "OK"}
+  ]
+}

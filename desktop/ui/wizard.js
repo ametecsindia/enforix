@@ -1,0 +1,106 @@
+// ENFORIX first-time setup wizard (Blueprint step 11, expanded to 20 screens).
+// Every step calls the real service; nothing is applied without an explicit
+// preview and confirmation, and the default mode is Audit (never blocks).
+'use strict';
+(() => {
+  const { api, esc, badge, toast, IST } = window.ENFX;
+  let SHELL = '';
+  const done = () => { sessionStorage.setItem('skipwiz', '1'); document.body.innerHTML = SHELL; location.hash = 'overview'; window.ENFX.refreshStatus().then(window.ENFX.main); };
+  const W = { i: 0, state: null, lic: null, posture: null, templates: [], tmpl: null, mode: 'audit', domains: [], devices: [], preview: null, result: null, report: null };
+  const SUGGESTED = [['smartdcm', 'SmartDCM (enter your SmartDCM domain)', ''], ['meet.google.com', 'Google Meet', 'meet.google.com'], ['mail.google.com', 'Gmail', 'mail.google.com'], ['outlook.office.com', 'Outlook on the web', 'outlook.office.com'], ['onlinesbi.sbi', 'State Bank of India', 'onlinesbi.sbi'], ['hdfcbank.com', 'HDFC Bank', 'hdfcbank.com'], ['icicibank.com', 'ICICI Bank', 'icicibank.com'], ['axisbank.com', 'Axis Bank', 'axisbank.com']];
+  const val = (id) => (document.getElementById(id) || {}).value || '';
+  const yes = (b) => b === true ? badge('PASS') : b === false ? badge('FAIL') : badge('NOT VERIFIED');
+
+  async function buildPolicy() {
+    const t = await api('templates.get', { id: W.tmpl }); const p = t.policy; p.mode = W.mode; p.rules = p.rules || [];
+    let n = 900; const add = (category, target, title) => p.rules.push({ id: `ENFX-SETUP-${++n}`, category, title, target, action: 'allow', priority: 200, audit: true });
+    W.domains.forEach((d) => add('web_domain', { domain: d }, 'Approved during setup: ' + d));
+    W.devices.forEach((d) => add(d.cat, { instance_id: d.id }, 'Approved during setup: ' + d.name));
+    return p;
+  }
+  const devCat = (d) => /^USBSTOR/i.test(d.instance_id) ? 'usb_storage' : d.class === 'Printer' ? 'printer' : d.class === 'Bluetooth' ? 'bluetooth_adapter' : d.class === 'Image' ? 'scanner' : d.class === 'Camera' ? 'webcam' : d.class === 'WPD' ? 'mobile_mtp' : d.class === 'Net' ? 'usb_network' : null;
+
+  // [title, render() -> html, next() -> throws to stay on the step]
+  const STEPS = [
+    ['Welcome', async () => `<h2>Welcome to ENFORIX</h2><p>Enforce. Protect. Comply. This wizard prepares this PC in about ten minutes. Nothing is enforced until you review a preview and confirm it, and every change can be rolled back.</p><div class="note">You are signed in as <b>${esc(window.ENFX.S.status.caller)}</b> (Security Administrator).</div>`],
+    ['Licence agreement', async () => `<h2>Licence agreement</h2><div class="card" style="max-height:260px;overflow:auto;font-size:13px">ENFORIX is licensed per PC per year, paid annually in advance. The licence is bound to this PC's device key. On expiry ENFORIX keeps your existing protection in place; it never removes protection because a licence has expired. Reports produced by ENFORIX are technical evidence of configuration; they are not regulatory certification or approval by any bank, regulator or authority. ENFORIX complements, and does not replace, antivirus software. Full terms: enforix.in/terms.</div>
+      <label><input type="checkbox" id="eula" ${W.state.eula_accepted_by ? 'checked' : ''}> I accept the ENFORIX licence agreement on behalf of my organisation</label>`,
+      async () => { if (!document.getElementById('eula').checked) throw new Error('Accept the licence agreement to continue'); if (!W.state.eula_accepted_by) await api('setup.accept_terms'); }],
+    ['Privacy notice', async () => `<h2>Privacy notice</h2><p>No server. No screenshots. No surveillance.</p><ul class="clean"><li>ENFORIX has <b>no</b> screenshot, screen recording, live view, keylogging, webcam or microphone capture, attendance, idle or productivity tracking, browsing history, clipboard or document collection.</li><li>Security events (for example "USB storage blocked") are stored only on this PC, in a tamper-evident log.</li><li>Nothing is uploaded to Ametecs. Only licence activation and renewal contact the Ametecs licence server, sending the activation code, a device key and the PC name.</li><li>Inform employees that this PC is protected by ENFORIX; employees can see the protection status at any time.</li></ul>`],
+    ['Windows compatibility', async () => { if (!W.posture) W.posture = await api('posture.run'); const f = W.posture.facts; const os = W.posture.results.find((r) => r.id === 'SYS-OS-001') || {};
+      return `<h2>Windows compatibility</h2><table><tr><td>Computer</td><td>${esc(f.computer_name)}</td></tr><tr><td>Windows</td><td>${esc(f.os_caption)} ${esc(f.display_version)} (build ${f.os_build}.${f.os_ubr})</td></tr><tr><td>Support status</td><td>${badge(os.status || 'NOT VERIFIED')} <small>${esc(os.detail || '')}</small></td></tr><tr><td>TPM</td><td>${yes(f.tpm_ready)} ${esc(f.tpm_version || '')}</td></tr><tr><td>Secure Boot</td><td>${yes(f.secure_boot)}</td></tr><tr><td>Domain joined</td><td>${f.domain_joined ? 'Yes: your domain Group Policy takes precedence; ENFORIX never overwrites settings it did not write' : 'No'}</td></tr></table>`; }],
+    ['Security software', async () => { const f = W.posture.facts;
+      return `<h2>Security software</h2><table><tr><th>Product</th><th>State</th></tr>${(f.av_products || []).map((a) => `<tr><td>${esc(a.name)}</td><td>${(a.product_state & 0x1000) ? 'Real-time protection on' : 'Real-time protection off'}</td></tr>`).join('') || '<tr><td colspan=2>No antivirus registered with Windows Security Center</td></tr>'}</table><p>Defender real-time protection: ${yes(f.defender_realtime)} · Firewall: ${Object.entries(f.firewall_profiles || {}).map(([k, v]) => `${esc(k)} ${yes(v)}`).join(' ')}</p><div class="note">ENFORIX works alongside your antivirus and does not replace it.</div>`; }],
+    ['Activate licence', async () => { W.lic = await api('licence.status'); const l = W.lic;
+      return `<h2>Activate licence</h2><p>Current state: <span class="tag impl">${esc(String(l.state).replace(/_/g, ' '))}</span> ${l.licence ? `${esc(l.licence.customer_name)}, valid until ${IST(l.licence.valid_until)}` : ''}</p>
+      ${l.licence ? '' : `<label>Activation code (from portal.enforix.in)</label><div class="row"><input id="wcode" style="flex:1" placeholder="ENFX-XXXX-XXXX-XXXX"><button class="p" id="wact">Activate online</button></div>
+      <label>No internet on this PC? Import a signed licence file</label><input type="file" id="wlic" accept=".json,.enfxlicence">
+      <p class="muted">You can also continue unlicensed and activate later from Licence Management. Without a licence ENFORIX runs in Audit mode only.</p>`}`; },
+      async () => { const f = (document.getElementById('wlic') || {}).files; if (f && f[0]) { let j = JSON.parse(await f[0].text()); if (j.licence) j = j.licence; W.lic = await api('licence.import', j); } }],
+    ['Organisation', async () => `<h2>Organisation details</h2><p class="muted">Printed on audit reports and used by the Audit Consolidator to group endpoints.</p>
+      <label>Organisation</label><input id="worg" style="width:100%" value="${esc(W.state.organisation || (W.lic && W.lic.licence ? W.lic.licence.customer_name : ''))}"><div class="grid g2"><div><label>Branch / department</label><input id="wbr" style="width:100%" value="${esc(W.state.branch)}"></div><div><label>Asset ID</label><input id="wasset" style="width:100%" value="${esc(W.state.asset_id)}"></div></div>`,
+      async () => { if (!val('worg').trim()) throw new Error('Organisation name is required'); await api('org.set', { organisation: val('worg').trim(), branch: val('wbr').trim(), asset_id: val('wasset').trim() }); }],
+    ['Administrators', async () => `<h2>Administrator access</h2><ul class="clean"><li><b>Security Administrators</b>: members of the Windows Administrators group, running ENFORIX elevated.</li><li><b>Read-only Auditors</b>: add Windows accounts to the local group <b>ENFORIX Auditors</b> (Computer Management → Local Users and Groups).</li><li><b>Employees</b>: see protection status only.</li></ul><div class="note w">ENFORIX has no hidden master password. Keep at least two Windows administrator accounts you control.</div>
+      <p>Local administrators on this PC: ${(W.posture.facts.local_admins || []).map(esc).join(', ') || '-'}</p>`],
+    ['Emergency recovery', async () => `<h2>Emergency recovery</h2><p>If a business-critical application is ever blocked, an administrator can open <b>Settings → Emergency recovery</b>. It removes only ENFORIX's own settings at once, records who did it and why, and leaves your other policies untouched. Enforcement resumes when you choose.</p><p>From the command line (elevated): <span class="mono">enforixctl recovery enter "reason"</span></p>`],
+    ['Baseline scan', async () => { const rs = W.posture.results; const c = (s) => rs.filter((r) => r.status === s).length;
+      return `<h2>Baseline security scan</h2><p>${badge('PASS')} ${c('PASS')} &nbsp; ${badge('FAIL')} ${c('FAIL')} &nbsp; ${badge('REVIEW')} ${c('REVIEW')}</p><table><tr><th>Check</th><th>Result</th></tr>${rs.map((r) => `<tr><td><b>${esc(r.id)}</b><small>${esc(r.title)}</small></td><td>${badge(r.status)}<small>${esc(r.detail)}</small></td></tr>`).join('')}</table>`; }],
+    ['Devices found', async () => { const ds = (W.posture.facts.devices || []).filter(devCat);
+      return `<h2>Devices found</h2><p class="muted">Peripherals currently known to Windows. You can approve the ones your business needs in step 15.</p><table><tr><th>Device</th><th>Class</th><th>Status</th></tr>${ds.map((d) => `<tr><td>${esc(d.name)}<small class="mono">${esc(d.instance_id)}</small></td><td>${esc(d.class)}</td><td>${esc(d.status)}</td></tr>`).join('') || '<tr><td colspan=3>No removable or peripheral devices found</td></tr>'}</table>`; }],
+    ['Security template', async () => { if (!W.templates.length) W.templates = await api('templates.list'); W.tmpl = W.tmpl || 'banking-recovery-agency';
+      return `<h2>Choose a security template</h2>${W.templates.map((t) => `<label class="card" style="display:block;margin:8px 0;cursor:pointer;color:var(--text)"><input type="radio" name="wt" value="${esc(t.ID)}" ${t.ID === W.tmpl ? 'checked' : ''}> <b>${esc(t.Name)}</b> <span class="tag">v${esc(t.Version)}</span><small style="display:block;color:var(--muted)">${esc(t.Applicability)}</small></label>`).join('')}`; },
+      async () => { W.tmpl = (document.querySelector('input[name=wt]:checked') || {}).value; if (!W.tmpl) throw new Error('Choose a template'); }],
+    ['Enforcement mode', async () => `<h2>Enforcement mode</h2><label class="card" style="display:block;color:var(--text)"><input type="radio" name="wm" value="audit" ${W.mode === 'audit' ? 'checked' : ''}> <b>Audit (recommended first)</b><small style="display:block">Records what would be blocked without blocking anything. Run for a few days, review Security Events, then switch to Enforce.</small></label>
+      <label class="card" style="display:block;color:var(--text);margin-top:8px"><input type="radio" name="wm" value="enforce" ${W.mode === 'enforce' ? 'checked' : ''} ${W.lic && W.lic.licence ? '' : 'disabled'}> <b>Enforce</b><small style="display:block">${W.lic && W.lic.licence ? 'Blocks according to the template from the moment it is applied.' : 'Requires an active licence.'}</small></label>`,
+      async () => { W.mode = (document.querySelector('input[name=wm]:checked') || {}).value || 'audit'; }],
+    ['Approved websites', async () => `<h2>Approved business websites</h2><p class="muted">These stay reachable whatever the template blocks.</p>${SUGGESTED.map(([k, label, d]) => `<div class="row" style="margin:6px 0"><input type="checkbox" data-dom="${k}" ${W.domains.includes(d || localStorage.getItem('smartdcm')) && (d || localStorage.getItem('smartdcm')) ? 'checked' : ''}> <span style="width:230px">${esc(label)}</span>${d ? `<span class="mono">${esc(d)}</span>` : `<input id="wsdcm" placeholder="smartdcm.yourcompany.in" value="${esc(localStorage.getItem('smartdcm') || '')}">`}</div>`).join('')}
+      <label>Other domains (comma separated)</label><input id="wdx" style="width:100%" value="${esc(W.domains.filter((d) => !SUGGESTED.some((s) => s[2] === d) && d !== localStorage.getItem('smartdcm')).join(', '))}">`,
+      async () => { const out = []; document.querySelectorAll('[data-dom]').forEach((c) => { if (!c.checked) return; const s = SUGGESTED.find((x) => x[0] === c.dataset.dom); let d = s[2]; if (!d) { d = val('wsdcm').trim().toLowerCase(); localStorage.setItem('smartdcm', d); } if (d) out.push(d); });
+        val('wdx').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).forEach((d) => out.push(d));
+        const bad = out.find((d) => !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)); if (bad) throw new Error('Not a valid domain: ' + bad); W.domains = [...new Set(out)]; }],
+    ['Approved devices', async () => { const ds = (W.posture.facts.devices || []).filter(devCat);
+      return `<h2>Approved devices</h2><p class="muted">Tick the peripherals this PC needs (for example the branch printer or a company-issued USB drive). Everything else follows the template.</p>${ds.map((d, i) => `<label style="display:flex;gap:8px;color:var(--text)"><input type="checkbox" data-dev="${i}" ${W.devices.some((x) => x.id === d.instance_id) ? 'checked' : ''}> ${esc(d.name)} <span class="tag">${esc(devCat(d))}</span></label>`).join('') || '<p>No peripherals found.</p>'}`; },
+      async () => { const ds = (W.posture.facts.devices || []).filter(devCat); W.devices = [...document.querySelectorAll('[data-dev]:checked')].map((c) => { const d = ds[+c.dataset.dev]; return { id: d.instance_id, name: d.name, cat: devCat(d) }; }); }],
+    ['Preview impact', async () => { const pv = W.preview = await api('policy.preview', { policy: await buildPolicy() }); const errs = (pv.issues || []).filter((i) => i.severity === 'error');
+      const list = (a) => a.length ? `<ul class="clean">${a.map((x) => `<li>${esc(typeof x === 'string' ? x : `${x.ref}: ${x.message}`)}</li>`).join('')}</ul>` : '<p class="muted">None</p>';
+      return `<h2>Preview policy impact</h2><p>Template <b>${esc(W.tmpl)}</b>, mode <b>${esc(W.mode)}</b>, ${W.domains.length} approved websites, ${W.devices.length} approved devices.</p>${errs.length ? `<div class="note e">${list(errs)}</div>` : ''}<h4>Windows settings that will change (${(pv.changes || []).length})</h4>${list(pv.changes || [])}<h4>Conflicts (left untouched)</h4>${list(pv.conflicts || [])}<h4>Notes</h4>${list(pv.notes || [])}`; },
+      async () => { if ((W.preview.issues || []).some((i) => i.severity === 'error')) throw new Error('Fix the validation errors first'); }],
+    ['Back up and apply', async () => `<h2>Back up and apply</h2><p>ENFORIX will back up every affected Windows setting, apply the policy, then verify it. If verification finds a mismatch, the change is rolled back automatically.</p><button class="p" id="wapply">Back up, apply and verify</button><div id="wres">${W.result ? `<p>Result: ${badge(W.result.status === 'applied' ? 'PASS' : 'FAIL')} ${esc(W.result.status)} ${esc(W.result.error || '')}</p>` : ''}</div>`,
+      async () => { if (!W.result || W.result.status !== 'applied') throw new Error('Apply the policy first (or go Back to change it)'); }],
+    ['Verification', async () => { const cs = W.result.controls || [];
+      return `<h2>Verification</h2><div class="note">PASS appears only where enforcement was observed. Configured but not yet tested controls show NOT VERIFIED.</div><table><tr><th>Control</th><th>Result</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}<small>${esc(c.detail)}</small></td></tr>`).join('')}</table>`; }],
+    ['Initial audit report', async () => `<h2>Initial audit report</h2><p>Creates a signed PDF, CSV and evidence package in Documents\\ENFORIX. Share the evidence package with your auditor or bank; they can check it with the ENFORIX Audit Consolidator.</p><button class="p" id="wrep">Generate report</button><div id="wrepout">${W.report ? `<div class="note">Saved:<ul class="clean">${W.report.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul></div>` : ''}</div>`],
+    ['Finish', async () => `<h2>Setup complete</h2><p>ENFORIX is ${W.mode === 'audit' ? 'recording in <b>Audit</b> mode. Review Security Events over the next few days, then switch to Enforce from Security Policies.' : '<b>enforcing</b> the selected template.'}</p><ul class="clean"><li>Change rules: Protection pages and Security Policies</li><li>Temporary access: Temporary Exceptions</li><li>Evidence: Audit Reports</li></ul>`,
+      async () => { await api('setup.complete'); }],
+  ];
+
+  async function show() {
+    const [title, render] = STEPS[W.i]; const box = document.getElementById('wbody');
+    document.getElementById('wsteps').innerHTML = STEPS.map((_, k) => `<span class="${k <= W.i ? 'on' : ''}"></span>`).join('');
+    document.getElementById('wtitle').textContent = `Step ${W.i + 1} of ${STEPS.length} · ${title}`;
+    box.innerHTML = '<div class="empty"><span class="spin"></span> Working…</div>';
+    try { box.innerHTML = await render(); } catch (e) { box.innerHTML = `<div class="note e">${esc(e.message)}</div>`; }
+    document.getElementById('wback').disabled = W.i === 0;
+    document.getElementById('wnext').textContent = W.i === STEPS.length - 1 ? 'Open ENFORIX' : 'Next';
+    const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; const t = el.textContent; el.innerHTML = '<span class="spin"></span> Working…'; try { await fn(); } catch (e) { toast(e.message, true); } finally { el.disabled = false; el.textContent = t; } }; };
+    on('wact', async () => { W.lic = await api('licence.activate', { code: val('wcode') }); toast('Licence ' + W.lic.state); show(); });
+    on('wapply', async () => { W.result = await api('policy.apply', { policy: await buildPolicy(), keep_exceptions: true }); show(); });
+    on('wrep', async () => { const r = await api('report.generate'); W.report = await window.ENFX.saveFiles([[r.report_id + '.pdf', r.pdf], [r.report_id + '.csv', r.csv], [r.report_id + '.enfxevidence', r.evidence]]); show(); });
+  }
+
+  window.ENFX_WIZARD = async (state) => {
+    W.state = state; SHELL = document.body.innerHTML;
+    document.body.innerHTML = `<main style="display:flex;justify-content:center;background:var(--bg)"><div style="width:min(860px,94vw);padding:28px 0">
+      <div class="row" style="justify-content:space-between"><div class="row"><img src="${window.ENFX_LOGO}" style="height:44px"><b style="color:var(--navy);font-size:17px">Setup</b></div><a href="#" id="wskip" class="muted">Skip for now</a></div>
+      <div class="steps" id="wsteps"></div><p class="muted" id="wtitle"></p><div class="card" id="wbody" style="min-height:360px"></div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="wback">Back</button><button class="p" id="wnext">Next</button></div></div></main>`;
+    document.getElementById('wskip').onclick = (e) => { e.preventDefault(); done(); };
+    document.getElementById('wback').onclick = () => { if (W.i > 0) { W.i--; show(); } };
+    document.getElementById('wnext').onclick = async (e) => {
+      const next = STEPS[W.i][2]; e.target.disabled = true;
+      try { if (next) await next(); if (W.i === STEPS.length - 1) { done(); return; } W.i++; show(); }
+      catch (err) { toast(err.message, true); } finally { e.target.disabled = false; }
+    };
+    show();
+  };
+})();

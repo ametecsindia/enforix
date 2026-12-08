@@ -67,11 +67,14 @@ func (a RemovableStorage) Desired(states map[string]*policy.CategoryState) (Desi
 		case policy.ReadOnly:
 			l = 1
 		}
-		if l > 0 && len(st.Allowed) > 0 {
-			notes = append(notes, fmt.Sprintf("%s: %d approved device(s) cannot be exempted by Removable Storage Access; per-device approval is not implemented in this build, so approved devices are also restricted", cat, len(st.Allowed)))
+		if l == 2 && cat == "usb_storage" && len(st.Allowed) > 0 {
+			// "allow approved devices only": handled by the device-install
+			// adapter (deny USB disks, allow approved IDs), because Removable
+			// Storage Access cannot exempt individual devices.
+			continue
 		}
-		if len(st.Blocked)+len(st.ReadOnly) > 0 && l == 0 {
-			notes = append(notes, cat+": blocking selected devices only is not implemented in this build (needs Device Installation Restrictions)")
+		if l == 1 && len(st.Allowed) > 0 {
+			notes = append(notes, fmt.Sprintf("%s: read-only applies to all devices including %d approved device(s)", cat, len(st.Allowed)))
 		}
 		for _, g := range rsaClasses[cat] {
 			if l > level[g] {

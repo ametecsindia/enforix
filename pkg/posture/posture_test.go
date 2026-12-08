@@ -52,15 +52,24 @@ func TestMissingDataNeverPasses(t *testing.T) {
 
 func TestOSLifecycle(t *testing.T) {
 	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
-	cases := map[string]evidence.Status{}
 	for _, c := range []struct {
 		cap   string
 		build int
-	}{{"Microsoft Windows 11 Pro", 26100}, {"Microsoft Windows 11 Enterprise", 26100}, {"Microsoft Windows 10 Pro", 19045}, {"Microsoft Windows 11 Enterprise LTSC", 26100}} {
-		cases[c.cap+string(rune(c.build))] = Assess(&Facts{OSCaption: c.cap, OSBuild: c.build}, now)[0].Status
+		want  evidence.Status
+	}{
+		{"Microsoft Windows 11 Pro", 26100, evidence.Fail},
+		{"Microsoft Windows 11 Enterprise", 26100, evidence.Pass},
+		{"Microsoft Windows 11 Pro", 26200, evidence.Pass},
+		{"Microsoft Windows 11 Enterprise LTSC", 26100, evidence.Pass},
+		{"Microsoft Windows 10 Pro", 19045, evidence.Review},
+		{"Microsoft Windows 10 Enterprise LTSC", 19044, evidence.Pass},
+		{"Microsoft Windows 10 Pro", 19044, evidence.Fail},
+	} {
+		if got := Assess(&Facts{OSCaption: c.cap, OSBuild: c.build}, now)[0].Status; got != c.want {
+			t.Errorf("%s %d: got %s want %s", c.cap, c.build, got, c.want)
+		}
 	}
-	if cases["Microsoft Windows 11 Pro"+string(rune(26100))] != evidence.Fail || cases["Microsoft Windows 11 Enterprise"+string(rune(26100))] != evidence.Pass ||
-		cases["Microsoft Windows 10 Pro"+string(rune(19045))] != evidence.Fail || cases["Microsoft Windows 11 Enterprise LTSC"+string(rune(26100))] != evidence.Pass {
-		t.Fatalf("%v", cases)
+	if got := Assess(&Facts{OSCaption: "Microsoft Windows 10 Enterprise LTSC", OSBuild: 19044}, time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC))[0].Status; got != evidence.Fail {
+		t.Errorf("LTSC 2021 after end: %s", got)
 	}
 }
