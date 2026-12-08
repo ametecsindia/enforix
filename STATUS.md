@@ -1,7 +1,8 @@
 # ENFORIX — Project Status
 
 **Product:** ENFORIX by AMETECS — standalone endpoint security, policy enforcement & compliance
-**Last updated:** 2026-12-09 (IST) — Milestone 1
+**Last updated:** 2026-12-09 05:30 IST — Milestone 2 in progress; client evaluation pack delivered.
+**Executive report:** `docs/status-report/report.html` (PDF in project files). It supersedes the tables below where they differ: desktop app + wizard, Device Installation/privacy adapters, TPM key, trial, evaluation licence, PC details and Installation ID are now BUILT/BUILT+TESTED.
 **Read this first** when resuming work. Update it at every milestone.
 
 ## Status legend
@@ -21,7 +22,7 @@
 ## Environment & decisions
 
 - Stack: **Go** for everything (user-confirmed 2026-12-08). PostgreSQL 16 for the Licence Manager; SQLite (pure-Go `modernc.org/sqlite`) on endpoints. See `docs/ARCHITECTURE.md` ADRs.
-- Repository: independent, local git (`main`). No GitHub repository created yet (needs user go-ahead).
+- Repository: github.com/ametecsindia/enforix (private), branch `main`.
 - SmartEPT: **no access**. Nothing reused; nothing modified. Phase 1 assessment BLOCKED.
 - Keys: development licence key only (public half in `cmd/*/issuer_keys.pem`). Production keys: not generated.
 

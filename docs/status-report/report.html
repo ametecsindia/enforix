@@ -1,0 +1,233 @@
+<!DOCTYPE html><html lang="en-IN"><head><meta charset="utf-8"><title>ENFORIX Project Status Report</title>
+<style>
+@page{size:A4;margin:16mm 14mm 18mm}
+:root{--navy:#102A43;--teal:#24C7AD;--muted:#64748B;--line:#E3E8EE}
+body{font-family:"Segoe UI",Arial,sans-serif;font-size:9.5pt;color:#1F2D3D;line-height:1.4;margin:0}
+.cover{height:250mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always}
+.cover .top{border-bottom:3px solid var(--teal);padding-bottom:10px;display:flex;justify-content:space-between;align-items:flex-end}
+.cover img{height:120px}.cover h1{font-size:28pt;color:var(--navy);margin:40mm 0 4mm}.cover h2{font-size:13pt;color:var(--muted);font-weight:400;margin:0}
+.cover .meta{background:var(--navy);color:#fff;border-radius:8px;padding:14px 18px;font-size:10pt}.cover .meta b{color:var(--teal)}
+.cover .meta table td{color:#fff;border:0;padding:2px 14px 2px 0;background:transparent !important}
+h1.sec{font-size:15pt;color:var(--navy);border-bottom:2px solid var(--teal);padding-bottom:3px;margin:0 0 8px;page-break-after:avoid}
+h2{font-size:11.5pt;color:var(--navy);margin:12px 0 5px;page-break-after:avoid}
+section{page-break-before:always}section.flow{page-break-before:auto;margin-top:14px}
+table{width:100%;border-collapse:collapse;margin:4px 0 8px;font-size:8.8pt;page-break-inside:auto}tr{page-break-inside:avoid}
+th{background:var(--navy);color:#fff;text-align:left;padding:5px 7px;font-weight:600}td{padding:4px 7px;border-bottom:1px solid #EEF2F6;vertical-align:top}
+tr:nth-child(even) td{background:#F8FAFC}
+.s{display:inline-block;padding:1px 7px;border-radius:9px;font-size:7.6pt;font-weight:700;color:#fff;white-space:nowrap}
+.vw{background:#16803D}.it{background:#0f766e}.im{background:#1D4ED8}.pa{background:#B45309}.mo{background:#6B7280}.ns{background:#94A3B8}.bl{background:#B91C1C}.ok{background:#16803D}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0 10px}.tile{border-radius:8px;padding:10px 12px;color:#fff}.tile b{font-size:20pt;display:block;line-height:1.1}.tile span{font-size:8.5pt}
+.note{background:#F4F7FA;border:1px solid var(--line);border-left:4px solid var(--teal);padding:7px 10px;border-radius:5px;margin:6px 0}.note.w{border-left-color:#f59e0b}.note.e{border-left-color:#B91C1C}
+ul,ol{margin:3px 0 6px 18px;padding:0}li{margin:2px 0}code{font-family:Consolas,monospace;font-size:8.3pt;background:#EEF2F6;padding:0 3px;border-radius:3px}
+.small{font-size:8.3pt;color:var(--muted)}
+</style></head><body>
+
+<div class="cover">
+ <div class="top"><img src="../../assets/brand/ENFORIX_Logo.png" alt="ENFORIX"><div style="text-align:right;color:var(--muted)">Ametecs India Private Limited<br>Internal: for management review</div></div>
+ <div><h1>Project Status Report</h1><h2>Complete status of ENFORIX: what is built, what is ready for the client, what remains, and what is needed to finish</h2></div>
+ <div class="meta"><table><tr><td><b>Report date</b></td><td>09 Dec 2026, 05:30 AM IST</td></tr><tr><td><b>Build</b></td><td>0.1.0 (evaluation) · repository github.com/ametecsindia/enforix · commit 3a1bc7a</td></tr>
+ <tr><td><b>Stage</b></td><td>Milestone 1 complete · Milestone 2 in progress · client evaluation pack delivered</td></tr><tr><td><b>Tagline</b></td><td>Enforce. Protect. Comply.</td></tr></table></div>
+</div>
+
+<section style="page-break-before:auto">
+<h1 class="sec">1. Executive summary</h1>
+<div class="tiles">
+ <div class="tile" style="background:#0f766e"><b>45</b><span>automated tests passing (Linux, incl. licence server on PostgreSQL)</span></div>
+ <div class="tile" style="background:#102A43"><b>4</b><span>Windows programs built: service, desktop app, admin CLI, Audit Consolidator</span></div>
+ <div class="tile" style="background:#B45309"><b>0</b><span>features verified on a real Windows PC yet (first test: today 9 AM IST)</span></div>
+ <div class="tile" style="background:#6B7280"><b>6</b><span>major components not started: App Control, updates, Central, Portal, website, MSI</span></div>
+</div>
+<ul>
+<li><b>The endpoint product works end to end in testing:</b> policy engine, USB, device, web, camera and microphone controls, Windows security assessment, signed reports, and the multi-PC Audit Consolidator. The 22-page desktop app and 20-step setup wizard are built and were exercised in a browser harness.</li>
+<li><b>A client evaluation pack is ready for today's audit visit.</b> It contains the installer, a one-page guide, an offline evaluation licence valid until 12 Dec 2026, sample reports and auditor notes. It defaults to Audit mode, so nothing is blocked.</li>
+<li><b>The licensing backend is built and tested.</b> It covers activation, refresh, release, offline files, seat limits, renewals, GST calculation and the 3-day portal trial (one per PC, reinstall-proof).</li>
+<li><b>The main risk is that nothing has run on real Windows yet.</b> Everything Windows-facing was built and unit-tested in a Linux build environment. Today's 9 AM test on one PC is essential before the client installs it.</li>
+<li><b>Not started:</b> App Control (application blocking), signed updates, the Central Admin web app, the Customer Portal and payments, the public website and the MSI installer. Code signing is blocked on a certificate.</li>
+</ul>
+<div class="note w"><b>Honesty rule applied throughout.</b> A feature is marked VERIFIED ON WINDOWS only after it has been seen working on a Windows PC. No feature has that status yet. All PASS results in ENFORIX's own reports follow the same rule.</div>
+
+<h2>Status legend used in this report</h2>
+<table><tr><th style="width:24%">Status</th><th>Meaning</th></tr>
+<tr><td><span class="s vw">VERIFIED ON WINDOWS</span></td><td>Seen working on a Windows test PC. <b>None yet.</b></td></tr>
+<tr><td><span class="s it">BUILT + TESTED</span></td><td>Implemented, with logic covered by automated tests on Linux. Windows behaviour not yet verified.</td></tr>
+<tr><td><span class="s im">BUILT</span></td><td>Implemented and compiles for Windows, but not yet covered by automated tests or not testable off Windows.</td></tr>
+<tr><td><span class="s pa">PARTIAL</span></td><td>Part of the requirement is done; the gaps are listed.</td></tr>
+<tr><td><span class="s mo">MODEL ONLY</span></td><td>Appears in policies and reports, but there is no enforcement yet. Reported as UNSUPPORTED.</td></tr>
+<tr><td><span class="s ns">NOT STARTED</span></td><td>Nothing built yet.</td></tr>
+<tr><td><span class="s bl">BLOCKED</span></td><td>Needs access, a credential or an approval from Ametecs.</td></tr></table>
+</section>
+
+<section>
+<h1 class="sec">2. What has been built</h1>
+<h2>2.1 Endpoint software (runs on each Windows PC)</h2>
+<table><tr><th style="width:30%">Component</th><th style="width:16%">Status</th><th>What it does</th></tr>
+<tr><td>ENFORIX Security Service</td><td><span class="s im">BUILT</span></td><td>Background Windows service. Runs as LocalSystem, keeps its data in a folder only SYSTEM and administrators can access, and restarts automatically.</td></tr>
+<tr><td>Policy engine and safe pipeline</td><td><span class="s it">BUILT + TESTED</span></td><td>Each change goes through validate, preview, backup, apply, verify, then commit or automatic rollback. It never overwrites settings owned by other tools (Group Policy or MDM); clashes are reported as REVIEW.</td></tr>
+<tr><td>8 policy templates</td><td><span class="s it">BUILT + TESTED</span></td><td>Banking recovery agency, banking high security, NBFC recovery, BPO, corporate, accounts and finance, custom, audit-only. Each lists its limitations and ISO 27001:2022 references. Not validated against any bank's checklist.</td></tr>
+<tr><td>Exceptions, rollback, emergency recovery</td><td><span class="s it">BUILT + TESTED</span></td><td>Temporary exceptions (15 minutes to custom) and permanent ones, each with the approver recorded. One-click recovery removes only ENFORIX's own settings.</td></tr>
+<tr><td>Tamper-evident event log and trusted clock</td><td><span class="s it">BUILT + TESTED</span></td><td>Hash-chained local log with signed checkpoints. Turning the PC clock back cannot extend exceptions or licences.</td></tr>
+<tr><td>Device identity (TPM-backed)</td><td><span class="s im">BUILT</span></td><td>Non-exportable key in the TPM, self-tested before use, with a fallback to a key protected by Windows DPAPI. Shown on every report as the Installation ID (ENFX-XXXX-XXXX-XXXX-XXXX).</td></tr>
+<tr><td>Secure local control channel (IPC)</td><td><span class="s pa">PARTIAL</span></td><td>A named pipe that takes roles from the Windows login (Administrator, Auditor, Employee). The role checks are tested; the Windows pipe code is built but not yet run on Windows.</td></tr>
+<tr><td>Desktop application (22 pages)</td><td><span class="s im">BUILT</span></td><td>Navy and teal branded app on WebView2. It shows live data from the service only; nothing is simulated. Tested in a browser harness, not yet on Windows.</td></tr>
+<tr><td>20-step setup wizard</td><td><span class="s im">BUILT</span></td><td>Terms, privacy, compatibility, security software, licence, organisation and PC details, administrators, recovery, baseline scan, devices, template, mode (Audit by default), approved websites and devices, preview, apply, verify, first report.</td></tr>
+<tr><td>PC Details (asset assignment)</td><td><span class="s it">BUILT + TESTED</span></td><td>Assigned user, employee ID, designation, department, location, email, phone, reporting manager and their email, remarks. Typed in by an administrator, stored only on the PC, and printed on reports.</td></tr>
+<tr><td>Admin command line (enforixctl)</td><td><span class="s it">BUILT + TESTED</span></td><td>Status, assessment, PC details, report, apply, rollback, exceptions, licence and recovery. Fallback if the window cannot open.</td></tr>
+</table>
+
+<h2>2.2 Security controls</h2>
+<table><tr><th style="width:30%">Control</th><th style="width:16%">Status</th><th>How it is enforced</th></tr>
+<tr><td>USB storage, SD cards, CD/DVD, phone file transfer</td><td><span class="s it">BUILT + TESTED</span></td><td>Microsoft "Removable Storage Access" policies: block, read-only or audit. A live USB probe marks PASS only when access is actually observed being denied.</td></tr>
+<tr><td>Approved devices only, Bluetooth, USB tethering, printers, scanners</td><td><span class="s it">BUILT + TESTED</span></td><td>Microsoft Device Installation Restrictions, using a layered allow and deny by device ID or class.</td></tr>
+<tr><td>Camera and microphone</td><td><span class="s it">BUILT + TESTED</span></td><td>Windows privacy policies (all or nothing; blocking breaks video calls, and this is stated in the app).</td></tr>
+<tr><td>Websites by domain and category (Chrome, Edge)</td><td><span class="s it">BUILT + TESTED</span></td><td>Browser enterprise policies URLBlocklist and URLAllowlist, with 10 curated categories.</td></tr>
+<tr><td>Encrypted-DNS bypass, unmanaged browsers</td><td><span class="s it">BUILT + TESTED</span></td><td>DNS-over-HTTPS turned off in Chrome and Edge; other browsers are detected and flagged.</td></tr>
+<tr><td>Entertainment streaming, cloud storage, file sharing, personal webmail</td><td><span class="s it">BUILT + TESTED</span></td><td>Exact service domains only. Google Meet, Teams and SmartDCM are never touched.</td></tr>
+<tr><td>Application control (block apps, installers, scripts, remote-access tools, VPN)</td><td><span class="s mo">MODEL ONLY</span></td><td>Planned: Microsoft App Control for Business. Today these are reported as REVIEW in Audit mode, or UNSUPPORTED.</td></tr>
+<tr><td>Screen capture, clipboard</td><td><span class="s mo">MODEL ONLY</span></td><td>No reliable Windows mechanism without a kernel driver. Not offered by design.</td></tr>
+<tr><td>Firewall rule management</td><td><span class="s ns">NOT STARTED</span></td><td>Assessment only. ENFORIX reports the firewall state but does not change it.</td></tr>
+</table>
+</section>
+
+<section>
+<h2>2.3 Assessment, reports and evidence</h2>
+<table><tr><th style="width:30%">Component</th><th style="width:16%">Status</th><th>Notes</th></tr>
+<tr><td>Windows security assessment (19 checks)</td><td><span class="s pa">PARTIAL</span></td><td>Windows support status (Windows 11 and 10 22H2, including extended security updates), edition, patches, Windows Update, antivirus and real-time protection, definitions, firewall, BitLocker, Secure Boot, TPM, password and lockout policy, screen lock, local administrators, guest account, Remote Desktop with network-level authentication, time sync, event log. The pass/fail logic is tested; the PowerShell collector has not been run on Windows yet.</td></tr>
+<tr><td>Hardware and software inventory</td><td><span class="s it">BUILT + TESTED</span></td><td>Collected with the assessment and shown in the app.</td></tr>
+<tr><td>Endpoint assessment report</td><td><span class="s it">BUILT + TESTED</span></td><td>Branded PDF, CSV and a signed evidence file. Includes PC details, Installation ID, a summary, control results, exceptions, a report integrity section and a limitations section.</td></tr>
+<tr><td>Audit Consolidator</td><td><span class="s it">BUILT + TESTED</span></td><td>Combines many PCs. It checks every signature and licence and flags stale, missing, duplicate, unlicensed and other-organisation PCs, plus policy drift. Output is PDF and CSV, including PC assignment columns.</td></tr>
+<tr><td>Policy export and import (.enfxpolicy)</td><td><span class="s it">BUILT + TESTED</span></td><td>Accepted only from PCs licensed to the same customer.</td></tr>
+<tr><td>Other 19 report types (USB, device, web, exceptions, regulatory mapping and so on)</td><td><span class="s ns">NOT STARTED</span></td><td>The data exists; the layouts are pending.</td></tr>
+</table>
+
+<h2>2.4 Licensing and commercial backend</h2>
+<table><tr><th style="width:30%">Component</th><th style="width:16%">Status</th><th>Notes</th></tr>
+<tr><td>Licence Manager API (Ametecs-hosted)</td><td><span class="s it">BUILT + TESTED</span></td><td>Activation, refresh, release, and offline request, renewal and release files. Tested end to end on PostgreSQL. Not deployed.</td></tr>
+<tr><td>Signed device-bound licences and states</td><td><span class="s it">BUILT + TESTED</span></td><td>Active, expiring, grace, expired. <b>Expiry never removes protection or locks the PC.</b></td></tr>
+<tr><td>Seat limits, replay protection, renewals, revoke, transfer</td><td><span class="s it">BUILT + TESTED</span></td><td>40 parallel activations against 10 seats gives exactly 10.</td></tr>
+<tr><td>3-day portal trial</td><td><span class="s it">BUILT + TESTED</span></td><td>Configurable length. One trial per physical PC (hashed motherboard ID survives reinstalls), one trial per organisation (10 PCs by default), and one account per GSTIN.</td></tr>
+<tr><td>Offline evaluation licence</td><td><span class="s it">BUILT + TESTED</span></td><td>Signed, at most 31 days, fixed end date. Used for the client pack.</td></tr>
+<tr><td>GST (CGST, SGST, IGST) and GSTIN validation</td><td><span class="s it">BUILT + TESTED</span></td><td>18% proposed and configurable. Invoices are not built yet.</td></tr>
+<tr><td>Data sent to Ametecs</td><td><span class="s it">BUILT + TESTED</span></td><td>Licensing and machine details only: company, PC name, Windows and ENFORIX versions, device public key and hardware hash. <b>No employee or PC-assignment details</b> (your decision, 09 Dec).</td></tr>
+</table>
+</section>
+
+<section>
+<h1 class="sec">3. Client evaluation pack (delivered 09 Dec, 05:15 IST)</h1>
+<table><tr><th style="width:34%">Item</th><th>Details</th></tr>
+<tr><td>ENFORIX-Client-0.1.0.zip</td><td>The service, desktop app, command line and Consolidator; install and uninstall scripts; evaluation licence (valid until 12 Dec 2026, 11:59 PM IST); README; file checksums.</td></tr>
+<tr><td>One-page installation guide (PDF)</td><td>Install, wizard, reports, combining several PCs, troubleshooting, recovery, uninstall.</td></tr>
+<tr><td>Sample endpoint and combined reports</td><td>Made-up data, clearly labelled.</td></tr>
+<tr><td>Auditor notes</td><td>What to say, and what not to claim (not RBI-approved or certified, evaluation build).</td></tr></table>
+<div class="note e"><b>Before the client installs:</b> run the pack on one Windows 10 or 11 Pro PC at 9 AM. Confirm that the install finishes, the window opens, the wizard completes, a report is generated, and uninstall leaves no restrictions. If the window fails, the command-line report path in the guide still produces the full assessment.</div>
+<h2>Safety properties of the pack</h2>
+<ul><li>Audit mode by default, so nothing is blocked. Switching to Enforce requires an administrator, a preview and a confirmation.</li>
+<li>Every applied change is backed up first and rolled back automatically if verification fails. Emergency recovery and uninstall remove only ENFORIX's own settings.</li>
+<li>No screenshots, screen recording, keylogging, webcam or microphone capture, or browsing history. No data is uploaded.</li></ul>
+
+<h1 class="sec" style="margin-top:16px">4. What remains to be built</h1>
+<table><tr><th style="width:4%">#</th><th style="width:28%">Component</th><th style="width:16%">Status</th><th>Scope</th></tr>
+<tr><td>1</td><td>Windows validation and fixes</td><td><span class="s bl">BLOCKED</span></td><td>Run the 21-test Windows matrix (W-01 to W-21) on Windows 10 and 11, then fix what it finds. Needs a test PC.</td></tr>
+<tr><td>2</td><td>App Control for Business adapter</td><td><span class="s ns">NOT STARTED</span></td><td>Block apps, installers, scripts, remote-access tools and VPNs. Audit first, then enforce.</td></tr>
+<tr><td>3</td><td>Signed software updates</td><td><span class="s ns">NOT STARTED</span></td><td>Signed release manifests, update client, staged rollout, rollback.</td></tr>
+<tr><td>4</td><td>Central Admin (Ametecs)</td><td><span class="s ns">NOT STARTED</span></td><td>Staff roles, MFA, customers, licences, orders, GST invoices, releases, templates, support, trial settings. An interim admin API exists today.</td></tr>
+<tr><td>5</td><td>Customer Portal</td><td><span class="s ns">NOT STARTED</span></td><td>Sign-up, purchase (payment gateway sandbox first), invoices, downloads with trial codes, activation codes, offline files, device list, transfers, tickets. Email and domain checks against trial abuse.</td></tr>
+<tr><td>6</td><td>Public website enforix.in</td><td><span class="s ns">NOT STARTED</span></td><td>Product, pricing (₹1,500 per PC per year plus GST), solutions, privacy, legal, SEO. Claims taken from the control catalogue only.</td></tr>
+<tr><td>7</td><td>MSI installer and silent deployment</td><td><span class="s ns">NOT STARTED</span></td><td>Replaces the PowerShell installer; Group Policy and Intune deployment.</td></tr>
+<tr><td>8</td><td>Code signing</td><td><span class="s bl">BLOCKED</span></td><td>Needs an EV or OV code-signing certificate. Removes the SmartScreen warnings.</td></tr>
+<tr><td>9</td><td>Remaining report types and regulatory mapping</td><td><span class="s ns">NOT STARTED</span></td><td>19 report layouts; mapping to RBI, CERT-In and DPDP from primary sources.</td></tr>
+<tr><td>10</td><td>Remaining documents</td><td><span class="s pa">PARTIAL</span></td><td>11 of 32 documents drafted (architecture, threat model, API, licensing, key management, Windows test guide, deployment, test report, known limitations, access and approvals, milestone report). The rest (PRD, SRS, user guides, SBOM and others) are pending.</td></tr>
+</table>
+</section>
+
+<section>
+<h1 class="sec">5. Blockers and access needed from Ametecs</h1>
+<table><tr><th style="width:32%">Needed</th><th style="width:20%">Blocks</th><th>Notes</th></tr>
+<tr><td>Windows 10 and 11 Pro test PCs or VMs</td><td>Windows validation</td><td>Isolated, not on the production domain, with TPM and Secure Boot. Your team's 9 AM test is the first step.</td></tr>
+<tr><td>Code-signing certificate (EV preferred)</td><td>Signed release, SmartScreen</td><td>Held by Ametecs. Signing must be explicitly approved for each release.</td></tr>
+<tr><td>Production licence signing key ceremony</td><td>Live licences</td><td>The current key is development-only. A new key is generated offline; only its public half goes into the product.</td></tr>
+<tr><td>Server and hosting details for license.enforix.in</td><td>Live activation, trials</td><td>The deployment drafts are ready (systemd, nginx, PostgreSQL roles). Not deployed.</td></tr>
+<tr><td>DNS and domain access for enforix.in</td><td>Website, portal, licence server</td><td>DNS changes need approval.</td></tr>
+<tr><td>Payment gateway sandbox credentials</td><td>Portal purchases</td><td>Sandbox only until live payments are approved.</td></tr>
+<tr><td>SmartEPT Agent repository (read-only)</td><td>Reuse assessment</td><td>Optional. Nothing from SmartEPT is used or modified today.</td></tr>
+<tr><td>GST rate confirmation, terms and privacy text review</td><td>Invoices, website, licence agreement</td><td>18% is proposed. Legal review is recommended before customer use.</td></tr></table>
+
+<h2>Approvals required before these actions (none taken so far)</h2>
+<ul><li>Deploying to public domains or production servers, DNS changes, opening firewall ports, or creating chargeable cloud resources.</li>
+<li>Configuring live payment credentials or taking real payments; using production code-signing or licence keys; publishing a production release.</li>
+<li>Installing restrictive (Enforce mode) policies on live customer PCs; any change to SmartEPT systems.</li></ul>
+
+<h1 class="sec" style="margin-top:16px">6. Recommended next steps</h1>
+<ol><li><b>Today, 9 AM:</b> test the client pack on one Windows PC: install, wizard, report, Consolidator, uninstall. Send any error message or screenshot for a same-day fix.</li>
+<li><b>Today, 11 AM:</b> client handover in Audit mode only, using the auditor notes. Do not switch to Enforce at the client during the evaluation.</li>
+<li><b>This week:</b> run the full Windows test matrix; fix findings; order the code-signing certificate; decide on hosting for license.enforix.in.</li>
+<li><b>Next:</b> App Control adapter, then Customer Portal with trials and payments (sandbox), Central Admin, website, MSI, signed updates.</li>
+<li><b>Before any paid customer:</b> production key ceremony, signed release, legal review of terms and privacy, independent security test (VAPT).</li></ol>
+</section>
+
+<section>
+<h1 class="sec">Appendix A. Feature-by-feature matrix</h1>
+<table><tr><th style="width:40%">Feature</th><th style="width:18%">Status</th><th>Where / notes</th></tr>
+<tr><td colspan="3"><b>Endpoint core</b></td></tr>
+<tr><td>Versioned policy engine (precedence, scope, validity, audit)</td><td><span class="s it">BUILT + TESTED</span></td><td>pkg/policy</td></tr>
+<tr><td>Control catalogue with honest classification</td><td><span class="s it">BUILT + TESTED</span></td><td>Single source for app, report and website claims</td></tr>
+<tr><td>Validation and conflict detection</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>8 templates with limitations and ISO refs</td><td><span class="s it">BUILT + TESTED</span></td><td>Not bank-checklist validated</td></tr>
+<tr><td>Safe apply pipeline with rollback</td><td><span class="s it">BUILT + TESTED</span></td><td>pkg/engine</td></tr>
+<tr><td>Foreign GPO/MDM values never overwritten</td><td><span class="s it">BUILT + TESTED</span></td><td>Conflict reported as REVIEW</td></tr>
+<tr><td>Drift repair and exception expiry</td><td><span class="s it">BUILT + TESTED</span></td><td>No polling; wakes at next change</td></tr>
+<tr><td>Exceptions, rollback, emergency recovery</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>Tamper-evident log, trusted clock</td><td><span class="s it">BUILT + TESTED</span></td><td>pkg/store</td></tr>
+<tr><td>Device key: TPM with DPAPI fallback, self-test</td><td><span class="s im">BUILT</span></td><td>pkg/devkey; TPM path needs Windows test</td></tr>
+<tr><td>Installation ID</td><td><span class="s it">BUILT + TESTED</span></td><td>From device key</td></tr>
+<tr><td>Hardware ID (trial anti-reset)</td><td><span class="s it">BUILT + TESTED</span></td><td>Hashed SMBIOS UUID, MachineGuid fallback</td></tr>
+<tr><td>Windows service</td><td><span class="s im">BUILT</span></td><td>cmd/enforix-service</td></tr>
+<tr><td>IPC named pipe and roles</td><td><span class="s pa">PARTIAL</span></td><td>Authorisation tested; pipe untested on Windows</td></tr>
+<tr><td>Desktop app (22 pages) and wizard (20 steps)</td><td><span class="s im">BUILT</span></td><td>Harness-tested; WebView2 host untested</td></tr>
+<tr><td>PC Details screen</td><td><span class="s it">BUILT + TESTED</span></td><td>Local only</td></tr>
+<tr><td>enforixctl command line</td><td><span class="s it">BUILT + TESTED</span></td><td>Against harness</td></tr>
+<tr><td colspan="3"><b>Controls</b></td></tr>
+<tr><td>USB / SD / CD-DVD / MTP</td><td><span class="s it">BUILT + TESTED</span></td><td>Removable Storage Access</td></tr>
+<tr><td>USB functional probe</td><td><span class="s im">BUILT</span></td><td>Must confirm the policy applies to LocalSystem</td></tr>
+<tr><td>Approved devices, Bluetooth, tethering, printers, scanners</td><td><span class="s it">BUILT + TESTED</span></td><td>Device Installation Restrictions</td></tr>
+<tr><td>Camera, microphone</td><td><span class="s it">BUILT + TESTED</span></td><td>AppPrivacy + ConsentStore</td></tr>
+<tr><td>Web domain and category (Chrome, Edge)</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>DoH bypass, unmanaged browser detection</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>Media streaming, cloud storage, file sharing, webmail</td><td><span class="s it">BUILT + TESTED</span></td><td>Domain level</td></tr>
+<tr><td>Bluetooth file transfer, virtual printers, browser screen share</td><td><span class="s mo">MODEL ONLY</span></td><td>Planned</td></tr>
+<tr><td>App control: execution, installers, scripts, remote tools, VPN</td><td><span class="s mo">MODEL ONLY</span></td><td>App Control for Business planned</td></tr>
+<tr><td>Screen capture, clipboard</td><td><span class="s mo">MODEL ONLY</span></td><td>Unsupported by design</td></tr>
+<tr><td>Firewall rule management</td><td><span class="s ns">NOT STARTED</span></td><td>Assessment only</td></tr>
+<tr><td colspan="3"><b>Assessment and evidence</b></td></tr>
+<tr><td>19 posture checks incl. Windows 10 ESU handling</td><td><span class="s pa">PARTIAL</span></td><td>Logic tested; collector untested on Windows</td></tr>
+<tr><td>Hardware/software inventory</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>Endpoint PDF/CSV/signed evidence with PC details</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>Audit Consolidator with PC details</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>Policy export/import</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>19 further report types; regulatory mapping</td><td><span class="s ns">NOT STARTED</span></td><td></td></tr>
+<tr><td colspan="3"><b>Licensing and commercial</b></td></tr>
+<tr><td>Licence Manager API and offline flows</td><td><span class="s it">BUILT + TESTED</span></td><td>PostgreSQL</td></tr>
+<tr><td>Seat allocation, replay protection, state machines</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>Renewal, co-termination, revoke, transfer</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>3-day portal trial; offline evaluation licence</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>GSTIN validation and GST calculation</td><td><span class="s it">BUILT + TESTED</span></td><td></td></tr>
+<tr><td>Orders, invoices, credit notes, payment gateway</td><td><span class="s ns">NOT STARTED</span></td><td></td></tr>
+<tr><td>Central Admin web app</td><td><span class="s ns">NOT STARTED</span></td><td>Interim admin API</td></tr>
+<tr><td>Customer Portal</td><td><span class="s ns">NOT STARTED</span></td><td></td></tr>
+<tr><td>Website enforix.in</td><td><span class="s ns">NOT STARTED</span></td><td></td></tr>
+<tr><td>Signed updates</td><td><span class="s ns">NOT STARTED</span></td><td></td></tr>
+<tr><td>PowerShell installer (Windows 10/11, WebView2 bootstrap)</td><td><span class="s im">BUILT</span></td><td>Untested on Windows</td></tr>
+<tr><td>MSI installer</td><td><span class="s ns">NOT STARTED</span></td><td></td></tr>
+<tr><td>Code signing</td><td><span class="s bl">BLOCKED</span></td><td>Certificate needed</td></tr>
+</table>
+
+<h2>Appendix B. Where everything is</h2>
+<table><tr><th style="width:34%">Item</th><th>Location</th></tr>
+<tr><td>Source code (full history)</td><td>github.com/ametecsindia/enforix (private), branch main</td></tr>
+<tr><td>Client evaluation pack</td><td>Project files: enforix/handover/</td></tr>
+<tr><td>Feature matrix (living)</td><td>STATUS.md in the repository</td></tr>
+<tr><td>Windows test plan</td><td>docs/WINDOWS-BUILD-AND-TEST.md (W-01 to W-21)</td></tr>
+<tr><td>Known limitations</td><td>docs/KNOWN-LIMITATIONS.md</td></tr>
+<tr><td>Licensing, keys, threat model, API</td><td>docs/LICENSING.md, KEY-MANAGEMENT.md, THREAT-MODEL.md, API.md</td></tr></table>
+<p class="small">This report states only what was built and tested. "Tested" means automated tests in a Linux build environment unless stated otherwise. ENFORIX is not RBI-approved or certified by any authority.</p>
+</section>
+</body></html>
