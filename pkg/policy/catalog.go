@@ -1,0 +1,148 @@
+package policy
+
+// Catalog is the single source of truth for every control category ENFORIX
+// knows about: which actions it accepts, how it is (or is not) enforced on
+// Windows, and the implementation status of that enforcement in this build.
+// The desktop UI, reports and website feature claims must read from here so
+// that no screen advertises an unimplemented capability.
+
+type Module string
+
+const (
+	ModDevice  Module = "device"
+	ModApp     Module = "application"
+	ModWeb     Module = "web"
+	ModMedia   Module = "media"
+	ModData    Module = "data"
+	ModNetwork Module = "network"
+	ModSystem  Module = "system"
+)
+
+type Action string
+
+const (
+	Allow    Action = "allow"
+	Block    Action = "block"
+	ReadOnly Action = "readonly"
+	Audit    Action = "audit" // record without blocking
+)
+
+// restrictiveness for deterministic tie-breaking (higher wins).
+var restrictiveness = map[Action]int{Allow: 0, Audit: 1, ReadOnly: 2, Block: 3}
+
+// EnforcementMethod is the classification required by the product brief (§17).
+type EnforcementMethod string
+
+const (
+	Direct          EnforcementMethod = "directly_enforced"
+	WindowsNative   EnforcementMethod = "windows_integration"
+	BrowserPolicy   EnforcementMethod = "browser_integration"
+	ThirdPartyPol   EnforcementMethod = "third_party_service_policy"
+	AuditOnly       EnforcementMethod = "audit_only"
+	Unsupported     EnforcementMethod = "unsupported"
+)
+
+// ImplStatus is the honest state of the code in this build.
+type ImplStatus string
+
+const (
+	Implemented   ImplStatus = "implemented_unverified" // code exists, not yet validated on Windows
+	Verified      ImplStatus = "verified"               // validated on Windows test matrix (none yet)
+	Planned       ImplStatus = "planned"                // policy model only; no enforcement adapter yet
+	NotSupported  ImplStatus = "unsupported"            // no reliable documented mechanism identified
+)
+
+type Category struct {
+	ID        string
+	Module    Module
+	Title     string
+	Actions   []Action
+	Method    EnforcementMethod
+	Mechanism string // documented Windows / browser mechanism
+	Status    ImplStatus
+	// TargetFields lists which Target fields identify an item in this
+	// category (used for validation and the UI).
+	TargetFields []string
+	Limitation   string
+}
+
+var allActs = []Action{Allow, Block, Audit}
+var storageActs = []Action{Allow, Block, ReadOnly, Audit}
+var devFields = []string{"device_class", "vendor_id", "product_id", "serial", "instance_id"}
+var appFields = []string{"publisher", "product_name", "file_hash", "path", "package_family"}
+var webFields = []string{"domain"}
+
+const rsa = `HKLM\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices (documented "Removable Storage Access" Group Policy registry values)`
+
+var Catalog = []Category{
+	// ---- Device control
+	{ID: "usb_storage", Module: ModDevice, Title: "USB mass storage, pen drives, external HDD/SSD", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + `; per-device approvals via Device Installation Restrictions (AllowDenyLayered)`, Status: Implemented, TargetFields: devFields,
+		Limitation: "Machine-wide; per-Windows-user scope not supported by this mechanism. Per-device approval requires Windows 10 21H2+/Windows 11 layered device-install evaluation."},
+	{ID: "sd_card", Module: ModDevice, Title: "SD cards and memory card readers", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (Removable Disks class)", Status: Implemented, TargetFields: devFields,
+		Limitation: "Shares the Removable Disks class with USB storage; cannot be set independently of usb_storage."},
+	{ID: "cd_dvd", Module: ModDevice, Title: "CD/DVD drives", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (CD and DVD class)", Status: Implemented, TargetFields: devFields},
+	{ID: "mobile_mtp", Module: ModDevice, Title: "Mobile phone MTP/PTP file transfer", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (WPD Devices class)", Status: Implemented, TargetFields: devFields,
+		Limitation: "Charging continues. Phones exposing a USB mass-storage interface fall under usb_storage."},
+	{ID: "bluetooth_transfer", Module: ModDevice, Title: "Bluetooth file transfer (OBEX)", Actions: allActs, Method: WindowsNative, Mechanism: "Policy CSP Bluetooth/ServicesAllowedList (to evaluate)", Status: Planned, TargetFields: devFields},
+	{ID: "bluetooth_adapter", Module: ModDevice, Title: "Bluetooth adapters", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions by setup class {e0cbf06c-cd8b-4647-bb8a-263b43f0f974}", Status: Planned, TargetFields: devFields,
+		Limitation: "Blocking the adapter also blocks approved Bluetooth headsets."},
+	{ID: "usb_network", Module: ModDevice, Title: "USB tethering and USB network adapters", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions (Net class + RNDIS compatible IDs)", Status: Planned, TargetFields: devFields},
+	{ID: "printer", Module: ModDevice, Title: "Printers", Actions: allActs, Method: WindowsNative, Mechanism: "Point and Print restrictions / printer driver install restrictions (to evaluate)", Status: Planned, TargetFields: devFields},
+	{ID: "virtual_printer", Module: ModData, Title: "Virtual printers (Print to PDF/XPS)", Actions: allActs, Method: WindowsNative, Mechanism: "Remove/disable Windows optional features Printing-PrintToPDFServices-Features (to evaluate)", Status: Planned, TargetFields: []string{"product_name"}},
+	{ID: "scanner", Module: ModDevice, Title: "Scanners", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions (Image class)", Status: Planned, TargetFields: devFields},
+	{ID: "webcam", Module: ModMedia, Title: "Camera access", Actions: allActs, Method: WindowsNative, Mechanism: `Privacy capability access (HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy LetAppsAccessCamera)`, Status: Planned, TargetFields: appFields,
+		Limitation: "Desktop (Win32) apps are governed by the global camera switch, not per-app lists."},
+	{ID: "microphone", Module: ModMedia, Title: "Microphone access", Actions: allActs, Method: WindowsNative, Mechanism: "AppPrivacy LetAppsAccessMicrophone", Status: Planned, TargetFields: appFields,
+		Limitation: "Blocking the microphone globally breaks Meet/Teams/SmartDCM calls; prefer per-service browser policy."},
+
+	// ---- Application control
+	{ID: "app_execution", Module: ModApp, Title: "Application allow/block lists", Actions: allActs, Method: WindowsNative, Mechanism: "App Control for Business (WDAC) policy; AppLocker where edition supports it", Status: Planned, TargetFields: appFields,
+		Limitation: "Policy model and identity collection only in this build; WDAC policy generation and deployment pending Windows test machine."},
+	{ID: "app_installers", Module: ModApp, Title: "Unauthorised installers (EXE/MSI)", Actions: allActs, Method: WindowsNative, Mechanism: "WDAC / AppLocker MSI rules; Windows Installer DisableMSI policy", Status: Planned, TargetFields: appFields},
+	{ID: "scripts", Module: ModApp, Title: "Script execution (PowerShell, VBScript, JScript)", Actions: allActs, Method: WindowsNative, Mechanism: "WDAC script enforcement (constrained language), Windows Script Host Enabled=0", Status: Planned, TargetFields: appFields},
+	{ID: "remote_access_apps", Module: ModApp, Title: "Unauthorised remote-access applications", Actions: allActs, Method: WindowsNative, Mechanism: "WDAC publisher deny rules", Status: Planned, TargetFields: appFields},
+
+	// ---- Web
+	{ID: "web_domain", Module: ModWeb, Title: "Website allow/block by domain", Actions: allActs, Method: BrowserPolicy, Mechanism: `Chrome & Edge enterprise policies URLBlocklist / URLAllowlist (HKLM\SOFTWARE\Policies\Google\Chrome, ...\Microsoft\Edge)`, Status: Implemented, TargetFields: webFields,
+		Limitation: "Covers managed Chrome and Edge only. Firefox, portable and other browsers must be restricted through application control (planned)."},
+	{ID: "web_category", Module: ModWeb, Title: "Website categories", Actions: allActs, Method: BrowserPolicy, Mechanism: "Category expanded to curated domain lists, then URLBlocklist", Status: Implemented, TargetFields: []string{"web_category"},
+		Limitation: "Categories are curated domain lists shipped with templates, not a live categorisation service."},
+	{ID: "encrypted_dns", Module: ModWeb, Title: "Browser DNS-over-HTTPS bypass", Actions: allActs, Method: BrowserPolicy, Mechanism: "Chrome/Edge DnsOverHttpsMode=off", Status: Implemented},
+
+	// ---- Media (service profiles)
+	{ID: "media_streaming", Module: ModMedia, Title: "Entertainment streaming services", Actions: allActs, Method: BrowserPolicy, Mechanism: "Exact service domains in URLBlocklist; never shared CDN domains", Status: Implemented, TargetFields: webFields,
+		Limitation: "Blocks the streaming service's site, not arbitrary video. Embedded players on other sites are not detected."},
+	{ID: "screen_share", Module: ModMedia, Title: "Browser screen sharing", Actions: allActs, Method: BrowserPolicy, Mechanism: "Chrome/Edge ScreenCaptureAllowed / ScreenCaptureAllowedByOrigins", Status: Planned, TargetFields: webFields},
+
+	// ---- Data protection
+	{ID: "personal_cloud", Module: ModData, Title: "Unauthorised cloud storage and file-sharing sites", Actions: allActs, Method: BrowserPolicy, Mechanism: "URLBlocklist via web_category cloud_storage / file_sharing", Status: Implemented, TargetFields: webFields},
+	{ID: "screen_capture", Module: ModData, Title: "Screen capture prevention", Actions: allActs, Method: Unsupported, Mechanism: "No documented system-wide mechanism; per-application SetWindowDisplayAffinity only", Status: NotSupported,
+		Limitation: "ENFORIX never captures screenshots. Capture prevention is not offered until a reliable mechanism is validated."},
+	{ID: "clipboard", Module: ModData, Title: "Clipboard transfer restriction", Actions: allActs, Method: Unsupported, Mechanism: "None system-wide without content inspection", Status: NotSupported},
+
+	// ---- Network
+	{ID: "firewall_state", Module: ModNetwork, Title: "Windows Firewall profiles", Actions: []Action{Audit}, Method: AuditOnly, Mechanism: "Get-NetFirewallProfile (assessment only; ENFORIX does not change firewall policy)", Status: Implemented},
+	{ID: "vpn_proxy_apps", Module: ModNetwork, Title: "Unauthorised VPN / proxy applications", Actions: allActs, Method: WindowsNative, Mechanism: "WDAC deny rules + proxy setting assessment", Status: Planned, TargetFields: appFields},
+}
+
+var catalogByID = func() map[string]*Category {
+	m := map[string]*Category{}
+	for i := range Catalog {
+		m[Catalog[i].ID] = &Catalog[i]
+	}
+	return m
+}()
+
+func LookupCategory(id string) (*Category, bool) {
+	c, ok := catalogByID[id]
+	return c, ok
+}
+
+func (c *Category) Supports(a Action) bool {
+	for _, x := range c.Actions {
+		if x == a {
+			return true
+		}
+	}
+	return false
+}

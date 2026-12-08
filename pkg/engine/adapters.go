@@ -1,0 +1,175 @@
+package engine
+
+import (
+	"fmt"
+	"strings"
+
+	"enforix.in/enforix/pkg/policy"
+	"enforix.in/enforix/pkg/winreg"
+)
+
+// Adapter turns compiled category states into registry policy values.
+// Both current adapters use documented Group Policy registry locations, so
+// the same values an IT admin would set with gpedit are what ENFORIX sets.
+type Adapter interface {
+	Name() string
+	Categories() []string
+	Scopes() []Scope
+	Desired(states map[string]*policy.CategoryState) (Desired, []string)
+}
+
+// ---- Removable Storage Access ---------------------------------------------
+
+const rsaRoot = `SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices`
+
+// Device setup class GUIDs documented for the Removable Storage Access policy.
+var rsaClasses = map[string][]string{
+	"usb_storage": {"{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}"}, // Removable Disks
+	"sd_card":     {"{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}"}, // same class as USB disks
+	"cd_dvd":      {"{53f56308-b6bf-11d0-94f2-00a0c91efb8b}"},
+	"mobile_mtp":  {"{6AC27878-A6FA-4155-BA85-F98F491D4F33}", "{F33FDC04-D1AC-4E8E-9A30-19BBD4B108AE}"}, // WPD
+}
+
+type RemovableStorage struct{}
+
+func (RemovableStorage) Name() string { return "removable-storage" }
+func (RemovableStorage) Categories() []string {
+	return []string{"usb_storage", "sd_card", "cd_dvd", "mobile_mtp"}
+}
+
+func (RemovableStorage) Scopes() []Scope {
+	var s []Scope
+	seen := map[string]bool{}
+	for _, gs := range rsaClasses {
+		for _, g := range gs {
+			if !seen[g] {
+				seen[g] = true
+				s = append(s, Scope{rsaRoot + `\` + g, "Deny_Read"}, Scope{rsaRoot + `\` + g, "Deny_Write"})
+			}
+		}
+	}
+	return s
+}
+
+func (a RemovableStorage) Desired(states map[string]*policy.CategoryState) (Desired, []string) {
+	d := Desired{}
+	var notes []string
+	level := map[string]int{} // guid -> 0 none, 1 readonly, 2 block
+	for _, cat := range a.Categories() {
+		st := states[cat]
+		if st == nil {
+			continue
+		}
+		l := 0
+		switch st.Action {
+		case policy.Block:
+			l = 2
+		case policy.ReadOnly:
+			l = 1
+		}
+		if l > 0 && len(st.Allowed) > 0 {
+			notes = append(notes, fmt.Sprintf("%s: %d approved device(s) cannot be exempted by Removable Storage Access; per-device approval is not implemented in this build, so approved devices are also restricted", cat, len(st.Allowed)))
+		}
+		if len(st.Blocked)+len(st.ReadOnly) > 0 && l == 0 {
+			notes = append(notes, cat+": blocking selected devices only is not implemented in this build (needs Device Installation Restrictions)")
+		}
+		for _, g := range rsaClasses[cat] {
+			if l > level[g] {
+				level[g] = l
+			}
+		}
+	}
+	for g, l := range level {
+		k := rsaRoot + `\` + g
+		if l >= 1 {
+			d.set(k, "Deny_Write", winreg.DWORD(1))
+		}
+		if l == 2 {
+			d.set(k, "Deny_Read", winreg.DWORD(1))
+		}
+	}
+	if s, u := states["sd_card"], states["usb_storage"]; s != nil && u != nil && s.Action != u.Action {
+		notes = append(notes, "sd_card and usb_storage share one Windows device class; the more restrictive setting applies to both")
+	}
+	return d, notes
+}
+
+// ---- Chrome & Edge enterprise policies -------------------------------------
+
+var browserRoots = []string{`SOFTWARE\Policies\Google\Chrome`, `SOFTWARE\Policies\Microsoft\Edge`}
+
+type BrowserPolicy struct{}
+
+func (BrowserPolicy) Name() string { return "browser-policy" }
+func (BrowserPolicy) Categories() []string {
+	return []string{"web_domain", "web_category", "media_streaming", "personal_cloud", "encrypted_dns"}
+}
+
+func (BrowserPolicy) Scopes() []Scope {
+	var s []Scope
+	for _, r := range browserRoots {
+		s = append(s, Scope{r + `\URLBlocklist`, "*"}, Scope{r + `\URLAllowlist`, "*"}, Scope{r, "DnsOverHttpsMode"})
+	}
+	return s
+}
+
+// urlPattern converts a target to Chrome's URL filter format: "example.com"
+// matches the domain and all subdomains; ".example.com" matches exactly.
+func urlPattern(t policy.Target) string {
+	d := strings.ToLower(strings.TrimSpace(t.Domain))
+	if d == "" {
+		return ""
+	}
+	if t.ExactDomain {
+		return "." + d
+	}
+	return d
+}
+
+func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired, []string) {
+	var block, allow []string
+	seenB, seenA := map[string]bool{}, map[string]bool{}
+	add := func(list *[]string, seen map[string]bool, p string) {
+		if p != "" && !seen[p] {
+			seen[p] = true
+			*list = append(*list, p)
+		}
+	}
+	var notes []string
+	dohOff := false
+	for _, cat := range a.Categories() {
+		st := states[cat]
+		if st == nil {
+			continue
+		}
+		if cat == "encrypted_dns" {
+			dohOff = st.Action == policy.Block
+			continue
+		}
+		if st.Action == policy.Block {
+			add(&block, seenB, "*") // allow-approved-only mode
+		}
+		for _, t := range st.Blocked {
+			add(&block, seenB, urlPattern(t))
+		}
+		for _, t := range st.Allowed {
+			add(&allow, seenA, urlPattern(t))
+		}
+		if len(st.ReadOnly) > 0 {
+			notes = append(notes, cat+": read-only has no meaning for websites; ignored")
+		}
+	}
+	d := Desired{}
+	for _, r := range browserRoots {
+		for i, p := range block {
+			d.set(r+`\URLBlocklist`, fmt.Sprint(i+1), winreg.SZ(p))
+		}
+		for i, p := range allow {
+			d.set(r+`\URLAllowlist`, fmt.Sprint(i+1), winreg.SZ(p))
+		}
+		if dohOff {
+			d.set(r, "DnsOverHttpsMode", winreg.SZ("off"))
+		}
+	}
+	return d, notes
+}

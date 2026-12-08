@@ -1,0 +1,169 @@
+// Package evidence defines control results and signed endpoint evidence.
+package evidence
+
+import (
+	"crypto"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"enforix.in/enforix/pkg/sign"
+)
+
+type Status string
+
+const (
+	Pass          Status = "PASS"
+	Fail          Status = "FAIL"
+	Review        Status = "REVIEW"
+	Exception     Status = "EXCEPTION"
+	Unsupported   Status = "UNSUPPORTED"
+	NotApplicable Status = "NOT APPLICABLE"
+	NotVerified   Status = "NOT VERIFIED"
+)
+
+// ControlResult. PASS must only be produced from an observed effect or a
+// current authoritative OS reading, never from "the setting was saved".
+type ControlResult struct {
+	ID             string    `json:"id"` // ENFX-DEV-001 or SYS-FW-001
+	Title          string    `json:"title"`
+	Module         string    `json:"module"`
+	Status         Status    `json:"status"`
+	Detail         string    `json:"detail"`
+	Evidence       []string  `json:"evidence,omitempty"` // what was observed, how
+	Recommendation string    `json:"recommendation,omitempty"`
+	RegRefs        []string  `json:"regulatory_refs,omitempty"`
+	CheckedAt      time.Time `json:"checked_at"`
+}
+
+type Endpoint struct {
+	EndpointID   string `json:"endpoint_id"` // device key fingerprint
+	Organisation string `json:"organisation"`
+	Branch       string `json:"branch,omitempty"`
+	AssetID      string `json:"asset_id,omitempty"`
+	Computer     string `json:"computer"`
+	OS           string `json:"os"`
+	AppVersion   string `json:"app_version"`
+}
+
+type ExceptionSummary struct {
+	ID         string     `json:"id"`
+	Category   string     `json:"category"`
+	Target     string     `json:"target"`
+	Reason     string     `json:"reason"`
+	ApprovedBy string     `json:"approved_by"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+}
+
+// Report is the endpoint assessment (Blueprint step 25).
+type Report struct {
+	ReportID      string             `json:"report_id"`
+	Kind          string             `json:"kind"` // endpoint-assessment, device-control, ...
+	GeneratedAt   time.Time          `json:"generated_at"`
+	Endpoint      Endpoint           `json:"endpoint"`
+	PolicyID      string             `json:"policy_id"`
+	PolicyName    string             `json:"policy_name"`
+	PolicyVersion string             `json:"policy_version"`
+	PolicyMode    string             `json:"policy_mode"`
+	Controls      []ControlResult    `json:"controls"`
+	Exceptions    []ExceptionSummary `json:"exceptions,omitempty"`
+	LogHeadHash   string             `json:"log_head_hash,omitempty"`
+	LogIntact     bool               `json:"log_intact"`
+	Limitations   []string           `json:"limitations"`
+}
+
+func (r *Report) Summary() map[Status]int {
+	m := map[Status]int{}
+	for _, c := range r.Controls {
+		m[c.Status]++
+	}
+	return m
+}
+
+// Package is what an endpoint exports: the report signed by the device key,
+// plus the Ametecs-signed licence that binds that device key to the
+// organisation (so the Consolidator can tell a genuine licensed endpoint
+// from a forged file signed with a random key).
+type Package struct {
+	Evidence *sign.Envelope `json:"evidence"`
+	Licence  *sign.Envelope `json:"licence,omitempty"`
+}
+
+func NewReportID(t time.Time, endpointID string) string {
+	h := sha256.Sum256([]byte(endpointID + t.String()))
+	return fmt.Sprintf("ENFX-%s-%s", t.UTC().Format("20060102-150405"), hex.EncodeToString(h[:3]))
+}
+
+func SignReport(r *Report, deviceKey crypto.Signer, licence *sign.Envelope) (*Package, error) {
+	env, err := sign.SignJSON(sign.TypeEvidence, r, deviceKey, true)
+	if err != nil {
+		return nil, err
+	}
+	return &Package{Evidence: env, Licence: licence}, nil
+}
+
+// LicenceBinding is the subset of the licence payload the evidence verifier
+// needs; it avoids an import cycle with the licence package.
+type LicenceBinding struct {
+	DeviceFingerprint string `json:"device_fp"`
+	CustomerID        string `json:"customer_id"`
+	CustomerName      string `json:"customer_name"`
+	SubscriptionID    string `json:"subscription_id"`
+}
+
+type Verified struct {
+	Report       Report
+	Fingerprint  string
+	Licensed     bool // licence present, Ametecs-signed and bound to this device key
+	Binding      *LicenceBinding
+	LicenceError string
+}
+
+// Verify checks the evidence signature and, if issuerKeys is non-nil, the
+// licence binding. A bad evidence signature is an error; a missing or
+// mismatched licence is reported in Verified.Licensed=false.
+func Verify(p *Package, issuerKeys sign.Keyring) (*Verified, error) {
+	if p == nil || p.Evidence == nil {
+		return nil, errors.New("no evidence")
+	}
+	payload, pub, err := sign.VerifySelf(p.Evidence, sign.TypeEvidence)
+	if err != nil {
+		return nil, err
+	}
+	v := &Verified{Fingerprint: sign.Fingerprint(pub)}
+	if err := json.Unmarshal(payload, &v.Report); err != nil {
+		return nil, err
+	}
+	if v.Report.Endpoint.EndpointID != v.Fingerprint {
+		return nil, errors.New("report endpoint id does not match signing key")
+	}
+	if p.Licence == nil || issuerKeys == nil {
+		v.LicenceError = "no licence attached"
+		return v, nil
+	}
+	lp, err := issuerKeys.Verify(p.Licence, sign.TypeLicence)
+	if err != nil {
+		v.LicenceError = "licence signature: " + err.Error()
+		return v, nil
+	}
+	var b LicenceBinding
+	if err := json.Unmarshal(lp, &b); err != nil {
+		v.LicenceError = "licence payload: " + err.Error()
+		return v, nil
+	}
+	if b.DeviceFingerprint != v.Fingerprint {
+		v.LicenceError = "licence is bound to a different device"
+		return v, nil
+	}
+	v.Licensed, v.Binding = true, &b
+	return v, nil
+}
+
+// SHA256Hex is used for report document hashes in the manifest.
+func SHA256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}

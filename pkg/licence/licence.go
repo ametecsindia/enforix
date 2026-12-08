@@ -1,0 +1,197 @@
+// Package licence holds the ENFORIX licence entitlement format, client-side
+// verification and the commercial state model shared by the desktop and
+// the Licence Manager.
+package licence
+
+import (
+	"crypto"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"enforix.in/enforix/pkg/sign"
+)
+
+const TypeRefreshReq = "enforix.refresh-request.v1"
+
+// Licence is the payload of an Ametecs-signed, device-bound entitlement.
+type Licence struct {
+	LicenceID         string    `json:"licence_id"` // = activation id
+	SubscriptionID    string    `json:"subscription_id"`
+	CustomerID        string    `json:"customer_id"`
+	CustomerName      string    `json:"customer_name"`
+	DeviceFingerprint string    `json:"device_fp"`
+	Product           string    `json:"product"`
+	Trial             bool      `json:"trial,omitempty"`
+	IssuedAt          time.Time `json:"issued_at"`
+	ValidFrom         time.Time `json:"valid_from"`
+	ValidUntil        time.Time `json:"valid_until"`
+	GraceDays         int       `json:"grace_days"`
+	RefreshAfter      time.Time `json:"refresh_after"`
+	Nonce             string    `json:"nonce,omitempty"` // echoes the request nonce (replay protection)
+	Offline           bool      `json:"offline,omitempty"`
+}
+
+type State string
+
+const (
+	StateNone         State = "not_activated"
+	StateInvalid      State = "invalid"
+	StateNotYetValid  State = "not_yet_valid"
+	StateActive       State = "active"
+	StateExpiringSoon State = "expiring_soon"
+	StateGrace        State = "grace_period"
+	StateExpired      State = "expired"
+)
+
+type Status struct {
+	State         State     `json:"state"`
+	Licence       *Licence  `json:"licence,omitempty"`
+	DaysRemaining int       `json:"days_remaining"`
+	GraceEnds     time.Time `json:"grace_ends,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+	ReminderDue   int       `json:"reminder_due,omitempty"` // which reminder threshold (30/15/7/3/1/0) is current
+}
+
+// Reminders (days before expiry). Configurable in Central; defaults per brief.
+var DefaultReminders = []int{30, 15, 7, 3, 1, 0}
+
+// Verify checks the signature against the issuer keyring and the device
+// binding, then classifies the licence at time now (the trusted clock).
+func Verify(env *sign.Envelope, issuers sign.Keyring, device crypto.PublicKey, now time.Time) Status {
+	if env == nil {
+		return Status{State: StateNone}
+	}
+	payload, err := issuers.Verify(env, sign.TypeLicence)
+	if err != nil {
+		return Status{State: StateInvalid, Reason: err.Error()}
+	}
+	var l Licence
+	if err := json.Unmarshal(payload, &l); err != nil {
+		return Status{State: StateInvalid, Reason: "malformed licence"}
+	}
+	if l.Product != "ENFORIX" {
+		return Status{State: StateInvalid, Reason: "licence is for another product"}
+	}
+	if device != nil && l.DeviceFingerprint != sign.Fingerprint(device) {
+		return Status{State: StateInvalid, Reason: "licence is bound to a different device"}
+	}
+	return Classify(&l, now)
+}
+
+func Classify(l *Licence, now time.Time) Status {
+	s := Status{Licence: l, GraceEnds: l.ValidUntil.AddDate(0, 0, l.GraceDays)}
+	days := int(l.ValidUntil.Sub(now).Hours() / 24)
+	if l.ValidUntil.After(now) && l.ValidUntil.Sub(now) < 24*time.Hour {
+		days = 0
+	}
+	s.DaysRemaining = days
+	switch {
+	case now.Before(l.ValidFrom):
+		s.State = StateNotYetValid
+	case now.Before(l.ValidUntil):
+		s.State = StateActive
+		for _, r := range DefaultReminders {
+			if days <= r {
+				s.ReminderDue = r
+			}
+		}
+		if days <= DefaultReminders[0] {
+			s.State = StateExpiringSoon
+		}
+	case now.Before(s.GraceEnds):
+		s.State = StateGrace
+	default:
+		s.State = StateExpired
+	}
+	return s
+}
+
+// Feature gates. Enforcement of the last verified policy, exceptions,
+// rollback, emergency recovery, historical reports and uninstall are NEVER
+// gated (Blueprint step 35, master instruction §11).
+type Feature string
+
+const (
+	FeatSoftwareUpdates Feature = "software_updates"
+	FeatTemplateUpdates Feature = "template_updates"
+	FeatPolicyImport    Feature = "policy_import"
+	FeatPolicyAuthoring Feature = "policy_authoring" // new/changed restrictive rules
+	FeatSignedEvidence  Feature = "signed_evidence_export"
+)
+
+// Entitled answers whether a paid feature is available in this state.
+// Proposed commercial rule (needs Ametecs approval, see LICENSING.md):
+// active/expiring/grace => everything; expired/invalid/none => only the
+// never-gated functions. Evidence export continues during expiry but the
+// report is marked "licence expired".
+func (s Status) Entitled(f Feature) bool {
+	switch s.State {
+	case StateActive, StateExpiringSoon, StateGrace:
+		return true
+	case StateExpired:
+		return f == FeatSignedEvidence
+	}
+	return false
+}
+
+// ---- Device requests -----------------------------------------------------
+
+type ActivationRequest struct {
+	ActivationCode string    `json:"activation_code"`
+	DeviceName     string    `json:"device_name"`
+	AppVersion     string    `json:"app_version"`
+	OSVersion      string    `json:"os_version"`
+	Nonce          string    `json:"nonce"`
+	CreatedAt      time.Time `json:"created_at"`
+	Offline        bool      `json:"offline,omitempty"`
+}
+
+type RefreshRequest struct {
+	LicenceID  string    `json:"licence_id"`
+	AppVersion string    `json:"app_version"`
+	Nonce      string    `json:"nonce"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type ReleaseReceipt struct {
+	LicenceID  string    `json:"licence_id"`
+	ReleasedAt time.Time `json:"released_at"`
+	Nonce      string    `json:"nonce"`
+}
+
+// Device-signed requests embed the device public key; the server derives the
+// device identity from it, so a request can't claim someone else's device.
+func SignActivation(r ActivationRequest, key crypto.Signer) (*sign.Envelope, error) {
+	return sign.SignJSON(sign.TypeActivationReq, r, key, true)
+}
+func SignRefresh(r RefreshRequest, key crypto.Signer) (*sign.Envelope, error) {
+	return sign.SignJSON(TypeRefreshReq, r, key, true)
+}
+func SignRelease(r ReleaseReceipt, key crypto.Signer) (*sign.Envelope, error) {
+	return sign.SignJSON(sign.TypeReleaseReceipt, r, key, true)
+}
+
+// OpenDeviceRequest verifies a device-signed request and returns its device
+// fingerprint and public key PKIX bytes.
+func OpenDeviceRequest(env *sign.Envelope, typ string, into any) (fp string, err error) {
+	payload, pub, err := sign.VerifySelf(env, typ)
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(payload, into); err != nil {
+		return "", fmt.Errorf("malformed request: %w", err)
+	}
+	return sign.Fingerprint(pub), nil
+}
+
+var ErrClock = errors.New("request timestamp outside allowed window")
+
+// FreshEnough enforces a ±window on online request timestamps.
+func FreshEnough(created, now time.Time, window time.Duration) error {
+	if d := now.Sub(created); d > window || d < -window {
+		return ErrClock
+	}
+	return nil
+}

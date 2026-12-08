@@ -1,0 +1,11 @@
+# never commit keys, secrets, databases or build output
+*.pem
+*.key
+*.pfx
+*.p12
+*.db
+*.db-wal
+*.db-shm
+.env*
+/dist/
+/secrets/
