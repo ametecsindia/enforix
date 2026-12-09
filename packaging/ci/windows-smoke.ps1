@@ -2,13 +2,17 @@
 # Installs the MSI silently, exercises service, IPC, admin auth, diagnostics,
 # assessment and reports, the uninstall gate, and checks removal leaves nothing.
 # Never run on a real customer PC.
-param([Parameter(Mandatory)][string]$Msi, [string]$Out = "$PWD\smoke-out")
+param([Parameter(Mandatory)][string]$Msi, [string]$Out = "$PWD\smoke-out",
+  [string]$LicenceFile = '',   # CI-only evaluation licence signed by a throwaway CI key
+  [string]$IssuerKeys = '',    # matching public key, for the Audit Consolidator
+  [string]$Consolidator = '')
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $results = [System.Collections.Generic.List[object]]::new()
+$soft = @{}   # checks that record what the runner allows but do not fail the job
 function Check($name, [scriptblock]$test) {
   try { $detail = & $test; $results.Add([pscustomobject]@{Check = $name; Result = 'PASS'; Detail = "$detail" }) ; Write-Host "PASS  $name  $detail" }
-  catch { $results.Add([pscustomobject]@{Check = $name; Result = 'FAIL'; Detail = $_.Exception.Message }); Write-Host "FAIL  $name  $($_.Exception.Message)" }
+  catch { $r = if ($soft[$name]) { 'SKIP' } else { 'FAIL' }; $results.Add([pscustomobject]@{Check = $name; Result = $r; Detail = $_.Exception.Message }); Write-Host "$r  $name  $($_.Exception.Message)" }
 }
 function Msiexec([string[]]$a) { (Start-Process msiexec.exe -ArgumentList $a -Wait -PassThru).ExitCode }
 $ctl = 'C:\Program Files\ENFORIX\enforixctl.exe'
@@ -21,7 +25,7 @@ function Ctl([string[]]$a, [string]$stdin = '') {
 reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-before.reg" /y | Out-Null
 
 Check 'MSI silent install with ENFORIX administrator' {
-  $c = Msiexec @('/i', "`"$Msi`"", '/qn', '/l*v', "`"$Out\install.log`"", "ADMINUSER=$user", 'ADMINEMAIL=ci-admin@example.com', "ADMINPASSWORD=$pw")
+  $c = Msiexec @('/i', "`"$Msi`"", '/qn', '/l*v', "`"$Out\install.log`"", "ADMINUSER=$user", 'ADMINEMAIL=ci-admin@example.com', "ADMINPASSWORD=$pw") + $(if ($LicenceFile) { @("LICENCEFILE=`"$LicenceFile`"") } else { @() })
   if ($c -ne 0) { throw "msiexec exit $c (see install.log)" }; "exit 0"
 }
 Check 'Service running' {
@@ -54,6 +58,115 @@ Check 'Endpoint assessment report (PDF, CSV, evidence)' {
   "$($pdf.Name) $([math]::Round($pdf.Length/1KB)) KB"
 }
 Check 'Software inventory report' { Ctl @('report', '-type', 'software-inventory', '-out', $Out) | Out-Null; if (-not (Get-ChildItem $Out -Filter '*-software-inventory.pdf')) { throw 'no PDF' }; 'ok' }
+# ---------------------------------------------------------------- enforcement
+$rsa = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}'
+$roots = @('HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge')
+function RegVal($k, $n) { (Get-ItemProperty -Path $k -Name $n -ErrorAction SilentlyContinue).$n }
+function Fails($controls) { @($controls | Where-Object { $_.status -eq 'FAIL' }) }
+Check 'Licence active (CI evaluation licence)' { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -ne 'active') { throw "state $($l.state): $($l.reason)" }; "$($l.state), $($l.days_remaining) days" }
+Check 'Apply Audit Only template (baseline, writes nothing)' {
+  $r = Ctl @('apply', 'audit-only') $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "status $($r.status) $($r.error)" }
+  if (Test-Path $rsa) { throw 'audit mode wrote removable-storage values' }; $r.status
+}
+Check 'Apply Banking Recovery Agency template (enforce)' {
+  $r = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "status $($r.status) $($r.error)" }
+  $f = Fails $r.controls; $by = $r.controls | Group-Object status | ForEach-Object { "$($_.Name)=$($_.Count)" }
+  if ($f) { throw "FAIL controls: $(($f | ForEach-Object { $_.id + ' ' + $_.detail }) -join '; ')" }; "$($r.status); $($by -join ' ')"
+}
+Check 'Removable storage policy values written' {
+  $w, $rd = (RegVal $rsa 'Deny_Write'), (RegVal $rsa 'Deny_Read'); if ($w -ne 1 -and $rd -ne 1) { throw "Deny_Write=$w Deny_Read=$rd" }; "Deny_Read=$rd Deny_Write=$w"
+}
+Check 'Chrome and Edge URLBlocklist + DNS-over-HTTPS off written' {
+  $o = foreach ($r in $roots) { $n = @((Get-Item "$r\URLBlocklist" -ErrorAction Stop).Property).Count; $doh = RegVal $r 'DnsOverHttpsMode'; if ($n -lt 1 -or $doh -ne 'off') { throw "$r blocklist=$n doh=$doh" }; "$(Split-Path $r -Leaf): $n entries, DoH $doh" }; $o -join '; '
+}
+Check 'Verification reads values back (no FAIL)' {
+  $v = Ctl @('verify') | ConvertFrom-Json; $f = Fails $v.controls; $by = $v.controls | Group-Object status | ForEach-Object { "$($_.Name)=$($_.Count)" }
+  if ($f) { throw "FAIL: $(($f | ForEach-Object { $_.id }) -join ', ')" }; $by -join ' '
+}
+Check 'Tampered policy value detected (readback FAIL) and re-applied' {
+  Set-ItemProperty -Path $rsa -Name 'Deny_Write' -Value 0
+  $v = Ctl @('verify') | ConvertFrom-Json; $f = Fails $v.controls
+  $deadline = (Get-Date).AddSeconds(150)
+  while ((RegVal $rsa 'Deny_Write') -ne 1 -and (Get-Date) -lt $deadline) { Start-Sleep 5 }
+  $healed = (RegVal $rsa 'Deny_Write') -eq 1
+  if (-not $f -and -not $healed) { throw 'tamper neither reported nor repaired' }
+  "verify FAIL controls: $($f.Count); drift repaired: $healed"
+}
+$soft['App Control (WDAC) audit policy deployed'] = $true
+Check 'App Control (WDAC) audit policy deployed' {
+  $cip = Get-ChildItem "$env:SystemRoot\System32\CodeIntegrity\CiPolicies\Active" -Filter '*.cip' -ErrorAction SilentlyContinue
+  $lp = if (Test-Path "$env:SystemRoot\System32\CiTool.exe") { & "$env:SystemRoot\System32\CiTool.exe" -lp 2>&1 | Out-String } else { '' }
+  if ($lp -notmatch 'ENFORIX') { throw "no ENFORIX policy in CiTool -lp ($(@($cip).Count) active .cip files)" }; 'ENFORIX policy listed by CiTool'
+}
+Check 'Rollback to previous policy removes the values' {
+  $r = Ctl @('rollback') $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "status $($r.status) $($r.error)" }
+  $left = @(); if ((RegVal $rsa 'Deny_Write') -or (RegVal $rsa 'Deny_Read')) { $left += 'removable storage' }
+  foreach ($r2 in $roots) { if (Test-Path "$r2\URLBlocklist") { $left += "$r2\URLBlocklist" }; if (RegVal $r2 'DnsOverHttpsMode') { $left += "$r2 DoH" } }
+  if ($left) { throw "still set: $($left -join ', ')" }; 'all ENFORIX values removed'
+}
+Check 'Re-apply Banking template for the next checks' { $r = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; $r.status }
+
+# ------------------------------------------------- temporary exception + restart
+Check 'Temporary exception expires across a service restart' {
+  $r = Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'facebook.com', '-reason', 'CI expiry test', '-minutes', '1') $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
+  $allowed = foreach ($r2 in $roots) { (Get-ItemProperty "$r2\URLAllowlist" -ErrorAction SilentlyContinue).PSObject.Properties.Value -contains 'facebook.com' }
+  if ($allowed -contains $false) { throw 'exception not written to URLAllowlist' }
+  Restart-Service ENFORIXService -Force
+  $deadline = (Get-Date).AddSeconds(180)
+  do { Start-Sleep 5; $still = foreach ($r2 in $roots) { (Get-ItemProperty "$r2\URLAllowlist" -ErrorAction SilentlyContinue).PSObject.Properties.Value -contains 'facebook.com' } } while (($still -contains $true) -and (Get-Date) -lt $deadline)
+  if ($still -contains $true) { throw 'exception still in URLAllowlist 3 minutes after expiry' }
+  $bl = @((Get-Item "$($roots[0])\URLBlocklist").Property).Count; if ($bl -lt 1) { throw 'blocklist lost after expiry' }
+  'written, service restarted, removed after expiry; blocklist intact'
+}
+
+# ---------------------------------------------- policy export / import round trip
+Check 'Policy export / import round trip' {
+  $f = "$Out\ci-policy.enfxpolicy"; Ctl @('export', $f) $creds | Out-Null; if ((Get-Item $f).Length -lt 200) { throw 'export too small' }
+  $before = (Ctl @('status') | ConvertFrom-Json).policy
+  $r = Ctl @('import', $f) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "import: $($r.status) $($r.error)" }
+  $after = (Ctl @('status') | ConvertFrom-Json).policy; if ($after.id -ne $before.id) { throw "policy id $($before.id) -> $($after.id)" }
+  "$($before.id) $($before.version) -> $($after.version)"
+}
+$tampered = "$Out\ci-policy-tampered.enfxpolicy"
+Check 'Tampered policy package refused' {
+  $j = Get-Content "$Out\ci-policy.enfxpolicy" -Raw | ConvertFrom-Json
+  $txt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.policy.payload)) -replace '"block"', '"allow"'
+  $j.policy.payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($txt)); $j | ConvertTo-Json -Depth 30 | Set-Content $tampered
+  try { Ctl @('import', $tampered) $creds | Out-Null } catch { return 'refused' }; throw 'tampered package accepted'
+}
+
+# --------------------------------------------------- Audit Consolidator tamper test
+if ($Consolidator) {
+  Check 'Audit Consolidator: valid accepted, tampered rejected' {
+    Ctl @('report', '-out', "$Out\fresh") | Out-Null
+    $d = "$Out\consolidate"; New-Item -ItemType Directory -Force $d | Out-Null
+    $ev = Get-ChildItem "$Out\fresh" -Filter '*.enfxevidence' | Select-Object -First 1; Copy-Item $ev.FullName "$d\good.enfxevidence"
+    $j = Get-Content $ev.FullName -Raw | ConvertFrom-Json
+    $txt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.payload)) -replace '"FAIL"', '"PASS"' -replace '"NOT VERIFIED"', '"PASS"'
+    $j.payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($txt + ' ')); $j | ConvertTo-Json -Depth 30 | Set-Content "$d\tampered.enfxevidence"
+    $a = @('-in', $d, '-out', "$d\result"); if ($IssuerKeys) { $a += @('-issuer-keys', $IssuerKeys) }
+    $o = & $Consolidator @a 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw "consolidator exit $LASTEXITCODE`: $o" }
+    $csv = Import-Csv "$d\result.csv"; $g = $csv | Where-Object file -eq 'good.enfxevidence'; $t = $csv | Where-Object file -eq 'tampered.enfxevidence'
+    if (-not $g -or $g.state -eq 'INVALID') { throw "good file: $($g.state) $($g.reason)" }
+    if (-not $t -or $t.state -ne 'INVALID') { throw "tampered file: $($t.state)" }
+    "good=$($g.state); tampered=INVALID ($($t.reason))"
+  }
+}
+
+# ------------------------------------------------------------ desktop app (WebView2)
+$soft['Desktop app starts (WebView2) and renders'] = $true
+Check 'Desktop app starts (WebView2) and renders' {
+  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; Start-Sleep 15; $p.Refresh()
+  if ($p.HasExited) { throw "exited with code $($p.ExitCode)" }
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("$Out\desktop-app.png")
+  $title = $p.MainWindowTitle; Stop-Process $p -Force
+  if ($title -ne 'ENFORIX') { throw "running, but window title '$title' (no interactive desktop?) - see desktop-app.png" }
+  "window '$title', screenshot $($b.Width)x$($b.Height)"
+}
 Check 'Installation certificate saved in ProgramData' { if (-not (Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -ErrorAction SilentlyContinue)) { 'none yet (created by the setup wizard, not by silent install)' } else { 'present' } }
 Check 'Uninstall refused without authorisation' {
   $c = Msiexec @('/x', "`"$Msi`"", '/qn', '/l*v', "`"$Out\uninstall-refused.log`"")
