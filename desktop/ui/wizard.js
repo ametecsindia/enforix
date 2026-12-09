@@ -5,7 +5,7 @@
 (() => {
   const { api, esc, badge, toast, IST, S, statusLegend, MODE_HELP, postureRows, DEVICE_HELP, deviceCategory, normDomain, validDomain, shrinkLogo } = window.ENFX;
   let SHELL = '';
-  const done = () => { sessionStorage.setItem('skipwiz', '1'); document.body.innerHTML = SHELL; location.hash = 'overview'; window.ENFX.refreshStatus().then(window.ENFX.main); };
+  const done = () => { sessionStorage.setItem('skipwiz', '1'); const live = [...document.querySelectorAll('.toast')]; document.body.innerHTML = SHELL; live.forEach((t) => document.body.appendChild(t)); location.hash = 'overview'; window.ENFX.refreshStatus().then(window.ENFX.main); };
   const W = { i: 0, state: null, lic: null, posture: null, templates: [], tdetail: {}, tmpl: null, mode: 'audit', domains: [], devices: [], custdev: [], preview: null, result: null, report: null };
   const SUGGESTED = [['smartdcm', 'SmartDCM (enter your SmartDCM domain)', ''], ['meet.google.com', 'Google Meet', 'meet.google.com'], ['mail.google.com', 'Gmail', 'mail.google.com'], ['outlook.office.com', 'Outlook on the web', 'outlook.office.com'], ['onlinesbi.sbi', 'State Bank of India', 'onlinesbi.sbi'], ['hdfcbank.com', 'HDFC Bank', 'hdfcbank.com'], ['icicibank.com', 'ICICI Bank', 'icicibank.com'], ['axisbank.com', 'Axis Bank', 'axisbank.com']];
   const val = (id) => (document.getElementById(id) || {}).value || '';
@@ -179,11 +179,12 @@
   }
 
   window.ENFX_WIZARD = async (state) => {
-    W.state = state; SHELL = document.body.innerHTML;
+    W.state = state; const live = [...document.querySelectorAll('.toast')]; live.forEach((t) => t.remove()); SHELL = document.body.innerHTML;
     document.body.innerHTML = `<main style="display:flex;justify-content:center;background:var(--bg)"><div style="width:min(860px,94vw);padding:28px 0">
       <div class="row" style="justify-content:space-between"><div class="row"><img src="${window.ENFX_LOGO}" alt="ENFORIX by AMETECS" style="height:56px"><b style="color:var(--navy);font-size:17px">Setup</b></div><a href="#" id="wskip" class="muted">Skip for now</a></div>
       <div class="steps" id="wsteps"></div><p class="muted" id="wtitle"></p><div class="card" id="wbody" style="min-height:360px"></div>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="wback">Back</button><button class="p" id="wnext">Next</button></div></div></main>`;
+    live.forEach((t) => document.body.appendChild(t));
     document.getElementById('wskip').onclick = (e) => { e.preventDefault(); done(); };
     document.getElementById('wback').onclick = () => { if (W.i > 0) { W.i--; show(); } };
     document.getElementById('wnext').onclick = async (e) => {
