@@ -51,6 +51,7 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("GET /releases", c.guard(Support, c.releases))
 	m.Handle("POST /releases/upload", bigUpload(c.guard(Owner, c.uploadMSI)))
 	m.HandleFunc("POST /releases/portal", c.guard(Owner, c.usePortalPost))
+	m.HandleFunc("POST /releases/delete", c.guard(Owner, c.deleteMSI))
 	m.HandleFunc("GET /reports", c.guard(Support, c.reports))
 	m.HandleFunc("GET /export/{what}", c.guard(Admin, c.export))
 	m.HandleFunc("POST /settings/pricing", c.guard(Admin, c.savePricing))

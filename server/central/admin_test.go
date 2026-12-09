@@ -223,6 +223,27 @@ func TestCentralAdminPages(t *testing.T) {
 	}
 	must("/releases", nil, "enfx-keytool manifest -key /root/enforix-keys/update.key -msi "+dir+"/ENFORIX-0.1.3-x64.msi -version 0.1.3")
 
+	// an older upload never replaces the portal download; delete is guarded
+	old := append(bytes.Clone(msi), 'o')
+	if b := upload("owner@ametecsindia.com", "0.1.2", "old.msi", old); !strings.Contains(b, "NOT made the portal download") {
+		t.Fatal("older upload replaced the portal download")
+	}
+	if got, _ := os.ReadFile(c.MSIPath); !bytes.Equal(got, msi) {
+		t.Fatal("portal MSI changed by older upload")
+	}
+	must("/releases/delete", url.Values{"file": {"ENFORIX-0.1.3-x64.msi"}}, "current portal download")
+	must("/releases/delete", url.Values{"file": {"../manifest.json"}}, "unknown file")
+	env2, _ := sign.SignJSON(sign.TypeUpdateManifest, update.Manifest{Product: "enforix", Version: "0.1.2", File: "ENFORIX-0.1.2-x64.msi"}, priv, false)
+	raw2, _ := json.Marshal(env2)
+	os.WriteFile(filepath.Join(dir, "manifest.json"), raw2, 0o644)
+	must("/releases/delete", url.Values{"file": {"ENFORIX-0.1.2-x64.msi"}}, "published automatic update")
+	os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o644)
+	must("/releases/delete", url.Values{"file": {"ENFORIX-0.1.2-x64.msi"}}, "ENFORIX-0.1.2-x64.msi deleted")
+	if _, err := os.Stat(filepath.Join(dir, "ENFORIX-0.1.2-x64.msi")); err == nil {
+		t.Fatal("file not deleted")
+	}
+	must("/audit?q=release.deleted", nil, "ENFORIX-0.1.2-x64.msi")
+
 	// staff: last owner stays, roles change, support is read-only for new pages
 	sdo := signIn("support@ametecsindia.com", Support)
 	var ownerID, supID string
@@ -235,6 +256,9 @@ func TestCentralAdminPages(t *testing.T) {
 	sdo("/releases", nil)
 	if b := upload("support@ametecsindia.com", "0.1.5", "a.msi", msi); !strings.Contains(b, "cannot open") {
 		t.Fatal("support uploaded an installer")
+	}
+	if _, b := sdo("/releases/delete", url.Values{"file": {"ENFORIX-0.1.3-x64.msi"}}); !strings.Contains(b, "cannot open") {
+		t.Fatal("support deleted an installer")
 	}
 	if _, b := sdo("/export/audit", nil); !strings.Contains(b, "cannot open") {
 		t.Fatal("support exported data")
