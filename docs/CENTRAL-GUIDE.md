@@ -6,7 +6,7 @@ https://central.enforix.in, Ametecs staff only. Roles: **support** (read-only), 
 |---|---|
 | Dashboard | Counts with links: paid licences, active and trial PCs, subscriptions ending in 30 days, orders awaiting payment, tickets waiting for us, PCs silent for 14+ days. |
 | Customers | Search, create. Customer page: edit details, **suspend / close** (reason required; blocks new activations, licence renewals and portal sign-in), subscriptions, PCs, portal users (unlock, mark verified, disable), orders, tickets. |
-| Subscription actions | Grant (new subscription, paid offline or complimentary), renew 1 year with payment reference, **extend end date by days**, **change number of PCs** (not below PCs in use), **new activation code** (optionally disable earlier codes), cancel / revoke with reason. |
+| Subscription actions | **Plan** (Starter / Business / Enterprise) decides which features work on the PCs and is signed into every licence; trials and subscriptions from before plans get Business features. **Change plan** (with reason) under More: online PCs switch at their next check-in, offline PCs need a renewal file. Grant (new subscription with a plan, paid offline or complimentary), renew 1 year with payment reference, **extend end date by days**, **change number of PCs** (not below PCs in use), **new activation code** (optionally disable earlier codes), cancel / revoke with reason. |
 | PC actions | Revoke (or "replacement PC" = transfer), **extend a trial PC** by days. |
 | Licences | Every subscription with type, derived state (active, expiring soon, in grace period, expired) and filters. |
 | PCs | Search all activations by PC name, licence ID, customer, version or hardware ID; "no check-in for 14+ days" filter. |
