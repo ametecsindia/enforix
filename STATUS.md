@@ -17,7 +17,7 @@
 | **NOT STARTED** | Nothing yet |
 | **BLOCKED** | Needs access, credentials or an approval |
 
-> No Windows enforcement has been validated. Everything Windows-facing was built and unit-tested in a Linux container against an in-memory registry. See `docs/WINDOWS-BUILD-AND-TEST.md`.
+> Windows CI (Windows Server 2025, GitHub Actions) now passes install, service, IPC, admin auth, Banking enforce registry values + readback, App Control audit deployment, rollback, exception expiry, uninstall gate and clean removal (docs/TEST-REPORT.md). Still NOT validated: Windows 10/11 client editions, real USB devices, real browser blocking, UI flows. See `docs/WINDOWS-BUILD-AND-TEST.md`.
 
 ## Environment & decisions
 

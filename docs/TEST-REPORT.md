@@ -1,5 +1,26 @@
 # Testing & QA report
 
+## Windows CI, 2026-12-09 ~09:50 IST (GitHub Actions, windows-latest = Windows Server 2025)
+Workflow `.github/workflows/windows.yml`, script `packaging/ci/windows-smoke.ps1`, run
+https://github.com/ametecsindia/enforix/actions/runs/48227083391. **All checks PASS**: 57 Go tests on Linux (race,
+PostgreSQL) and the Go suite on real Windows; then on the Windows VM: silent MSI install with ENFORIX admin; service as
+LocalSystem; named-pipe IPC; data-folder ACL; Windows admin without ENFORIX sign-in refused; diagnostics zip free of PC
+and user names; posture assessment; PDF reports; evaluation licence picked up from `enforix-licence.json` next to the MSI;
+Banking Recovery Agency template in enforce mode writes RemovableStorageDevices Deny_Read/Deny_Write and Chrome + Edge
+URLBlocklist (82 entries) + DnsOverHttpsMode=off; readback; foreign change reported as REVIEW and not overwritten;
+deleted value reported as FAIL and restored at service start; App Control (WDAC) audit policy deployed via CiTool;
+rollback removes all values; 1-minute exception expires across a service restart; policy export/import round trip;
+tampered policy refused; Audit Consolidator rejects tampered evidence; desktop app (WebView2) opens and renders;
+unauthorised uninstall refused (1603, event 20); authorised uninstall with REMOVEDATA=1 leaves no service, files,
+registry keys, policy values or App Control policy.
+
+Bugs found by this CI and fixed: update public key missing from Git (clean checkout could not build the service);
+REMOVEDATA=1 left ProgramData\ENFORIX (service still held the database); uninstall left empty policy keys (fixed
+after the 824033a handover build).
+
+**Not covered:** Windows 10/11 client editions, a real USB device (USB results stay NOT VERIFIED), real browser
+blocking, the setup wizard and UI flows, signed binaries. CI builds trust an extra throwaway per-run licence key.
+
 ## Update 2026-12-09 ~07:00 IST
 **56 tests passed, 0 failed**, race detector on, `go vet` clean. Added: reset code expiry and the
 5-wrong-tries limit, lockout backoff (attempts while locked are not counted), uninstall gate end to end
