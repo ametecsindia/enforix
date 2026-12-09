@@ -158,6 +158,13 @@ func main() {
 	if *doSetup || *doTeardown {
 		var err error
 		if *doSetup {
+			if flag.NArg() > 0 { // a " in a field split the command line: do not guess the password
+				*admPass = ""
+				if el, e := eventlog.Open(ServiceName); e == nil {
+					el.Warning(3, "ENFORIX administrator details from the installer could not be read (a field contained the \" character). Create the administrator in the ENFORIX app.")
+					el.Close()
+				}
+			}
 			err = setup(*code, *licFile, *msi, [3]string{*admUser, *admEmail, *admPass})
 		} else {
 			err = teardown(*removeData == "1")

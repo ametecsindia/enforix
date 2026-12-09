@@ -83,7 +83,7 @@
         <Control Id="Pw" Type="Edit" X="125" Y="122" Width="200" Height="15" Property="ADMINPASSWORD" Text="{128}" />
         <Control Id="Pw2Label" Type="Text" X="20" Y="144" Width="100" Height="10" Text="&amp;Confirm password:" />
         <Control Id="Pw2" Type="Edit" X="125" Y="142" Width="200" Height="15" Property="ADMINPASSWORD2" Text="{128}" />
-        <Control Id="Rules" Type="Text" X="125" Y="160" Width="225" Height="20" NoPrefix="yes" Text="{\Enfx_Small}At least 10 characters, not containing the user name." />
+        <Control Id="Rules" Type="Text" X="125" Y="160" Width="225" Height="20" NoPrefix="yes" Text="{\Enfx_Small}At least 10 characters, not containing the user name or the &quot; character." />
         <Control Id="Recovery" Type="Text" X="20" Y="184" Width="330" Height="42" NoPrefix="yes" Text="Forgot the password later? Use the printable recovery key that ENFORIX shows the first time you sign in, or a code e-mailed to the recovery address. Leave these fields empty to create the administrator later in the ENFORIX app." />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="156" Y="243" Width="56" Height="17" Text="&amp;Back">

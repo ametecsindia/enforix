@@ -76,6 +76,9 @@ func ValidatePassword(user, pw string) error {
 	if strings.Contains(strings.ToLower(pw), strings.ToLower(user)) {
 		return errors.New("password must not contain the user name")
 	}
+	if strings.ContainsRune(pw, '"') {
+		return errors.New(`password must not contain the " character`) // breaks the installer command line
+	}
 	return nil
 }
 
