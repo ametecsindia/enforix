@@ -27,4 +27,4 @@ Desktop builds embed the **current and next** public keys. To rotate: ship a rel
 
 ## Development key
 
-`cmd/*/issuer_keys.pem` currently contains a **development** key (ID `ce519fcd563f5146`) generated 2026-12-08 in the build container. Its private half is not in the repository and is not to be used beyond development. Release builds must replace this file.
+Production keys were generated on the licence server on 2026-12-09 (private halves only in `/root/enforix-keys` there, never in Git): licence issuer `a1259dcde6d3a61e`, update signing `9a4352d89348ce33`. `cmd/*/issuer_keys.pem` holds the production licence key plus the **development** key `ce519fcd563f5146`, kept only so evaluation licences already handed out (valid to 12 Dec 2026) still work; remove the development key before the first production release. `cmd/enforix-service/update_keys.pem` holds only the production update key.
