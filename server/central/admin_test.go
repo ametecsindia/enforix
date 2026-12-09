@@ -89,7 +89,7 @@ func TestCentralAdminPages(t *testing.T) {
 	}
 	// every page opens
 	for path, want := range map[string]string{"/": "Orders awaiting payment", "/licences": "Licences", "/pcs": "PCs", "/trials": "Free trials", "/orders": "no online payment gateway",
-		"/tickets": "Support tickets", "/offline": "Release receipt", "/releases": "No update is published", "/reports": "GST invoices this financial year", "/audit": "Audit log",
+		"/tickets": "Support tickets", "/offline": "Release receipt", "/releases": "No update is published", "/reports": "Total invoiced (incl. GST)", "/audit": "Audit log",
 		"/settings": "Prices", "/staff": "Add staff member"} {
 		must(path, nil, want)
 	}
@@ -121,6 +121,19 @@ func TestCentralAdminPages(t *testing.T) {
 	if code, b := do("/invoices/"+invID+"/pdf", nil); code != 200 || !strings.HasPrefix(b, "%PDF") {
 		t.Fatal("invoice PDF")
 	}
+	// report and export filters: this FY shows the invoice, last FY and another customer do not
+	must("/reports?customer="+cid, nil, "₹11,800.00")
+	if _, b := do("/reports?period=lastfy", nil); strings.Contains(b, "₹11,800.00") {
+		t.Fatal("last-FY report includes this year's invoice")
+	}
+	if _, b := do("/export/invoices?period=fy&customer="+cid, nil); !strings.Contains(b, invNo) {
+		t.Fatal("filtered invoice export is missing the invoice")
+	}
+	if _, b := do("/export/invoices?customer=cus_other", nil); strings.Contains(b, invNo) {
+		t.Fatal("customer filter ignored in export")
+	}
+	must("/orders", nil, `class="tag ok">paid`)
+
 	// a second order is cancelled
 	must("/customers/"+cid+"/orders", url.Values{"seats": {"1"}, "years": {"1"}}, "created")
 	var oid2 string

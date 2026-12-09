@@ -261,7 +261,11 @@ func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 		return o + `</select>`
 	}
-	b := `<div class="card"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name, customer or subscription ID" style="flex:1">` +
+	b := c.sumBar(r.Context(), map[int]string{30: "soon"}[days], `SELECT CASE WHEN state<>'paid' THEN 'unpaid' WHEN trial THEN 'trial' WHEN now()>term_end+grace_days*interval '1 day' THEN 'expired'
+		WHEN now()>term_end THEN 'grace' WHEN term_end<now()+interval '30 days' THEN 'soon' ELSE 'active' END, count(*) FROM subscriptions GROUP BY 1`,
+		sumItem{"ok", "active", "Active", "/licences?kind=paid"}, sumItem{"warn", "soon", "Ending in 30 days", "/licences?expiring=30"}, sumItem{"warn", "grace", "In grace period", "/licences?kind=paid"},
+		sumItem{"bad", "expired", "Expired", "/licences?kind=paid"}, sumItem{"info", "trial", "Trial pools", "/licences?kind=trial"}, sumItem{"warn", "unpaid", "Awaiting payment / ended", "/licences?kind=unpaid"}) +
+		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name, customer or subscription ID" style="flex:1">` +
 		sel("kind", kind, "", "All types", "paid", "Paid", "trial", "Free trial", "complimentary", "Complimentary", "unpaid", "Awaiting payment") +
 		sel("expiring", strconv.Itoa(days), "0", "Any end date", "30", "Ending within 30 days", "60", "Ending within 60 days", "90", "Ending within 90 days") + `<button>Filter</button></form></div>
 <div class="card"><table><tr><th>Customer</th><th>Subscription</th><th>Type</th><th>State</th><th>PCs used / bought</th><th>Ends (IST)</th></tr>`
@@ -279,7 +283,7 @@ func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 			} else if comp {
 				typ = "Complimentary"
 			}
-			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td><span class="tag">` + e(derived(st, trial, end, grace, now)) + `</span></td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&end) + `</td></tr>`
+			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + badge(derived(st, trial, end, grace, now)) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&end) + `</td></tr>`
 		}
 		rows.Close()
 	}
@@ -301,7 +305,10 @@ func (c *Central) pcs(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 		opts += `<option value="` + o[0] + `"` + x + `>` + o[1] + `</option>`
 	}
-	b := `<div class="card"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="PC name, licence ID, customer, ENFORIX version or hardware ID" style="flex:1"><select name="state">` + opts + `</select><button>Search</button></form></div>
+	b := c.sumBar(r.Context(), st, `SELECT CASE WHEN state='active' AND coalesce(last_refresh_at, activated_at) < now()-interval '14 days' THEN 'stale' ELSE state END, count(*) FROM activations GROUP BY 1`,
+		sumItem{"ok", "active", "Active, checking in", "/pcs?state=active"}, sumItem{"bad", "stale", "Silent 14+ days", "/pcs?state=stale"}, sumItem{"info", "released", "Released", "/pcs?state=released"},
+		sumItem{"info", "transferred", "Transferred", "/pcs?state=transferred"}, sumItem{"bad", "revoked", "Revoked", "/pcs?state=revoked"}) +
+		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="PC name, licence ID, customer, ENFORIX version or hardware ID" style="flex:1"><select name="state">` + opts + `</select><button>Search</button></form></div>
 <div class="card"><table><tr><th>PC</th><th>Customer</th><th>ENFORIX / Windows</th><th>State</th><th>Activated</th><th>Last check-in</th><th>Licence ends</th></tr>`
 	if err == nil {
 		for rows.Next() {
@@ -312,12 +319,12 @@ func (c *Central) pcs(w http.ResponseWriter, r *http.Request, s *sess) {
 			rows.Scan(&id, &dn, &av, &ov, &state, &off, &trial, &cid, &cn, &at, &lr, &end)
 			tags := ""
 			if off {
-				tags += ` <span class="tag">offline</span>`
+				tags += ` <span class="tag info">offline</span>`
 			}
 			if trial {
-				tags += ` <span class="tag">trial</span>`
+				tags += ` <span class="tag warn">trial</span>`
 			}
-			b += `<tr><td>` + e(dn) + tags + `<br><small class="mono muted">` + e(id) + `</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td><span class="tag">` + e(state) + `</span></td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(&end) + `</td></tr>`
+			b += `<tr><td>` + e(dn) + tags + `<br><small class="mono muted">` + e(id) + `</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td>` + badge(state) + `</td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(&end) + `</td></tr>`
 		}
 		rows.Close()
 	}
@@ -334,7 +341,8 @@ func (c *Central) trialsWith(w http.ResponseWriter, r *http.Request, s *sess, ms
 		(SELECT a.device_name FROM activations a WHERE a.hardware_id=t.hardware_id ORDER BY a.activated_at DESC LIMIT 1)
 		FROM trials t JOIN customers c ON c.id=t.customer_id
 		WHERE $1='' OR c.name ILIKE '%'||$1||'%' OR t.hardware_id=$1 ORDER BY t.started_at DESC LIMIT 500`, q)
-	b := msg + `<div class="card"><p class="muted">Each PC (by hashed hardware ID) gets one free trial, ever. Reinstalling does not reset it. An owner can reset a PC's trial, for example after a motherboard replacement.</p><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name or hardware ID" style="flex:1"><button>Search</button></form></div>
+	b := msg + c.sumBar(r.Context(), "", `SELECT CASE WHEN ends_at>now() THEN 'running' ELSE 'used' END, count(*) FROM trials GROUP BY 1`,
+		sumItem{"ok", "running", "Trials running", "/trials"}, sumItem{"info", "used", "Trials finished", "/trials"}) + `<div class="card filters"><p class="muted">Each PC (by hashed hardware ID) gets one free trial, ever. Reinstalling does not reset it. An owner can reset a PC's trial, for example after a motherboard replacement.</p><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name or hardware ID" style="flex:1"><button>Search</button></form></div>
 <div class="card"><table><tr><th>PC</th><th>Customer</th><th>Started</th><th>Ends</th><th>State</th><th></th></tr>`
 	now := c.now()
 	if err == nil {
@@ -414,7 +422,7 @@ func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo st
 		if gw == "sandbox" {
 			st += " (sandbox)"
 		}
-		b += `<tr><td class="mono">` + e(id) + `<br><small class="muted">` + detail + `</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + e(seats) + ` × ` + e(years) + `</td><td>₹` + portal.Rupees(total) + `</td><td><span class="tag">` + e(st) + `</span></td><td>` + inv + `</td><td>` + act + `</td></tr>`
+		b += `<tr><td class="mono">` + e(id) + `<br><small class="muted">` + detail + `</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + e(seats) + ` × ` + e(years) + `</td><td>₹` + portal.Rupees(total) + `</td><td>` + badge(st) + `</td><td>` + inv + `</td><td>` + act + `</td></tr>`
 	}
 	return b + `</table>`
 }
@@ -435,7 +443,9 @@ func (c *Central) ordersWith(w http.ResponseWriter, r *http.Request, s *sess, ms
 		}
 		opts += `<option value="` + o[0] + `"` + x + `>` + o[1] + `</option>`
 	}
-	b := msg + `<div class="card"><form class="row" method="get"><select name="state">` + opts + `</select><button>Filter</button> <a href="/export/orders">Orders CSV</a> · <a href="/export/invoices">Invoices CSV</a></form>
+	b := msg + c.sumBar(r.Context(), st, `SELECT state, count(*) FROM orders GROUP BY 1`,
+		sumItem{"warn", "created", "Awaiting payment", "/orders?state=created"}, sumItem{"ok", "paid", "Paid", "/orders?state=paid"}, sumItem{"bad", "failed", "Failed", "/orders?state=failed"},
+		sumItem{"info", "cancelled", "Cancelled", "/orders?state=cancelled"}) + `<div class="card filters"><form class="row" method="get"><select name="state">` + opts + `</select><button>Filter</button> <a href="/export/orders">Orders CSV</a> · <a href="/export/invoices">Invoices CSV</a></form>
 <p class="muted">There is no online payment gateway. When a customer pays by bank transfer, UPI or cheque, record the payment on their order: that creates their licences and a numbered GST invoice. Create orders for offline sales from the customer's page.</p></div>`
 	if c.Sandbox {
 		b += `<div class="note e">Sandbox payments are switched ON on this server (ENFX_PAYMENT_SANDBOX=1): customers can get licences without paying. Switch it off on production.</div>`
@@ -528,7 +538,7 @@ func (c *Central) ticketTable(ctx context.Context, where, arg string) string {
 		var id, subj, st, as, cid, cn string
 		var at time.Time
 		rows.Scan(&id, &subj, &st, &as, &cid, &cn, &at)
-		b += `<tr><td><a href="/tickets/` + e(id) + `">` + e(subj) + `</a></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td><span class="tag">` + e(st) + `</span></td><td>` + e(as) + `</td><td>` + when(&at) + `</td></tr>`
+		b += `<tr><td><a href="/tickets/` + e(id) + `">` + e(subj) + `</a></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + badge(st) + `</td><td>` + e(as) + `</td><td>` + when(&at) + `</td></tr>`
 	}
 	return b + `</table>`
 }
@@ -546,7 +556,9 @@ func (c *Central) tickets(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 		opts += `<option value="` + o[0] + `"` + x + `>` + o[1] + `</option>`
 	}
-	b := `<div class="card"><form class="row" method="get"><select name="status">` + opts + `</select><button>Filter</button></form></div><div class="card">` +
+	b := c.sumBar(r.Context(), st, `SELECT status, count(*) FROM tickets GROUP BY 1`,
+		sumItem{"warn", "open", "Waiting for us", "/tickets?status=open"}, sumItem{"info", "answered", "Waiting for customer", "/tickets?status=answered"}, sumItem{"ok", "closed", "Closed", "/tickets?status=closed"}) +
+		`<div class="card filters"><form class="row" method="get"><select name="status">` + opts + `</select><button>Filter</button></form></div><div class="card">` +
 		c.ticketTable(r.Context(), "WHERE $1='all' OR t.status=$1", st) + `</div>`
 	c.page(w, s, "Support tickets", b)
 }
@@ -567,7 +579,7 @@ func (c *Central) ticketWith(w http.ResponseWriter, r *http.Request, s *sess, ms
 	if as == "" {
 		as = "nobody"
 	}
-	b := msg + `<div class="card"><b><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></b> · <span class="tag">` + e(st) + `</span> · assigned to ` + e(as) + `</div>` + portal.TicketThread(r.Context(), c.DB, id) +
+	b := msg + `<div class="card"><b><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></b> · ` + badge(st) + ` · assigned to ` + e(as) + `</div>` + portal.TicketThread(r.Context(), c.DB, id) +
 		`<div class="card"><form method="post">` + csrf(s) + `<label>Reply to the customer (leave empty to change status only)</label><textarea name="body" rows="5" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea>
 <div class="row" style="margin-top:10px"><label>Status after this <select name="status">` + opts + `</select></label><label><input type="checkbox" name="assign" value="1"> Assign to me</label><button class="p">Save</button></div></form>
 <p class="muted">Replies appear in the customer's portal. If e-mail is configured, the customer also gets an e-mail saying there is a reply (the text itself stays in the portal).</p></div>`
@@ -713,7 +725,7 @@ func (c *Central) releases(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 		b += `<label>Version</label><b>` + e(m.Version) + `</b>`
 		if m.Security {
-			b += ` <span class="tag">security fixes</span>`
+			b += ` <span class="tag bad">security fixes</span>`
 		}
 		b += `<label>Released</label>` + when(&m.ReleasedAt) + `<label>File</label>` + e(m.File) + ` (` + e(m.Size/1024) + ` KB)<label>Notes</label>` + e(m.Notes)
 		if sum, _, _, err := fileSHA(filepath.Join(dir, m.File)); err != nil {
@@ -752,21 +764,78 @@ sudo install -m 0644 ` + e(dir) + `/$MSI /srv/enforix/msi/ENFORIX-current-x64.ms
 
 // ---- reports & exports -----------------------------------------------------------------
 
-var exports = map[string]struct{ title, sql string }{
+// exports: each query gets the period ($1 from, $2 to: NULL = open) and
+// customer ($3, ” = all) filters on its own date and customer columns.
+type exportDef struct{ title, sql, date, cust, order string }
+
+var exports = map[string]exportDef{
 	"customers": {"Customers", `SELECT c.id, c.name, c.gstin, c.state_code, c.email, c.phone, c.status, c.created_at,
-		(SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=c.id AND a.state='active') AS active_pcs FROM customers c ORDER BY c.created_at`},
+		(SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=c.id AND a.state='active') AS active_pcs FROM customers c`, "c.created_at", "c.id", "c.created_at"},
 	"subscriptions": {"Subscriptions (licences)", `SELECT s.id, s.customer_id, c.name AS customer, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, s.grace_days, s.approved_by,
-		(SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') AS active_pcs FROM subscriptions s JOIN customers c ON c.id=s.customer_id ORDER BY s.created_at`},
+		(SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') AS active_pcs FROM subscriptions s JOIN customers c ON c.id=s.customer_id`, "s.created_at", "c.id", "s.created_at"},
 	"activations": {"PCs (activations)", `SELECT a.id, c.name AS customer, a.subscription_id, a.device_name, a.app_version, a.os_version, a.state, a.offline, a.activated_at, a.last_refresh_at, a.valid_until, a.ended_at, a.end_reason
-		FROM activations a JOIN subscriptions s ON s.id=a.subscription_id JOIN customers c ON c.id=s.customer_id ORDER BY a.activated_at`},
-	"trials": {"Free trials", `SELECT t.hardware_id, c.name AS customer, t.started_at, t.ends_at FROM trials t JOIN customers c ON c.id=t.customer_id ORDER BY t.started_at`},
+		FROM activations a JOIN subscriptions s ON s.id=a.subscription_id JOIN customers c ON c.id=s.customer_id`, "a.activated_at", "c.id", "a.activated_at"},
+	"trials": {"Free trials", `SELECT t.hardware_id, c.name AS customer, t.started_at, t.ends_at FROM trials t JOIN customers c ON c.id=t.customer_id`, "t.started_at", "c.id", "t.started_at"},
 	"orders": {"Orders", `SELECT o.id, c.name AS customer, o.seats, o.years, o.taxable_paise/100.0 AS taxable_inr, o.cgst_paise/100.0 AS cgst_inr, o.sgst_paise/100.0 AS sgst_inr, o.igst_paise/100.0 AS igst_inr, o.total_paise/100.0 AS total_inr,
-		o.state, o.gateway, o.payment_mode, o.payment_id, o.recorded_by, o.created_at, o.paid_at FROM orders o JOIN customers c ON c.id=o.customer_id ORDER BY o.created_at`},
+		o.state, o.gateway, o.payment_mode, o.payment_id, o.recorded_by, o.created_at, o.paid_at FROM orders o JOIN customers c ON c.id=o.customer_id`, "o.created_at", "c.id", "o.created_at"},
 	"invoices": {"GST invoices", `SELECT i.snapshot->>'number' AS number, i.issued_at, c.name AS customer, i.snapshot->'buyer'->>'gstin' AS buyer_gstin, i.snapshot->'buyer'->>'state_code' AS place_of_supply,
 		(i.snapshot->>'taxable_paise')::bigint/100.0 AS taxable_inr, (i.snapshot->>'cgst_paise')::bigint/100.0 AS cgst_inr, (i.snapshot->>'sgst_paise')::bigint/100.0 AS sgst_inr,
-		(i.snapshot->>'igst_paise')::bigint/100.0 AS igst_inr, (i.snapshot->>'total_paise')::bigint/100.0 AS total_inr, i.sandbox, i.order_id FROM invoices i JOIN customers c ON c.id=i.customer_id ORDER BY i.issued_at`},
-	"tickets": {"Support tickets", `SELECT t.id, c.name AS customer, t.subject, t.status, t.assigned_to, t.created_at, t.updated_at FROM tickets t JOIN customers c ON c.id=t.customer_id ORDER BY t.created_at`},
-	"audit":   {"Audit log", `SELECT id, ts, actor, action, entity, entity_id, detail FROM audit_log ORDER BY id`},
+		(i.snapshot->>'igst_paise')::bigint/100.0 AS igst_inr, (i.snapshot->>'total_paise')::bigint/100.0 AS total_inr, i.sandbox, i.order_id FROM invoices i JOIN customers c ON c.id=i.customer_id`, "i.issued_at", "c.id", "i.issued_at"},
+	"tickets": {"Support tickets", `SELECT t.id, c.name AS customer, t.subject, t.status, t.assigned_to, t.created_at, t.updated_at FROM tickets t JOIN customers c ON c.id=t.customer_id`, "t.created_at", "c.id", "t.created_at"},
+	"audit":   {"Audit log", `SELECT id, ts, actor, action, entity, entity_id, detail FROM audit_log`, "ts", "entity_id", "id"},
+}
+
+func (x exportDef) query() string {
+	return x.sql + ` WHERE ($1::timestamptz IS NULL OR ` + x.date + ` >= $1) AND ($2::timestamptz IS NULL OR ` + x.date + ` < $2) AND ($3='' OR ` + x.cust + `=$3) ORDER BY ` + x.order
+}
+
+// period reads the report filters: a preset (fy, lastfy, month, 30d, all)
+// or custom from/to dates (IST, to inclusive), plus a customer ID.
+type period struct {
+	Preset, From, To, Customer string
+	start, end                 *time.Time
+	Label                      string
+}
+
+func (c *Central) period(r *http.Request) period {
+	p := period{Preset: r.FormValue("period"), From: r.FormValue("from"), To: r.FormValue("to"), Customer: strings.TrimSpace(r.FormValue("customer"))}
+	now := c.now().In(ist)
+	day := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, ist) }
+	fy := now.Year()
+	if now.Month() < time.April {
+		fy--
+	}
+	set := func(a, b time.Time, label string) { p.start, p.end, p.Label = &a, &b, label }
+	if p.From != "" || p.To != "" {
+		p.Preset = "custom"
+	}
+	switch p.Preset {
+	case "custom":
+		p.Label = "Custom period"
+		if t, err := time.ParseInLocation("2006-01-02", p.From, ist); err == nil {
+			p.start = &t
+		}
+		if t, err := time.ParseInLocation("2006-01-02", p.To, ist); err == nil {
+			t = t.AddDate(0, 0, 1)
+			p.end = &t
+		}
+	case "lastfy":
+		set(time.Date(fy-1, time.April, 1, 0, 0, 0, 0, ist), time.Date(fy, time.April, 1, 0, 0, 0, 0, ist), fmt.Sprintf("FY %d-%02d", fy-1, fy%100))
+	case "month":
+		set(time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, ist), day(now).AddDate(0, 0, 1), now.Format("January 2006"))
+	case "30d":
+		set(day(now).AddDate(0, 0, -29), day(now).AddDate(0, 0, 1), "Last 30 days")
+	case "all":
+		p.Label = "All time"
+	default:
+		p.Preset = "fy"
+		set(time.Date(fy, time.April, 1, 0, 0, 0, 0, ist), time.Date(fy+1, time.April, 1, 0, 0, 0, 0, ist), fmt.Sprintf("FY %d-%02d (this year)", fy, (fy+1)%100))
+	}
+	return p
+}
+
+func (p period) query() string {
+	return url.Values{"period": {p.Preset}, "from": {p.From}, "to": {p.To}, "customer": {p.Customer}}.Encode()
 }
 
 var exportOrder = []string{"customers", "subscriptions", "activations", "trials", "orders", "invoices", "tickets", "audit"}
@@ -800,13 +869,17 @@ func (c *Central) export(w http.ResponseWriter, r *http.Request, s *sess) {
 		notFound(w)
 		return
 	}
-	rows, err := c.DB.Query(r.Context(), x.sql)
+	p := c.period(r)
+	if r.FormValue("period") == "" && p.Preset != "custom" { // plain /export/x links (Licences, Audit pages) mean everything
+		p.start, p.end, p.Label = nil, nil, "All time"
+	}
+	rows, err := c.DB.Query(r.Context(), x.query(), p.start, p.end, p.Customer)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	defer rows.Close()
-	c.auditAs(r.Context(), s.Email, "export."+what, "export", what, nil)
+	c.auditAs(r.Context(), s.Email, "export."+what, "export", what, map[string]string{"period": p.Label, "customer": p.Customer})
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="enforix-`+what+`-`+c.now().In(ist).Format("2006-01-02")+`.csv"`)
 	cw := csv.NewWriter(w)
@@ -828,39 +901,138 @@ func (c *Central) export(w http.ResponseWriter, r *http.Request, s *sess) {
 
 func (c *Central) reports(w http.ResponseWriter, r *http.Request, s *sess) {
 	ctx := r.Context()
-	fyStart := c.now().In(ist)
-	y := fyStart.Year()
-	if fyStart.Month() < time.April {
-		y--
+	p := c.period(r)
+	args := []any{p.start, p.end, p.Customer}
+	win := func(col, cust string) string {
+		return `($1::timestamptz IS NULL OR ` + col + ` >= $1) AND ($2::timestamptz IS NULL OR ` + col + ` < $2) AND ($3='' OR ` + cust + `=$3)`
 	}
-	from := time.Date(y, time.April, 1, 0, 0, 0, 0, ist)
-	var invN int
-	var taxable, gst, total int64
+	var invN, paidOrders, unpaidOrders int
+	var taxable, gst, total, unpaidVal int64
 	if c.Portal != nil {
 		c.DB.QueryRow(ctx, `SELECT count(*), coalesce(sum((snapshot->>'taxable_paise')::bigint),0), coalesce(sum((snapshot->>'cgst_paise')::bigint+(snapshot->>'sgst_paise')::bigint+(snapshot->>'igst_paise')::bigint),0), coalesce(sum((snapshot->>'total_paise')::bigint),0)
-			FROM invoices WHERE NOT sandbox AND issued_at >= $1`, from).Scan(&invN, &taxable, &gst, &total)
+			FROM invoices WHERE NOT sandbox AND `+win("issued_at", "customer_id"), args...).Scan(&invN, &taxable, &gst, &total)
+		c.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state='paid'), count(*) FILTER (WHERE state IN ('created','failed')), coalesce(sum(total_paise) FILTER (WHERE state IN ('created','failed')),0)
+			FROM orders WHERE `+win("created_at", "customer_id"), args...).Scan(&paidOrders, &unpaidOrders, &unpaidVal)
 	}
-	var newCust, newPCs, trialsStarted, trialConverted int
-	c.DB.QueryRow(ctx, `SELECT count(*) FROM customers WHERE created_at >= now()-interval '30 days'`).Scan(&newCust)
-	c.DB.QueryRow(ctx, `SELECT count(*) FROM activations WHERE activated_at >= now()-interval '30 days'`).Scan(&newPCs)
-	c.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE EXISTS (SELECT 1 FROM subscriptions s WHERE s.customer_id=t.customer_id AND s.state='paid' AND NOT s.trial AND NOT s.complimentary)) FROM trials t`).Scan(&trialsStarted, &trialConverted)
-	kpi := func(v, l string) string { return `<div class="card kpi"><b>` + v + `</b><span>` + l + `</span></div>` }
-	b := `<div class="g">` + kpi(e(invN), "GST invoices this financial year (from "+from.Format("02 Jan 2006")+")") + kpi("₹"+portal.Rupees(taxable), "Taxable value invoiced this FY") +
-		kpi("₹"+portal.Rupees(gst), "GST invoiced this FY") + kpi("₹"+portal.Rupees(total), "Total invoiced this FY") + kpi(e(newCust), "New customers, last 30 days") +
-		kpi(e(newPCs), "PCs activated, last 30 days") + kpi(fmt.Sprintf("%d of %d", trialConverted, trialsStarted), "Trial PCs whose organisation later bought") + `</div>`
-	b += `<div class="card"><h2>Download (CSV, opens in Excel)</h2><table>`
+	var newCust, newPCs, ended, trialsStarted, trialConverted, tickets int
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM customers WHERE `+win("created_at", "id"), args...).Scan(&newCust)
+	c.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE a.state<>'active') FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE `+win("a.activated_at", "s.customer_id"), args...).Scan(&newPCs, &ended)
+	c.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE EXISTS (SELECT 1 FROM subscriptions s WHERE s.customer_id=t.customer_id AND s.state='paid' AND NOT s.trial AND NOT s.complimentary)) FROM trials t WHERE `+win("t.started_at", "t.customer_id"), args...).Scan(&trialsStarted, &trialConverted)
+	if c.Portal != nil {
+		c.DB.QueryRow(ctx, `SELECT count(*) FROM tickets WHERE `+win("created_at", "customer_id"), args...).Scan(&tickets)
+	}
+
+	// filter bar
+	opt := func(v, label, cur string) string {
+		sel := ""
+		if v == cur {
+			sel = " selected"
+		}
+		return `<option value="` + e(v) + `"` + sel + `>` + e(label) + `</option>`
+	}
+	periods := opt("fy", "This financial year", p.Preset) + opt("lastfy", "Last financial year", p.Preset) + opt("month", "This month", p.Preset) + opt("30d", "Last 30 days", p.Preset) + opt("all", "All time", p.Preset) + opt("custom", "Custom dates →", p.Preset)
+	custs := opt("", "All customers", p.Customer)
+	cname := ""
+	if rows, err := c.DB.Query(ctx, `SELECT id, name FROM customers ORDER BY name LIMIT 2000`); err == nil {
+		for rows.Next() {
+			var id, n string
+			rows.Scan(&id, &n)
+			custs += opt(id, n, p.Customer)
+			if id == p.Customer {
+				cname = n
+			}
+		}
+		rows.Close()
+	}
+	scope := p.Label
+	if cname != "" {
+		scope += " · " + cname
+	}
+	b := `<form class="card filters" method="get"><div class="row"><label>Period<select name="period">` + periods + `</select></label>
+<label>From<input type="date" name="from" value="` + e(p.From) + `"></label><label>To<input type="date" name="to" value="` + e(p.To) + `"></label>
+<label style="flex:1;min-width:220px">Customer<select name="customer" style="width:100%">` + custs + `</select></label><button class="p">Apply</button> <a href="/reports">Reset</a></div>
+<p class="muted" style="margin:8px 0 0">Showing <b>` + e(scope) + `</b>. Picking dates switches to a custom period. The downloads below use the same filters.</p></form>`
+
+	money := func(v int64) string { return "₹" + portal.Rupees(v) }
+	b += `<h2 class="sec">Revenue</h2><div class="g g4">` + tile("navy", money(total), "Total invoiced (incl. GST)", fmt.Sprintf("%d GST invoices", invN)) + tile("teal", money(taxable), "Taxable value", "before GST") +
+		tile("teal", money(gst), "GST collected", "CGST + SGST + IGST") + tile(warn(unpaidOrders), money(unpaidVal), "Awaiting payment", fmt.Sprintf("%d unpaid orders · %d paid", unpaidOrders, paidOrders)) + `</div>`
+	conv := "-"
+	if trialsStarted > 0 {
+		conv = fmt.Sprintf("%d%%", trialConverted*100/trialsStarted)
+	}
+	b += `<h2 class="sec">Customers & PCs</h2><div class="g g4">` + tile("teal", e(newCust), "New customers", "") + tile("teal", e(newPCs), "PCs activated", fmt.Sprintf("%d since released / revoked", ended)) +
+		tile("navy", conv, "Trial conversion", fmt.Sprintf("%d of %d trial PCs' organisations bought", trialConverted, trialsStarted)) + tile(warn(tickets), e(tickets), "Support tickets opened", "") + `</div>`
+
+	// month by month (invoiced) and top customers
+	if c.Portal != nil {
+		type mrow struct {
+			m time.Time
+			v int64
+			n int
+		}
+		var ms []mrow
+		var peak int64 = 1
+		if rows, err := c.DB.Query(ctx, `SELECT date_trunc('month', issued_at AT TIME ZONE 'Asia/Kolkata'), sum((snapshot->>'total_paise')::bigint), count(*) FROM invoices WHERE NOT sandbox AND `+win("issued_at", "customer_id")+` GROUP BY 1 ORDER BY 1`, args...); err == nil {
+			for rows.Next() {
+				var x mrow
+				rows.Scan(&x.m, &x.v, &x.n)
+				ms = append(ms, x)
+				peak = max(peak, x.v)
+			}
+			rows.Close()
+		}
+		b += `<div class="g"><div class="card"><h2>Invoiced by month</h2>`
+		if len(ms) == 0 {
+			b += `<p class="muted">No invoices in this period.</p>`
+		}
+		for _, x := range ms {
+			b += `<div class="bar"><span>` + x.m.Format("Jan 2006") + `</span><i style="width:` + fmt.Sprint(max(2, x.v*100/peak)) + `%"></i><b>` + money(x.v) + `</b><small>` + e(x.n) + ` inv.</small></div>`
+		}
+		b += `</div><div class="card"><h2>Top customers</h2><table><tr><th>Customer</th><th>Invoices</th><th>Total</th></tr>`
+		if rows, err := c.DB.Query(ctx, `SELECT c.id, c.name, count(*), sum((i.snapshot->>'total_paise')::bigint) FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE NOT i.sandbox AND `+win("i.issued_at", "i.customer_id")+` GROUP BY 1,2 ORDER BY 4 DESC LIMIT 10`, args...); err == nil {
+			for rows.Next() {
+				var id, n string
+				var k int
+				var v int64
+				rows.Scan(&id, &n, &k, &v)
+				b += `<tr><td><a href="/customers/` + e(id) + `">` + e(n) + `</a></td><td>` + e(k) + `</td><td><b>` + money(v) + `</b></td></tr>`
+			}
+			rows.Close()
+		}
+		b += `</table></div></div>`
+	}
+
+	b += `<div class="card"><h2>Download (CSV, opens in Excel)</h2><p class="muted">Filtered to <b>` + e(scope) + `</b>. Times are IST, amounts in rupees. Every download is written to the audit log.</p><div class="dl">`
 	for _, k := range exportOrder {
 		if c.Portal == nil && (k == "orders" || k == "invoices" || k == "tickets") {
 			continue
 		}
-		link := `<a href="/export/` + k + `">Download</a>`
 		if rank[s.Role] < rank[Admin] {
-			link = `<span class="muted">admin or owner only</span>`
+			b += `<span class="chip off">` + exports[k].title + `</span>`
+			continue
 		}
-		b += `<tr><td>` + exports[k].title + `</td><td>` + link + `</td></tr>`
+		b += `<a class="chip" href="/export/` + k + `?` + e(p.query()) + `">⭳ ` + exports[k].title + `</a>`
 	}
-	b += `</table><p class="muted">Times are IST. Amounts are in rupees. Every download is written to the audit log.</p></div>`
-	c.page(w, s, "Reports & exports", b)
+	if rank[s.Role] < rank[Admin] {
+		b += `<p class="muted">Downloads are for admin and owner accounts.</p>`
+	}
+	c.page(w, s, "Reports & exports", b+`</div></div>`)
+}
+
+// tile is a coloured figure card: navy (headline), teal (normal),
+// amber (needs attention), red (problem), plain.
+func tile(tone, value, label, sub string) string {
+	if sub != "" {
+		sub = `<small>` + e(sub) + `</small>`
+	}
+	return `<div class="card kpi ` + tone + `"><span>` + e(label) + `</span><b>` + value + `</b>` + sub + `</div>`
+}
+
+func warn(n int) string {
+	if n > 0 {
+		return "amber"
+	}
+	return "teal"
 }
 
 // ---- settings: pricing ---------------------------------------------------------------
@@ -905,9 +1077,9 @@ func (c *Central) settingsExtras(ctx context.Context, s *sess) string {
 	c.DB.QueryRow(ctx, `SHOW server_version`).Scan(&dbVer)
 	yes := func(ok bool, good, badMsg string) string {
 		if ok {
-			return `<span class="tag">` + good + `</span>`
+			return `<span class="tag ok">` + good + `</span>`
 		}
-		return `<span class="tag" style="background:#fdecec;color:#b91c1c">` + badMsg + `</span>`
+		return `<span class="tag bad">` + badMsg + `</span>`
 	}
 	smtpOK := c.Lic != nil && c.Lic.SMTPPassword != ""
 	gstin := c.Portal != nil && c.Portal.SupplierGSTIN != ""
@@ -990,4 +1162,41 @@ var subNext = map[string][]string{"created": {"payment_pending", "paid", "cancel
 
 func notFound(w http.ResponseWriter) {
 	portal.ErrorPage(w, "ENFORIX Central", 404, "That page or item does not exist.")
+}
+
+// badge colours a state: green good, amber attention, red problem, navy info.
+func badge(state string) string {
+	tone := map[string]string{"active": "ok", "paid": "ok", "running": "ok", "answered": "info", "trial pool": "info", "transferred": "info", "released": "",
+		"expiring soon": "warn", "in grace period": "warn", "created": "warn", "payment_pending": "warn", "open": "warn", "e-mail not verified": "warn", "locked": "warn",
+		"expired": "bad", "revoked": "bad", "cancelled": "bad", "failed": "bad", "suspended": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
+	if t, ok := map[string]string{"expiring soon": "warn", "in grace period": "warn", "trial pool": "info", "e-mail not verified": "warn"}[state]; ok {
+		tone = t
+	}
+	return `<span class="tag ` + tone + `">` + e(state) + `</span>`
+}
+
+type sumItem struct{ tone, key, label, href string }
+
+// sumBar is the coloured count strip above a list; each box filters it.
+// query returns key -> count.
+func (c *Central) sumBar(ctx context.Context, cur, query string, items ...sumItem) string {
+	n := map[string]int{}
+	if rows, err := c.DB.Query(ctx, query); err == nil {
+		for rows.Next() {
+			var k string
+			var v int
+			rows.Scan(&k, &v)
+			n[k] = v
+		}
+		rows.Close()
+	}
+	b := `<div class="sum">`
+	for _, it := range items {
+		on := ""
+		if it.key == cur {
+			on = " on"
+		}
+		b += `<a class="` + it.tone + on + `" href="` + e(it.href) + `"><b>` + e(n[it.key]) + `</b>` + e(it.label) + `</a>`
+	}
+	return b + `</div>`
 }

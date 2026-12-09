@@ -94,21 +94,25 @@ func (c *Central) dashboard(w http.ResponseWriter, r *http.Request, s *sess) {
 	c.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT s.trial), count(*) FILTER (WHERE s.trial) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE a.state='active'`).Scan(&activePCs, &trialPCs)
 	c.DB.QueryRow(ctx, `SELECT coalesce(sum(seats),0) FROM subscriptions WHERE state='paid' AND NOT trial AND term_end>now()`).Scan(&paidSeats)
 	c.DB.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE state='paid' AND NOT trial AND term_end BETWEEN now() AND now()+interval '30 days'`).Scan(&expiring)
-	kpi := func(v int, l string) string {
-		return `<div class="card kpi"><b>` + e(v) + `</b><span>` + l + `</span></div>`
-	}
+	kpi := func(v int, l, tone string) string { return tile(tone, e(v), l, "") }
 	var openTickets, unpaid, stale int
 	c.DB.QueryRow(ctx, `SELECT count(*) FROM activations WHERE state='active' AND coalesce(last_refresh_at, activated_at) < now()-interval '14 days'`).Scan(&stale)
 	if c.Portal != nil {
 		c.DB.QueryRow(ctx, `SELECT count(*) FROM tickets WHERE status='open'`).Scan(&openTickets)
 		c.DB.QueryRow(ctx, `SELECT count(*) FROM orders WHERE state IN ('created','failed')`).Scan(&unpaid)
 	}
-	link := func(v int, l, href string) string {
-		return `<a class="card kpi" style="text-decoration:none" href="` + href + `"><b>` + e(v) + `</b><span>` + l + `</span></a>`
+	link := func(v int, l, href, tone string) string {
+		return strings.Replace(strings.Replace(tile(tone, e(v), l, "open →"), `<div class="card`, `<a style="text-decoration:none" href="`+href+`" class="card`, 1), `</div>`, `</a>`, 1)
 	}
-	body := `<div class="g">` + kpi(customers, "Customers") + kpi(paidSeats, "Paid PC licences (current)") + kpi(activePCs, "PCs active on paid licences") + link(trialPCs, "PCs on free trial", "/trials") +
-		link(expiring, "Subscriptions ending in 30 days", "/licences?expiring=30") + link(unpaid, "Orders awaiting payment", "/orders?state=created") + link(openTickets, "Tickets waiting for us", "/tickets") +
-		link(stale, "PCs with no check-in for 14+ days", "/pcs?state=stale") + `</div>`
+	bad := func(n int) string {
+		if n > 0 {
+			return "red"
+		}
+		return "teal"
+	}
+	body := `<h2 class="sec">Business</h2><div class="g g4">` + kpi(customers, "Customers", "navy") + kpi(paidSeats, "Paid PC licences (current)", "navy") + kpi(activePCs, "PCs active on paid licences", "teal") + link(trialPCs, "PCs on free trial", "/trials", "teal") + `</div>
+<h2 class="sec">Needs attention</h2><div class="g g4">` + link(expiring, "Subscriptions ending in 30 days", "/licences?expiring=30", warn(expiring)) + link(unpaid, "Orders awaiting payment", "/orders?state=created", warn(unpaid)) +
+		link(openTickets, "Tickets waiting for us", "/tickets", warn(openTickets)) + link(stale, "PCs with no check-in for 14+ days", "/pcs?state=stale", bad(stale)) + `</div>`
 	if c.Sandbox {
 		body = `<div class="note e">Sandbox payments are ON on this server: anyone can get licences without paying. Switch ENFX_PAYMENT_SANDBOX off on production.</div>` + body
 	}
@@ -131,12 +135,22 @@ func (c *Central) customers(w http.ResponseWriter, r *http.Request, s *sess) {
 }
 
 func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess, flash string) {
-	q := strings.TrimSpace(r.FormValue("q"))
+	q, status := strings.TrimSpace(r.FormValue("q")), r.FormValue("status")
 	rows, err := c.DB.Query(r.Context(), `SELECT c.id, c.name, coalesce(c.gstin,''), c.status, c.created_at,
 		(SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=c.id AND a.state='active'),
 		(SELECT coalesce(sum(seats),0) FROM subscriptions s WHERE s.customer_id=c.id AND s.state='paid' AND NOT s.trial AND s.term_end>now())
-		FROM customers c WHERE $1='' OR c.name ILIKE '%'||$1||'%' OR c.gstin ILIKE '%'||$1||'%' OR c.id=$1 ORDER BY c.created_at DESC LIMIT 200`, q)
-	body := flash + `<div class="card"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Search name, GSTIN or ID" style="flex:1"><button>Search</button></form></div>
+		FROM customers c WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR c.gstin ILIKE '%'||$1||'%' OR c.id=$1) AND ($2='' OR c.status=$2) ORDER BY c.created_at DESC LIMIT 200`, q, status)
+	opts := ""
+	for _, o := range [][2]string{{"", "All statuses"}, {"active", "Active"}, {"suspended", "Suspended"}, {"closed", "Closed"}} {
+		sel := ""
+		if o[0] == status {
+			sel = " selected"
+		}
+		opts += `<option value="` + o[0] + `"` + sel + `>` + o[1] + `</option>`
+	}
+	body := flash + c.sumBar(r.Context(), status, `SELECT status, count(*) FROM customers GROUP BY 1`,
+		sumItem{"ok", "active", "Active customers", "/customers?status=active"}, sumItem{"bad", "suspended", "Suspended", "/customers?status=suspended"}, sumItem{"info", "closed", "Closed", "/customers?status=closed"}) +
+		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Search name, GSTIN or ID" style="flex:1"><select name="status">` + opts + `</select><button>Search</button></form></div>
 <div class="card"><table><tr><th>Customer</th><th>GSTIN</th><th>Status</th><th>Paid PCs</th><th>Active PCs</th><th>Since</th></tr>`
 	if err == nil {
 		for rows.Next() {
@@ -144,7 +158,7 @@ func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess,
 			var created time.Time
 			var active, seats int
 			rows.Scan(&id, &name, &gstin, &st, &created, &active, &seats)
-			body += `<tr><td><a href="/customers/` + e(id) + `">` + e(name) + `</a><br><small class="mono muted">` + e(id) + `</small></td><td class="mono">` + e(gstin) + `</td><td><span class="tag">` + e(st) + `</span></td><td>` + e(seats) + `</td><td>` + e(active) + `</td><td>` + when(&created) + `</td></tr>`
+			body += `<tr><td><a href="/customers/` + e(id) + `">` + e(name) + `</a><br><small class="mono muted">` + e(id) + `</small></td><td class="mono">` + e(gstin) + `</td><td>` + badge(st) + `</td><td>` + e(seats) + `</td><td>` + e(active) + `</td><td>` + when(&created) + `</td></tr>`
 		}
 		rows.Close()
 	}
@@ -194,7 +208,7 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 		return e(*p)
 	}
 	admin := rank[s.Role] >= rank[Admin]
-	body := flash + `<div class="card"><h2>` + e(name) + `</h2><div class="g"><div><label>Customer ID</label><span class="mono">` + e(id) + `</span></div><div><label>GSTIN</label><span class="mono">` + d(gstin) + `</span></div><div><label>State code</label>` + d(state) + `</div><div><label>Billing e-mail</label>` + d(email) + `</div><div><label>Status</label><span class="tag">` + e(status) + `</span></div></div></div>`
+	body := flash + `<div class="card"><h2>` + e(name) + `</h2><div class="g"><div><label>Customer ID</label><span class="mono">` + e(id) + `</span></div><div><label>GSTIN</label><span class="mono">` + d(gstin) + `</span></div><div><label>State code</label>` + d(state) + `</div><div><label>Billing e-mail</label>` + d(email) + `</div><div><label>Status</label>` + badge(status) + `</div></div></div>`
 
 	body += `<div class="card"><h2>Subscriptions</h2><table><tr><th>Subscription</th><th>Type</th><th>State</th><th>PCs used / bought</th><th>Term (IST)</th><th></th></tr>`
 	rows, _ := c.DB.Query(ctx, `SELECT s.id, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, (SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') FROM subscriptions s WHERE s.customer_id=$1 ORDER BY s.created_at DESC`, id)
@@ -231,7 +245,7 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 <form method="post" action="/subscriptions/` + e(sid) + `/code">` + csrf(s) + back(id) + `<input type="hidden" name="sub" value="` + e(sid) + `"><label style="display:inline"><input type="checkbox" name="revoke_old" value="1"> disable earlier codes</label> <button>New activation code</button></form></details>`
 			}
 		}
-		body += `<tr><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td><span class="tag">` + e(st) + `</span></td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&ts) + `<br>to ` + when(&te) + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + badge(st) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&ts) + `<br>to ` + when(&te) + `</td><td>` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
@@ -255,9 +269,9 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 		}
 		mode := ""
 		if off {
-			mode = ` <span class="tag">offline</span>`
+			mode = ` <span class="tag info">offline</span>`
 		}
-		body += `<tr><td>` + e(dn) + mode + `<br><small class="mono muted">` + e(aid) + `</small></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td><span class="tag">` + e(st) + `</span></td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(vu) + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td>` + e(dn) + mode + `<br><small class="mono muted">` + e(aid) + `</small></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td>` + badge(st) + `</td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(vu) + `</td><td>` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
@@ -341,9 +355,9 @@ func (c *Central) settingsWith(w http.ResponseWriter, r *http.Request, s *sess, 
 	if rank[s.Role] < rank[Admin] {
 		dis = " disabled"
 	}
-	pw := `<span class="tag">not configured: reset e-mails are disabled</span>`
+	pw := `<span class="tag bad">not configured: reset e-mails are disabled</span>`
 	if c.Lic != nil && c.Lic.SMTPPassword != "" {
-		pw = `<span class="tag">configured on the server</span>`
+		pw = `<span class="tag ok">configured on the server</span>`
 	}
 	body := flash + `<div class="g"><div class="card"><h2>Free trial (portal downloads)</h2><form method="post" action="/settings/trial">` + csrf(s) + `
 <label>Trial length (days, 1-30)</label><input name="days" type="number" min="1" max="30" value="` + e(t.Days) + `" style="width:100%"` + dis + `>
@@ -395,7 +409,7 @@ func (c *Central) auditPage(w http.ResponseWriter, r *http.Request, s *sess) {
 		WHERE ($1='' OR actor ILIKE '%'||$1||'%' OR action ILIKE '%'||$1||'%' OR entity_id=$1 OR detail::text ILIKE '%'||$1||'%')
 		  AND ($2::timestamptz IS NULL OR ts >= $2) AND ($3::timestamptz IS NULL OR ts < $3)
 		ORDER BY id DESC LIMIT $4 OFFSET $5`, q, day(from, 0), day(to, 1), per+1, page*per)
-	body := `<div class="card"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Who, action (e.g. subscription.renewed) or item ID" style="flex:1"><label>From <input type="date" name="from" value="` + e(from) + `"></label><label>To <input type="date" name="to" value="` + e(to) + `"></label><button>Search</button></form>
+	body := `<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Who, action (e.g. subscription.renewed) or item ID" style="flex:1"><label>From <input type="date" name="from" value="` + e(from) + `"></label><label>To <input type="date" name="to" value="` + e(to) + `"></label><button>Search</button></form>
 <p class="muted">Append-only record of licence, customer, order, ticket, settings and staff actions. Times are IST. <a href="/export/audit">Download the full log as CSV</a> (admin).</p></div><div class="card"><table><tr><th>Time (IST)</th><th>Who</th><th>Action</th><th>Item</th><th>Detail</th></tr>`
 	n := 0
 	if err == nil {
@@ -468,7 +482,7 @@ func (c *Central) staffWith(w http.ResponseWriter, r *http.Request, s *sess, fla
 		if !dis {
 			m += ` <form class="i" method="post" action="/staff/` + e(id) + `/mfa">` + csrf(s) + `<input type="hidden" name="mfa" value="` + next + `"><button>` + label + `</button></form>`
 		}
-		body += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + e(ro) + `</td><td>` + m + `</td><td>` + st + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + e(ro) + `</td><td>` + m + `</td><td>` + badge(st) + `</td><td>` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()

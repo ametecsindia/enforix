@@ -575,7 +575,19 @@ button.d{color:#b91c1c}form.i{display:inline}.row{display:flex;gap:8px;flex-wrap
 .auth .brand li{margin:8px 0;list-style:none}.auth .brand li:before{content:"\2713";color:#24C7AD;margin-right:10px}.auth .brand ul{padding:0;margin:0}.auth .brand .f{margin-top:40px;font-size:12px;color:#8aa0b6}
 .auth .side{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px}.auth .side .card{width:100%;max-width:440px;padding:30px;box-shadow:0 10px 30px rgba(16,42,67,.08)}.auth .side h2{font-size:20px}
 .auth .side input[type=email],.auth .side input[type=password],.auth .side input[type=text],.auth .side input:not([type]){width:100%}.auth .side button.p{padding:10px 22px}
-@media(max-width:820px){aside{position:static;width:auto;max-height:none}aside .me{margin-top:14px}main{margin-left:0;padding:16px}.auth{flex-direction:column}.auth .brand{flex:none;padding:28px 24px}.auth .brand ul,.auth .brand .f{display:none}table{display:block;overflow-x:auto}}`
+@media(max-width:820px){aside{position:static;width:auto;max-height:none}aside .me{margin-top:14px}main{margin-left:0;padding:16px}.auth{flex-direction:column}.auth .brand{flex:none;padding:28px 24px}.auth .brand ul,.auth .brand .f{display:none}table{display:block;overflow-x:auto}}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:1100px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi{position:relative;overflow:hidden}.kpi span{display:block;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px}.kpi b{margin:4px 0 2px}.kpi small{color:#6b7c8f;font-size:12px}
+.kpi.teal{border-left:5px solid #24C7AD}.kpi.amber{border-left:5px solid #f59e0b;background:#fffbeb}.kpi.amber b{color:#b45309}.kpi.red{border-left:5px solid #b91c1c;background:#fdecec}.kpi.red b{color:#b91c1c}
+.kpi.navy{background:#102A43;background-image:radial-gradient(circle at 90% 0,rgba(36,199,173,.35),transparent 55%);border-color:#102A43;color:#cfe0ee}.kpi.navy b{color:#fff}.kpi.navy span{color:#24C7AD}.kpi.navy small{color:#9fb3c8}
+a.kpi{color:inherit}a.kpi:hover{box-shadow:0 6px 18px rgba(16,42,67,.1)}h2.sec{margin:6px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:#6b7c8f}
+.filters{border-top:4px solid #24C7AD}.filters label{margin-top:0}.filters select,.filters input{display:block;margin-top:3px}.filters .row{align-items:flex-end}
+.bar{display:grid;grid-template-columns:80px 1fr 110px 50px;gap:10px;align-items:center;margin:7px 0}.bar i{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#102A43,#24C7AD)}.bar b{text-align:right}.bar small{color:#6b7c8f}
+.dl{display:flex;flex-wrap:wrap;gap:8px}.chip{display:inline-block;padding:7px 14px;border-radius:20px;background:#e8f8f5;color:#0b6b5d;border:1px solid #bfeee5;text-decoration:none;font-weight:600}.chip:hover{background:#24C7AD;color:#06302a}.chip.off{background:#eef2f6;color:#8aa0b6;border-color:#e3e9ef}
+.tag{font-weight:600}.tag.ok{background:#dcfce7;color:#166534}.tag.warn{background:#fef3c7;color:#92400e}.tag.bad{background:#fee2e2;color:#991b1b}.tag.info{background:#dbeafe;color:#1e3a8a}
+th{background:#f7fafc}tr:hover td{background:#fbfdfe}h1{border-left:5px solid #24C7AD;padding-left:12px}main .card h2{color:#102A43}
+.sum{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}.sum a,.sum span{flex:1;min-width:140px;text-decoration:none;background:#fff;border:1px solid #e3e9ef;border-radius:10px;padding:10px 14px;color:#1f2d3d}
+.sum b{display:block;font-size:20px;color:#102A43}.sum .ok{border-left:5px solid #16a34a}.sum .warn{border-left:5px solid #f59e0b}.sum .bad{border-left:5px solid #b91c1c}.sum .info{border-left:5px solid #102A43}.sum .on{box-shadow:0 0 0 2px #24C7AD}`
 
 func notFound(w http.ResponseWriter) {
 	ErrorPage(w, "ENFORIX Customer Portal", 404, "That page does not exist, or it belongs to another organisation.")
