@@ -143,6 +143,7 @@ func (p *Portal) now() time.Time {
 type user struct {
 	ID, CustomerID, Email, Name, Company, CSRF, Token string
 	Verified                                          bool
+	Path                                              string // for the sidebar
 }
 
 const cookieName = "enfx_portal"
@@ -187,9 +188,10 @@ func (p *Portal) guard(h func(http.ResponseWriter, *http.Request, *user)) http.H
 			return
 		}
 		if r.Method == http.MethodPost && subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(u.CSRF)) != 1 {
-			http.Error(w, "invalid form token; reload the page", http.StatusForbidden)
+			ErrorPage(w, "ENFORIX Customer Portal", http.StatusForbidden, "This form has expired. Go back, reload the page and try again.")
 			return
 		}
+		u.Path = r.URL.Path
 		h(w, r, u)
 	}
 }
@@ -250,6 +252,7 @@ func (p *Portal) Handler() http.Handler {
 	m.HandleFunc("POST /support", p.guard(p.newTicket))
 	m.HandleFunc("GET /support/{id}", p.guard(p.ticketPage))
 	m.HandleFunc("POST /support/{id}", p.guard(p.replyTicket))
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
 	return headers(m)
 }
 

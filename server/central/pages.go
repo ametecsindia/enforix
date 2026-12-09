@@ -37,13 +37,10 @@ var nav = [][2]string{{"/", "Dashboard"}, {"/customers", "Customers"}, {"/licenc
 
 func (c *Central) page(w http.ResponseWriter, s *sess, title, body string) {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX Central</b><small>Enforce. Protect. Comply.</small></div></div>`)
-	for _, n := range nav {
-		if (n[0] == "/staff" && s.Role != Owner) || (n[0] == "/offline" && rank[s.Role] < rank[Admin]) {
-			continue
-		}
-		b.WriteString(`<a href="` + n[0] + `">` + n[1] + `</a>`)
-	}
+	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX Central</b><small>Enforce. Protect. Comply.</small></div></div>`)
+	b.WriteString(portal.Nav(s.Path, nav, func(p string) bool {
+		return (p == "/staff" && s.Role != Owner) || (p == "/offline" && rank[s.Role] < rank[Admin])
+	}, map[string]string{"/subscriptions/": "/customers", "/activations/": "/customers", "/portal-users/": "/customers", "/invoices/": "/orders", "/export/": "/reports"}))
 	b.WriteString(`<div class="me">` + e(s.Name) + ` · ` + e(s.Role) + `<br>` + e(s.Email) + `<form method="post" action="/logout">` + csrf(s) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + `</main></html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write([]byte(b.String()))
@@ -51,7 +48,7 @@ func (c *Central) page(w http.ResponseWriter, s *sess, title, body string) {
 
 func (c *Central) bare(w http.ResponseWriter, title, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><div class="solo"><div class="card"><div class="row" style="margin-bottom:14px"><img src="` + shieldURI + `" style="height:44px" alt=""><div><b style="color:#102A43;font-size:18px">ENFORIX Central</b><br><small class="muted">Ametecs staff only</small></div></div>` + body + `</div></div></html>`))
+	w.Write([]byte(portal.AuthPage("ENFORIX Central", title, []string{"Customers, licences and free trials", "Orders, GST invoices and support tickets", "Audit log of every staff action"}, `<h2>`+e(title)+`</h2><p class="muted" style="margin-top:-6px">Ametecs staff only</p>`+body, "")))
 }
 
 func csrf(s *sess) string { return `<input type="hidden" name="csrf" value="` + e(s.CSRF) + `">` }

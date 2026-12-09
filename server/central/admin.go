@@ -454,7 +454,7 @@ func (c *Central) afterOrder(w http.ResponseWriter, r *http.Request, s *sess, er
 
 func (c *Central) recordPayment(w http.ResponseWriter, r *http.Request, s *sess) {
 	if c.Portal == nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	err := c.Portal.RecordPayment(r.Context(), r.PathValue("id"), r.FormValue("reference"), r.FormValue("mode"), s.Email)
@@ -466,7 +466,7 @@ func (c *Central) recordPayment(w http.ResponseWriter, r *http.Request, s *sess)
 
 func (c *Central) cancelOrder(w http.ResponseWriter, r *http.Request, s *sess) {
 	if c.Portal == nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	err := c.Portal.CancelOrder(r.Context(), r.PathValue("id"))
@@ -501,12 +501,12 @@ func (c *Central) createOrder(w http.ResponseWriter, r *http.Request, s *sess) {
 
 func (c *Central) invoicePDF(w http.ResponseWriter, r *http.Request, s *sess) {
 	if c.Portal == nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	name, pdf, err := c.Portal.InvoiceFile(r.Context(), r.PathValue("id"))
 	if err != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	w.Header().Set("Content-Type", "application/pdf")
@@ -583,7 +583,7 @@ func (c *Central) replyTicket(w http.ResponseWriter, r *http.Request, s *sess) {
 	}
 	var subj, cust string
 	if c.DB.QueryRow(ctx, `SELECT subject, coalesce((SELECT author FROM ticket_messages WHERE ticket_id=$1 AND author LIKE 'customer:%' ORDER BY id LIMIT 1),'') FROM tickets WHERE id=$1`, id).Scan(&subj, &cust) != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	if len(body) > 10000 {
@@ -797,7 +797,7 @@ func (c *Central) export(w http.ResponseWriter, r *http.Request, s *sess) {
 	what := strings.TrimSuffix(r.PathValue("what"), ".csv")
 	x, ok := exports[what]
 	if !ok || (c.Portal == nil && (what == "orders" || what == "invoices" || what == "tickets")) {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	rows, err := c.DB.Query(r.Context(), x.sql)
@@ -987,3 +987,7 @@ func (c *Central) resetStaff(w http.ResponseWriter, r *http.Request, s *sess) {
 
 // subNext mirrors pkg/licence's allowed subscription transitions for the UI.
 var subNext = map[string][]string{"created": {"payment_pending", "paid", "cancelled"}, "payment_pending": {"paid", "cancelled"}, "paid": {"revoked"}}
+
+func notFound(w http.ResponseWriter) {
+	portal.ErrorPage(w, "ENFORIX Central", 404, "That page or item does not exist.")
+}

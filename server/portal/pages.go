@@ -50,9 +50,7 @@ var nav = [][2]string{{"/", "Overview"}, {"/download", "Download & free trial"},
 func (p *Portal) page(w http.ResponseWriter, u *user, title, body string) {
 	var b strings.Builder
 	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Customer Portal</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX</b><small>Customer Portal</small></div></div>`)
-	for _, n := range nav {
-		b.WriteString(`<a href="` + n[0] + `">` + n[1] + `</a>`)
-	}
+	b.WriteString(Nav(u.Path, nav, nil, map[string]string{"/orders/": "/invoices", "/pay/": "/buy", "/subscriptions/": "/invoices"}))
 	b.WriteString(`<div class="me">` + e(u.Company) + `<br>` + e(u.Email) + `<form method="post" action="/signout">` + csrf(u) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + footer + `</main></html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write([]byte(b.String()))
@@ -60,7 +58,53 @@ func (p *Portal) page(w http.ResponseWriter, u *user, title, body string) {
 
 func (p *Portal) bare(w http.ResponseWriter, title, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX</title><style>` + CSS + `</style><div class="solo" style="max-width:520px"><div class="card"><div class="row" style="margin-bottom:14px"><img src="` + shieldURI + `" style="height:44px" alt=""><div><b style="color:#102A43;font-size:18px">ENFORIX Customer Portal</b><br><small class="muted">Enforce. Protect. Comply.</small></div></div>` + body + `</div>` + footer + `</div></html>`))
+	w.Write([]byte(AuthPage("ENFORIX Customer Portal", title, []string{"Download ENFORIX with a free trial", "Buy and renew PC licences, GST invoices", "Manage PCs, offline activation and support"}, body, footer)))
+}
+
+// AuthPage is the branded sign-in style shared by the Portal and Central:
+// the dark navy brand panel of the console sidebar beside a form card.
+func AuthPage(product, title string, points []string, body, foot string) string {
+	li := ""
+	for _, x := range points {
+		li += `<li>` + e(x) + `</li>`
+	}
+	return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ` + e(product) + `</title><style>` + CSS + `</style>
+<div class="auth"><div class="brand"><img src="` + shieldURI + `" alt="ENFORIX"><h1>` + e(product) + `</h1><p class="tl">Enforce. Protect. Comply.</p><ul>` + li + `</ul><p class="f">ENFORIX by Ametecs India Private Limited · enforix.in</p></div>
+<div class="side"><div class="card">` + body + `</div>` + foot + `</div></div></html>`
+}
+
+// Nav marks the sidebar link for the current path.
+func Nav(path string, items [][2]string, skip func(string) bool, alias map[string]string) string {
+	cur := ""
+	for _, n := range items {
+		if n[0] == path || (n[0] != "/" && strings.HasPrefix(path, n[0]+"/")) {
+			cur = n[0]
+		}
+	}
+	for pre, to := range alias {
+		if cur == "" && strings.HasPrefix(path, pre) {
+			cur = to
+		}
+	}
+	var b strings.Builder
+	for _, n := range items {
+		if skip != nil && skip(n[0]) {
+			continue
+		}
+		on := ""
+		if n[0] == cur {
+			on = ` class="on" aria-current="page"`
+		}
+		b.WriteString(`<a href="` + n[0] + `"` + on + `>` + n[1] + `</a>`)
+	}
+	return b.String()
+}
+
+// ErrorPage is a themed error (not found, expired form) for both sites.
+func ErrorPage(w http.ResponseWriter, product string, code int, msg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	w.Write([]byte(AuthPage(product, http.StatusText(code), nil, `<h2>`+e(http.StatusText(code))+`</h2><div class="note e">`+e(msg)+`</div><p><a href="/">Go to the home page</a></p>`, "")))
 }
 
 // ---- sign-up / sign-in -------------------------------------------------------
@@ -309,7 +353,7 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		code, file = fmt.Sprint(out["activation_code"]), "enforix-activation.json"
 	default:
-		http.Error(w, "bad request", 400)
+		ErrorPage(w, "ENFORIX Customer Portal", 400, "That request was not valid.")
 		return
 	}
 	msi, err := os.Open(p.MSIPath)
@@ -387,7 +431,7 @@ func (p *Portal) owns(r *http.Request, u *user, q string, id string) bool {
 func (p *Portal) releasePC(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
 	if !p.owns(r, u, `SELECT exists(SELECT 1 FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE a.id=$1 AND s.customer_id=$2)`, id) {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	_, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/activations/"+id+"/revoke", map[string]string{"reason": "freed by customer in portal"})
@@ -401,7 +445,7 @@ func (p *Portal) releasePC(w http.ResponseWriter, r *http.Request, u *user) {
 func (p *Portal) newCode(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
 	if !p.owns(r, u, `SELECT exists(SELECT 1 FROM subscriptions WHERE id=$1 AND customer_id=$2 AND NOT trial)`, id) {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/subscriptions/"+id+"/codes", map[string]any{})
@@ -493,7 +537,7 @@ func (p *Portal) ticketPage(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
 	var subj, st string
 	if p.DB.QueryRow(r.Context(), `SELECT subject, status FROM tickets WHERE id=$1 AND customer_id=$2`, id, u.CustomerID).Scan(&subj, &st) != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	p.page(w, u, subj, TicketThread(r.Context(), p.DB, id)+`<div class="card"><form method="post">`+csrf(u)+`<label>Reply</label><textarea name="body" required rows="4" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea><div style="margin-top:10px"><button class="p">Send reply</button></div></form></div>`)
@@ -502,7 +546,7 @@ func (p *Portal) ticketPage(w http.ResponseWriter, r *http.Request, u *user) {
 func (p *Portal) replyTicket(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
 	if !p.owns(r, u, `SELECT exists(SELECT 1 FROM tickets WHERE id=$1 AND customer_id=$2)`, id) {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	p.DB.Exec(r.Context(), `INSERT INTO ticket_messages(ticket_id,author,body) VALUES($1,$2,$3)`, id, "customer:"+u.Email, strings.TrimSpace(r.FormValue("body")))
@@ -512,10 +556,11 @@ func (p *Portal) replyTicket(w http.ResponseWriter, r *http.Request, u *user) {
 
 // CSS is the shared ENFORIX console style (Portal and Central).
 const CSS = `*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Segoe UI",Inter,Arial,sans-serif;color:#1f2d3d;background:#f4f7fa}
-a{color:#0f8f7c}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#102A43;color:#cfe0ee;padding:18px 14px}
+a{color:#0f8f7c}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#102A43;color:#cfe0ee;padding:18px 14px;display:flex;flex-direction:column;overflow-y:auto}
 aside .b{display:flex;gap:10px;align-items:center;margin-bottom:24px}aside .b img{height:38px;background:#fff;border-radius:8px;padding:3px}
 aside .b b{color:#fff;font-size:17px;display:block}aside .b small{color:#24C7AD}aside a{display:block;color:#cfe0ee;text-decoration:none;padding:7px 10px;border-radius:7px}
-aside a:hover,aside a.on{background:rgba(36,199,173,.16);color:#fff}aside .me{position:absolute;bottom:14px;left:14px;right:14px;font-size:12px;color:#8aa0b6}
+aside a:hover,aside a.on{background:rgba(36,199,173,.16);color:#fff}aside .me{margin-top:auto;padding-top:14px;border-top:1px solid rgba(255,255,255,.1);font-size:12px;color:#8aa0b6;word-break:break-all}
+aside a.on{box-shadow:inset 3px 0 0 #24C7AD}
 main{margin-left:220px;padding:24px 32px}h1{color:#102A43;font-size:22px;margin:0 0 16px}h2{color:#102A43;font-size:16px;margin:0 0 10px}
 .card{background:#fff;border:1px solid #e3e9ef;border-radius:12px;padding:18px;margin-bottom:16px}.g{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
 .kpi b{display:block;font-size:26px;color:#102A43}.kpi span{color:#6b7c8f}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #eef2f6;vertical-align:top}
@@ -524,4 +569,14 @@ button{padding:7px 14px;border-radius:7px;border:1px solid #cfd9e2;background:#f
 button.d{color:#b91c1c}form.i{display:inline}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}label{display:block;font-size:12px;color:#6b7c8f;margin-top:8px}
 .note{background:#e8f8f5;border-left:4px solid #24C7AD;padding:10px 12px;border-radius:6px;margin-bottom:14px}.note.e{background:#fdecec;border-color:#b91c1c}
 .tag{display:inline-block;padding:1px 8px;border-radius:10px;background:#eef2f6;font-size:12px}.mono{font-family:Consolas,monospace}
-.solo{max-width:420px;margin:8vh auto}.solo .card{padding:28px}.muted{color:#6b7c8f}`
+.solo{max-width:420px;margin:8vh auto}.solo .card{padding:28px}.muted{color:#6b7c8f}
+.auth{display:flex;min-height:100vh}.auth .brand{flex:0 0 42%;background:#102A43;background-image:radial-gradient(circle at 20% 15%,rgba(36,199,173,.22),transparent 45%);color:#cfe0ee;padding:56px 48px;display:flex;flex-direction:column;justify-content:center}
+.auth .brand img{height:64px;width:64px;background:#fff;border-radius:14px;padding:6px}.auth .brand h1{color:#fff;font-size:30px;margin:18px 0 4px}.auth .brand .tl{color:#24C7AD;font-size:16px;margin:0 0 26px}
+.auth .brand li{margin:8px 0;list-style:none}.auth .brand li:before{content:"\2713";color:#24C7AD;margin-right:10px}.auth .brand ul{padding:0;margin:0}.auth .brand .f{margin-top:40px;font-size:12px;color:#8aa0b6}
+.auth .side{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px}.auth .side .card{width:100%;max-width:440px;padding:30px;box-shadow:0 10px 30px rgba(16,42,67,.08)}.auth .side h2{font-size:20px}
+.auth .side input[type=email],.auth .side input[type=password],.auth .side input[type=text],.auth .side input:not([type]){width:100%}.auth .side button.p{padding:10px 22px}
+@media(max-width:820px){aside{position:static;width:auto;max-height:none}aside .me{margin-top:14px}main{margin-left:0;padding:16px}.auth{flex-direction:column}.auth .brand{flex:none;padding:28px 24px}.auth .brand ul,.auth .brand .f{display:none}table{display:block;overflow-x:auto}}`
+
+func notFound(w http.ResponseWriter) {
+	ErrorPage(w, "ENFORIX Customer Portal", 404, "That page does not exist, or it belongs to another organisation.")
+}

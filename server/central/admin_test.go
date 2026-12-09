@@ -152,7 +152,7 @@ func TestCentralAdminPages(t *testing.T) {
 	if _, csv = do("/export/customers", nil); !strings.Contains(csv, "'=cmd|calc Ltd") {
 		t.Fatalf("formula not neutralised: %s", csv)
 	}
-	if _, b := do("/export/nothing", nil); !strings.Contains(b, "404") {
+	if code, b := do("/export/nothing", nil); code != 404 || !strings.Contains(b, "does not exist") {
 		t.Fatal("unknown export")
 	}
 	must("/audit?q=order.payment_recorded", nil, oid)

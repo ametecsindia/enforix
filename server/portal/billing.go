@@ -149,7 +149,7 @@ func (o *order) quote(rate int64) quote {
 func (p *Portal) payPage(w http.ResponseWriter, r *http.Request, u *user) {
 	o, err := p.order(r.Context(), r.PathValue("id"), u.CustomerID)
 	if err != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	if o.State == "paid" {
@@ -182,12 +182,12 @@ func hmacHex(secret, body []byte) string {
 // one production uses.
 func (p *Portal) sandboxPay(w http.ResponseWriter, r *http.Request, u *user) {
 	if !p.SandboxPayments {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	o, err := p.order(r.Context(), r.PathValue("id"), u.CustomerID)
 	if err != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	st := "captured"
@@ -385,7 +385,7 @@ const companyAddress = "Modern Profound Techpark, Ground Floor, HIVE Business Sp
 func (p *Portal) orderPage(w http.ResponseWriter, r *http.Request, u *user) {
 	o, err := p.order(r.Context(), r.PathValue("id"), u.CustomerID)
 	if err != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	body := `<div class="card"><h2>Order ` + e(o.ID) + ` · <span class="tag">` + e(o.State) + `</span></h2>` + quoteRows(o.quote(p.pricing(r.Context()).GSTbp))
@@ -463,14 +463,14 @@ func (p *Portal) invoicePDF(w http.ResponseWriter, r *http.Request, u *user) {
 	var at time.Time
 	var sbx bool
 	if p.DB.QueryRow(r.Context(), `SELECT snapshot, issued_at, sandbox FROM invoices WHERE id=$1 AND customer_id=$2`, r.PathValue("n"), u.CustomerID).Scan(&raw, &at, &sbx) != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	var s invSnap
 	json.Unmarshal(raw, &s)
 	var buf bytes.Buffer
 	if err := InvoicePDF(&s, at, sbx, &buf); err != nil {
-		http.Error(w, "could not render invoice", 500)
+		ErrorPage(w, "ENFORIX Customer Portal", 500, "The invoice could not be produced. Please open a support ticket.")
 		return
 	}
 	w.Header().Set("Content-Type", "application/pdf")

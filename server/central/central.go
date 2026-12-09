@@ -123,6 +123,7 @@ type sess struct {
 	staff
 	Token, CSRF string
 	MFA         bool
+	Path        string // for the sidebar
 }
 
 func (c *Central) now() time.Time {
@@ -175,9 +176,10 @@ func (c *Central) guard(min Role, h func(http.ResponseWriter, *http.Request, *se
 			return
 		}
 		if r.Method == http.MethodPost && subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(s.CSRF)) != 1 {
-			http.Error(w, "invalid form token; reload the page", http.StatusForbidden)
+			portal.ErrorPage(w, "ENFORIX Central", http.StatusForbidden, "This form has expired. Go back, reload the page and try again.")
 			return
 		}
+		s.Path = r.URL.Path
 		h(w, r, s)
 	}
 }
@@ -238,6 +240,7 @@ func (c *Central) Handler() http.Handler {
 	m.HandleFunc("POST /staff/{id}/mfa", c.guard(Owner, c.setStaffMFA))
 	m.HandleFunc("POST /staff/mfa-all", c.guard(Owner, c.setAllMFA))
 	c.routes(m)
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
 	return securityHeaders(m)
 }
 
