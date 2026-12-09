@@ -40,7 +40,7 @@ per customer, not per PC, and are negligible.
 |---|---|---|---|
 | up to 10,000 | 1 VM, 2 vCPU, 4 GB RAM, 40 GB SSD (app and DB together) | same VM, daily encrypted backup off-site | served from the same VM is acceptable |
 | 10,000–50,000 | 1 VM, 2 vCPU, 4 GB | separate managed PostgreSQL, 2 vCPU, 4 GB, PITR on | object storage + CDN |
-| 50,000–100,000 | 2 VMs behind a load balancer (stateless; sessions are in PostgreSQL) | managed PostgreSQL with standby replica | object storage + CDN, staged rollout (10% per day) |
+| 50,000–100,000 | 2 VMs behind a load balancer (sessions are in PostgreSQL; the per-IP and reset-mail rate limits are in memory today, so move them to PostgreSQL first or use sticky routing) | managed PostgreSQL with standby replica | object storage + CDN, staged rollout (10% per day) |
 
 All in an India region (CERT-In log retention in India; DPDP).
 
