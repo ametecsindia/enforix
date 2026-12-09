@@ -67,7 +67,8 @@ func start(ctx context.Context, elog func(string)) error {
 	}
 	a, err := agent.New(agent.Config{DataDir: dir, Version: Version, IssuerKeysPEM: issuerKeys, LicenceURL: licenceURL, Reg: winreg.HKLM{},
 		Probes:         map[string]engine.Probe{"usb_storage": removableProbe, "sd_card": removableProbe},
-		CollectPosture: posture.Collect, HardwareID: hwid.Get, SaveToDesktop: saveToDesktop})
+		CollectPosture: posture.Collect, HardwareID: hwid.Get, SaveToDesktop: saveToDesktop,
+		UpdateKeysPEM: updateKeys, UpdateURL: updateURL, RunInstaller: runInstaller})
 	if err != nil {
 		return err
 	}

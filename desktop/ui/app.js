@@ -299,8 +299,14 @@ PAGES.licence = async () => {
     <label>Import licence file from the portal</label><div class="row"><input type="file" id="licfile"><button id="licimp">Import</button></div>
     <h4>Other</h4><div class="row"><button id="licref" ${L && !L.offline ? '' : 'disabled'}>Check for renewal now</button><button class="d" id="licrel" ${L ? '' : 'disabled'}>Release licence (move to another PC)</button></div>` : '<p class="muted">Run as administrator to activate or renew.</p>'}</div></div></div>`;
 };
-PAGES.updates = async () => head('Software Updates', 'Signed updates from updates.enforix.in') + `<div class="wrap"><div class="card"><p>Installed version: <b>${esc(S.status.version)}</b></p>
-  <div class="note w">The signed update service is not yet live. Updates will be verified against Ametecs signing keys and package hashes before installation, with rollback and offline update packages. Downgrades to vulnerable versions will be refused.</div></div></div>`;
+PAGES.updates = async () => { const u = await api('update.status'); const m = u.available;
+  return head('Software Updates', 'Signed updates from updates.enforix.in') + `<div class="wrap"><div class="grid g2">
+  <div class="card"><h3>This PC</h3><p>Installed version: <b>${esc(u.installed)}</b></p><p class="muted">Last checked: ${u.checked_at ? IST(u.checked_at) : 'never'}</p>
+    ${m ? `<div class="note"><b>ENFORIX ${esc(m.version)}</b> is available${m.security ? ' <span class="tag">security fixes</span>' : ''}. Released ${IST(m.released_at)}.<br><small>${esc(m.notes || '')}</small></div>
+      ${isAdmin() ? '<button class="p" id="updinstall">Download, verify and install</button>' : '<p class="muted">Sign in as the ENFORIX administrator to install.</p>'}` : '<p>No newer version known.</p>'}
+    ${isAuditor() ? '<div class="row" style="margin-top:10px"><button id="updcheck">Check for updates</button></div>' : ''}</div>
+  <div class="card"><h3>How updates are protected</h3><ul class="clean"><li>The update manifest is signed with the Ametecs update key; this PC verifies it before anything is downloaded.</li><li>The package must match the signed SHA-256 and size exactly.</li><li>Older or equal versions are refused (no downgrades).</li><li>Policies, evidence and the licence are kept; ENFORIX restarts in about a minute.</li></ul>
+    ${isAdmin() ? `<h3 style="margin-top:16px">Offline update (no internet)</h3><p class="muted">Copy <span class="mono">enforix-update.json</span> and the MSI it names into one folder (for example on an approved USB drive or share).</p><div class="row"><input id="upddir" placeholder="D:\\ENFORIX-update" style="flex:1"><button id="updoffline">Install from folder</button></div>` : ''}</div></div></div>`; };
 PAGES.settings = async () => {
   const s = await api('setup.state');
   return head('Settings', 'Organisation identity, administration and recovery') + `<div class="wrap"><div class="grid g2">
@@ -392,6 +398,9 @@ function bind(page) {
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value }); toast('Saved'); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('signin2', async () => signIn());
+  on('updcheck', async () => { const r = await api('update.check'); toast(r.available ? 'ENFORIX ' + r.available.version + ' is available' : 'ENFORIX is up to date'); route(); });
+  on('updinstall', async () => { if (!confirm('Install the update now? ENFORIX restarts during installation; protection stays in place.')) return; const r = await api('update.install'); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
+  on('updoffline', async () => { const r = await api('update.install_offline', { dir: $('#upddir').value.trim() }); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('chpw', async () => { const m = modal(`<h3>Change password</h3><label>Current password</label><input type="password" id="cpold" style="width:100%">${pwFields('p')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cpgo">Change</button></div>`);
     guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); toast('Password changed'); }); });
   on('chmail', async () => { const m = modal(`<h3>Recovery e-mail</h3><p class="muted">Reset codes are sent here. Use an address the administrator can reach from another device.</p><input id="cmail" type="email" style="width:100%" value=""><div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cmgo">Save</button></div>`);

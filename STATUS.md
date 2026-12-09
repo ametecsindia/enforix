@@ -96,6 +96,7 @@
 | Public website enforix.in | NOT STARTED |
 | Update service & signed manifests | NOT STARTED (`TypeUpdateManifest` reserved) |
 | MSI installer (branded: welcome, EULA, ENFORIX administrator, finish; ARP icon/publisher/address/websites; silent properties) | BUILT with wixl; screens checked under Wine only, NOT VERIFIED ON WINDOWS. Code signing BLOCKED (no certificate) |
+| Signed software updates (Ed25519 update key, SHA-256 + size pinned MSI, no downgrades, online + offline folder) | IMPLEMENTED, e2e-tested on Linux; updates.enforix.in not hosted yet; msiexec hand-off NOT VERIFIED ON WINDOWS |
 | ENFORIX administrator account per PC (service-enforced; Windows admins read-only once it exists; PBKDF2 + lockout) | IMPLEMENTED, e2e-tested on Linux, NOT VERIFIED ON WINDOWS |
 | Password recovery: printable recovery key (offline), e-mailed code relayed by licence server (SMTP) | IMPLEMENTED; SMTP credentials not yet provided (mail disabled until ENFX_SMTP_PASSWORD_FILE is set) |
 | Installation certificate PDF (Desktop + ProgramData, restricted ACL, no secrets) | IMPLEMENTED, NOT VERIFIED ON WINDOWS |
@@ -125,5 +126,5 @@
 3. Device Installation Restrictions adapter (approved devices, Bluetooth, USB network, printers).
 4. ~~App Control for Business adapter~~ done; validate on Windows 11 and Windows 10 test PCs (CiTool and WMI paths).
 5. Central Admin + Customer Portal + website; payment gateway (sandbox only).
-6. ~~MSI installer~~ built (packaging/msi); remaining: update manifests, code-signing pipeline, test MSI on Windows 10 and 11.
+6. ~~MSI installer~~ and ~~signed update manifests~~ built; remaining: code-signing pipeline (certificate), updates.enforix.in hosting, test on Windows 10 and 11.
 7. Regulatory mapping from primary RBI/CERT-In/DPDP sources.

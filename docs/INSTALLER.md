@@ -37,3 +37,14 @@ and hashed immediately; avoid passwords containing a double quote.
   the ENFORIX administrator login protects ENFORIX settings, not Windows itself.
 - Screens were checked under Wine on Linux; fonts and the password masking differ from
   Windows (Wine does not mask password fields). Test on Windows 10 22H2 and 11 before release.
+
+## Signed updates
+1. Build the new MSI (version must be higher than installed ones).
+2. On the offline signing machine: `enfx-keytool manifest -key update.key -msi ENFORIX-0.2.0-x64.msi -version 0.2.0 -url https://updates.enforix.in/v1/stable/ENFORIX-0.2.0-x64.msi -notes "..." -out manifest.json`
+3. Publish `manifest.json` at `https://updates.enforix.in/v1/stable/manifest.json` and the MSI at the URL inside it.
+4. Offline sites: copy the manifest (renamed `enforix-update.json`) and the MSI into one folder; the ENFORIX administrator installs it from Software Updates.
+
+PCs verify the manifest with the embedded update public key (`cmd/enforix-service/update_keys.pem`,
+currently a DEVELOPMENT key: replace with the production key before release), copy the MSI into
+ProgramData\ENFORIX\updates, check SHA-256 and size, refuse downgrades, then start msiexec detached.
+Once a code-signing certificate exists, the Authenticode signature should be checked as well.
