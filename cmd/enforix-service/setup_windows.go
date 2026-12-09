@@ -39,7 +39,7 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 		return fmt.Errorf("event source: %w", err)
 	}
 	// Local group for read-only evidence access (net.exe: no netapi32 binding in x/sys).
-	if out, err := exec.Command("net", "localgroup", "ENFORIX Auditors", "/add", "/comment:Read-only access to ENFORIX evidence").CombinedOutput(); err != nil && !strings.Contains(string(out), "1379") {
+	if out, err := exec.Command(filepath.Join(windowsDir(), "System32", "net.exe"), "localgroup", "ENFORIX Auditors", "/add", "/comment:Read-only access to ENFORIX evidence").CombinedOutput(); err != nil && !strings.Contains(string(out), "1379") {
 		return fmt.Errorf("auditors group: %s", strings.TrimSpace(string(out)))
 	}
 	m, err := mgr.Connect()

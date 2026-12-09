@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS portal_users (
   locked_until  timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS verify_tries int NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS portal_sessions (
   token_hash text PRIMARY KEY,
   user_id    text NOT NULL REFERENCES portal_users(id),

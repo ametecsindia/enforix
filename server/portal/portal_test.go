@@ -105,6 +105,18 @@ func TestPortalFlow(t *testing.T) {
 		return do
 	}
 
+	// an unverified sign-up must not claim the domain
+	squat := client()
+	squat("/signup", url.Values{"company": {"Squatter"}, "state_code": {"36"}, "name": {"S"}, "email": {"x@alpha.example"}, "password": {"correct-horse-battery"}})
+	squat("/verify", url.Values{"action": {"send"}})
+	for i := 0; i < 5; i++ {
+		squat("/verify", url.Values{"action": {"check"}, "code": {"111111"}})
+	}
+	var voided bool
+	db.QueryRow(ctx, `SELECT verify_hash IS NULL FROM portal_users WHERE email='x@alpha.example'`).Scan(&voided)
+	if !voided {
+		t.Fatal("verification code not voided after 5 wrong tries")
+	}
 	a := signup("Alpha Finance Pvt Ltd", "it@alpha.example", "36")
 	// one organisation per domain
 	if _, b := client()("/signup", url.Values{"company": {"Alpha 2"}, "state_code": {"36"}, "name": {"X"}, "email": {"ceo@alpha.example"}, "password": {"correct-horse-battery"}}); !strings.Contains(b, "already registered") {

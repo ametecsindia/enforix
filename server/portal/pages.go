@@ -137,9 +137,6 @@ func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cid := fmt.Sprint(out["id"])
-	if !freeMail[dom] {
-		p.DB.Exec(r.Context(), `UPDATE customers SET email_domain=$2 WHERE id=$1`, cid, dom)
-	}
 	uid := "usr_" + randToken(9)
 	if _, err := p.DB.Exec(r.Context(), `INSERT INTO portal_users(id,customer_id,email,name,pw_hash) VALUES($1,$2,$3,$4,$5)`, uid, cid, email, v["name"], passwd.Hash(pw)); err != nil {
 		p.bare(w, "Sign up", signupForm("Could not create the account.", v))
@@ -203,15 +200,23 @@ func (p *Portal) verify(w http.ResponseWriter, r *http.Request, u *user) {
 		var until *time.Time
 		p.DB.QueryRow(r.Context(), `SELECT coalesce(verify_hash,''), verify_until FROM portal_users WHERE id=$1`, u.ID).Scan(&h, &until)
 		if r.FormValue("action") == "check" && h != "" && until != nil && until.After(p.now()) && passwd.Check(h, strings.TrimSpace(r.FormValue("code"))) {
-			p.DB.Exec(r.Context(), `UPDATE portal_users SET verified=true, verify_hash=NULL WHERE id=$1`, u.ID)
+			p.DB.Exec(r.Context(), `UPDATE portal_users SET verified=true, verify_hash=NULL, verify_tries=0 WHERE id=$1`, u.ID)
+			// The company domain is claimed only by a verified mailbox, so nobody can
+			// block a real organisation by signing up with an address they cannot read.
+			// First verified organisation wins; the unique index rejects later ones.
+			if dom := domainOf(u.Email); !freeMail[dom] {
+				p.DB.Exec(r.Context(), `UPDATE customers SET email_domain=$2 WHERE id=$1 AND email_domain IS NULL AND NOT EXISTS(SELECT 1 FROM customers WHERE email_domain=$2)`, u.CustomerID, dom)
+			}
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
 		if r.FormValue("action") == "check" {
+			// 5 tries per code, then the code is void (6 digits cannot be brute-forced)
+			p.DB.Exec(r.Context(), `UPDATE portal_users SET verify_tries=verify_tries+1, verify_hash=CASE WHEN verify_tries+1>=5 THEN NULL ELSE verify_hash END WHERE id=$1`, u.ID)
 			msg, bad = "That code is not valid or has expired. Send a new one.", true
 		} else {
 			code := sixDigits()
-			p.DB.Exec(r.Context(), `UPDATE portal_users SET verify_hash=$2, verify_until=$3 WHERE id=$1`, u.ID, passwd.Hash(code), p.now().Add(30*time.Minute))
+			p.DB.Exec(r.Context(), `UPDATE portal_users SET verify_hash=$2, verify_until=$3, verify_tries=0 WHERE id=$1`, u.ID, passwd.Hash(code), p.now().Add(30*time.Minute))
 			err := p.Lic.SendMail(r.Context(), u.Email, "Your ENFORIX verification code", "Your ENFORIX Customer Portal verification code is "+code+". It expires in 30 minutes.\n\nENFORIX by AMETECS - https://enforix.in\n")
 			switch {
 			case err == nil:
