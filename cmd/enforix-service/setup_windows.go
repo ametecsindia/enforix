@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"enforix.in/enforix/pkg/agent"
+	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -120,9 +121,37 @@ func teardown(removeData bool) error {
 	}
 	_ = eventlog.Remove(ServiceName)
 	if removeData {
-		return os.RemoveAll(dataDir())
+		// The service still holds enforix.db open here (the MSI stops services
+		// later), so stop it first or the delete fails on locked files.
+		stopService(30 * time.Second)
+		var err error
+		for i := 0; i < 10; i++ {
+			if err = os.RemoveAll(dataDir()); err == nil {
+				return nil
+			}
+			time.Sleep(time.Second)
+		}
+		return fmt.Errorf("remove %s: %w", dataDir(), err)
 	}
 	return nil
+}
+
+func stopService(wait time.Duration) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	st, err := s.Control(svc.Stop)
+	for deadline := time.Now().Add(wait); err == nil && st.State != svc.Stopped && time.Now().Before(deadline); {
+		time.Sleep(500 * time.Millisecond)
+		st, err = s.Query()
+	}
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
