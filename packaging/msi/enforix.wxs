@@ -73,6 +73,7 @@
       <Directory Id="ProgramMenuFolder">
         <Component Id="StartMenu" Guid="*" Win64="yes">
           <Shortcut Id="EnforixShortcut" Name="ENFORIX" Description="ENFORIX endpoint security" Target="[INSTALLDIR]enforix-desktop.exe" WorkingDirectory="INSTALLDIR" Icon="EnforixIcon" />
+          <Shortcut Id="EnforixBrowserShortcut" Name="ENFORIX (in web browser)" Description="Open ENFORIX in your web browser (same app, this PC only)" Target="[INSTALLDIR]enforix-desktop.exe" Arguments="-browser" WorkingDirectory="INSTALLDIR" Icon="EnforixIcon" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\AMETECS\ENFORIX" Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
         </Component>
       </Directory>
