@@ -108,3 +108,32 @@ jobs:
           name: windows-smoke-logs
           path: smoke-out
           retention-days: 7
+
+  # Next WebView2 versions (Edge Beta/Dev channels) used by the same desktop app through
+  # WEBVIEW2_RELEASE_CHANNEL_PREFERENCE=1. Manual runs only (keeps the free CI quota).
+  windows-preview:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [Beta, Dev]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: enforix-windows, path: artifact }
+      - name: Install Microsoft Edge ${{ matrix.channel }} (preview WebView2)
+        shell: pwsh
+        run: |
+          winget install --id "Microsoft.Edge.${{ matrix.channel }}" -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge ${{ matrix.channel }}\Application" -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+      - name: Smoke test on the ${{ matrix.channel }} runtime
+        shell: pwsh
+        env:
+          WEBVIEW2_RELEASE_CHANNEL_PREFERENCE: '1'
+        run: >
+          ./packaging/ci/windows-smoke.ps1 -Msi "$PWD\artifact\ENFORIX-0.1.0-x64.msi" -UpgradeMsi "$PWD\artifact\ENFORIX-0.1.1-x64.msi" -Out "$PWD\smoke-out"
+          -LicenceFile "$PWD\artifact\ci\ci-licence.json" -IssuerKeys "$PWD\artifact\ci\ci-issuer.pem"
+          -Consolidator "$PWD\artifact\windows-amd64\enforix-consolidator.exe"
