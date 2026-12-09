@@ -62,6 +62,8 @@ Check 'Uninstall refused without authorisation' {
   $ev = Get-WinEvent -FilterHashtable @{LogName = 'Application'; ProviderName = 'ENFORIXService'; Id = 20 } -MaxEvents 1 -ErrorAction SilentlyContinue
   "msiexec exit $c; event 20 $(if ($ev) {'logged'} else {'NOT logged'})"
 }
+# Event source is removed by uninstall: export ENFORIX events first.
+try { Get-WinEvent -FilterHashtable @{LogName = 'Application'; ProviderName = 'ENFORIXService' } -ErrorAction Stop | Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List | Out-File "$Out\eventlog.txt" } catch { "event export failed: $_" | Out-File "$Out\eventlog.txt" }
 Check 'ENFORIX administrator authorises uninstall' { Ctl @('uninstall-authorize') $creds | Out-Null; 'authorised for 15 minutes' }
 Check 'Authorised uninstall with REMOVEDATA=1' { $c = Msiexec @('/x', "`"$Msi`"", '/qn', 'REMOVEDATA=1', '/l*v', "`"$Out\uninstall.log`""); if ($c -ne 0) { throw "msiexec exit $c" }; 'exit 0' }
 Check 'No leftovers' {
@@ -73,7 +75,6 @@ Check 'No leftovers' {
   if ((Get-FileHash "$Out\policies-before.reg").Hash -ne (Get-FileHash "$Out\policies-after.reg").Hash) { $left += 'HKLM\SOFTWARE\Policies changed' }
   if ($left) { throw ($left -join '; ') }; 'clean'
 }
-Get-WinEvent -FilterHashtable @{LogName = 'Application'; ProviderName = 'ENFORIXService' } -ErrorAction SilentlyContinue | Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List | Out-File "$Out\eventlog.txt"
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
 if ($env:GITHUB_STEP_SUMMARY) {
   "## ENFORIX Windows smoke test ($((Get-CimInstance Win32_OperatingSystem).Caption), build $([Environment]::OSVersion.Version.Build))`n`n| Check | Result | Detail |`n|---|---|---|" | Out-File $env:GITHUB_STEP_SUMMARY -Append
