@@ -35,6 +35,7 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("POST /customers/{id}/orders", c.guard(Admin, c.createOrder))
 	m.HandleFunc("POST /subscriptions/{id}/extend", c.guard(Admin, c.extendSub))
 	m.HandleFunc("POST /subscriptions/{id}/seats", c.guard(Admin, c.setSeats))
+	m.HandleFunc("POST /subscriptions/{id}/plan", c.guard(Admin, c.setPlan))
 	m.HandleFunc("POST /subscriptions/{id}/code", c.guard(Admin, c.newCode))
 	m.HandleFunc("POST /activations/{id}/extend", c.guard(Admin, c.extendPC))
 	m.HandleFunc("POST /portal-users/{id}", c.guard(Admin, c.portalUser))
@@ -106,6 +107,34 @@ func (c *Central) extendSub(w http.ResponseWriter, r *http.Request, s *sess) {
 func (c *Central) setSeats(w http.ResponseWriter, r *http.Request, s *sess) {
 	_, err := c.api(r, s, "POST", "/api/v1/admin/subscriptions/"+r.PathValue("id")+"/seats", map[string]any{"seats": atoi(r.FormValue("seats")), "reason": r.FormValue("reason")})
 	c.toCustomer(w, r, s, err, "Number of PCs changed.")
+}
+
+func (c *Central) setPlan(w http.ResponseWriter, r *http.Request, s *sess) {
+	_, err := c.api(r, s, "POST", "/api/v1/admin/subscriptions/"+r.PathValue("id")+"/plan", map[string]any{"plan": r.FormValue("plan"), "reason": r.FormValue("reason")})
+	c.toCustomer(w, r, s, err, "Plan changed. Online PCs get the new features at their next check-in; offline PCs need a renewal file.")
+}
+
+// planLabel: what the PC enforces. Trials and subscriptions from before plans get Business features.
+func planLabel(plan string, trial bool) string {
+	switch {
+	case trial:
+		return "Business (trial)"
+	case plan == "":
+		return "Business (default)"
+	}
+	return strings.ToUpper(plan[:1]) + plan[1:]
+}
+
+func planSelect(cur string) string {
+	o := ""
+	for _, p := range []string{"starter", "business", "enterprise"} {
+		sel := ""
+		if p == cur || (cur == "" && p == "business") {
+			sel = " selected"
+		}
+		o += `<option value="` + p + `"` + sel + `>` + planLabel(p, false) + `</option>`
+	}
+	return `<select name="plan">` + o + `</select>`
 }
 
 func (c *Central) newCode(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -272,7 +301,7 @@ func derived(state string, trial bool, end time.Time, grace int, now time.Time) 
 
 func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 	q, kind, days := strings.TrimSpace(r.FormValue("q")), r.FormValue("kind"), atoi(r.FormValue("expiring"))
-	rows, err := c.DB.Query(r.Context(), `SELECT s.id, c.id, c.name, s.seats, s.state, s.trial, s.complimentary, s.term_end, s.grace_days,
+	rows, err := c.DB.Query(r.Context(), `SELECT s.id, c.id, c.name, s.seats, s.state, s.trial, s.complimentary, s.term_end, s.grace_days, s.plan,
 		(SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active')
 		FROM subscriptions s JOIN customers c ON c.id=s.customer_id
 		WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR s.id=$1 OR c.id=$1)
@@ -297,22 +326,22 @@ func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name, customer or subscription ID" style="flex:1">` +
 		sel("kind", kind, "", "All types", "paid", "Paid", "trial", "Free trial", "complimentary", "Complimentary", "unpaid", "Awaiting payment") +
 		sel("expiring", strconv.Itoa(days), "0", "Any end date", "30", "Ending within 30 days", "60", "Ending within 60 days", "90", "Ending within 90 days") + `<button>Filter</button></form></div>
-<div class="card"><table><tr><th>Customer</th><th>Subscription</th><th>Type</th><th>State</th><th>PCs used / bought</th><th>Ends (IST)</th></tr>`
+<div class="card"><table><tr><th>Customer</th><th>Subscription</th><th>Type</th><th>Plan</th><th>State</th><th>PCs used / bought</th><th>Ends (IST)</th></tr>`
 	now := c.now()
 	if err == nil {
 		for rows.Next() {
-			var sid, cid, cn, st string
+			var sid, cid, cn, st, plan string
 			var seats, grace, used int
 			var trial, comp bool
 			var end time.Time
-			rows.Scan(&sid, &cid, &cn, &seats, &st, &trial, &comp, &end, &grace, &used)
+			rows.Scan(&sid, &cid, &cn, &seats, &st, &trial, &comp, &end, &grace, &plan, &used)
 			typ := "Annual"
 			if trial {
 				typ = "Free trial"
 			} else if comp {
 				typ = "Complimentary"
 			}
-			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + badge(derived(st, trial, end, grace, now)) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&end) + `</td></tr>`
+			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + planLabel(plan, trial) + `</td><td>` + badge(derived(st, trial, end, grace, now)) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&end) + `</td></tr>`
 		}
 		rows.Close()
 	}

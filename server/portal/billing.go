@@ -419,7 +419,7 @@ func (p *Portal) fulfil(ctx context.Context, orderID, paymentID, approvedBy, act
 	var plan, cycle *string
 	p.DB.QueryRow(ctx, `SELECT customer_id,gateway,seats,years,total_paise,term_months,plan,cycle FROM orders WHERE id=$1`, orderID).Scan(&cid, &gw, &seats, &years, &total, &months, &plan, &cycle)
 	snap, _ := json.Marshal(map[string]any{"order_id": orderID, "total_paise": total, "gateway": gw, "plan": plan, "cycle": cycle})
-	in := map[string]any{"customer_id": cid, "seats": seats, "years": years, "state": "paid", "approved_by": approvedBy, "price_snapshot": json.RawMessage(snap)}
+	in := map[string]any{"customer_id": cid, "seats": seats, "years": years, "state": "paid", "approved_by": approvedBy, "plan": plan, "price_snapshot": json.RawMessage(snap)}
 	if months > 0 {
 		in["years"], in["months"] = 0, months
 		if months < 12 {

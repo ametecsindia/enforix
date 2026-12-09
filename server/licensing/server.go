@@ -110,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/v1/admin/customers/{id}", s.admin(s.handleUpdateCustomer))
 	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/extend", s.admin(s.handleExtendSub))
 	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/seats", s.admin(s.handleSeats))
+	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/plan", s.admin(s.handlePlan))
 	m.HandleFunc("POST /api/v1/admin/activations/{id}/extend", s.admin(s.handleExtendActivation))
 	m.HandleFunc("POST /api/v1/admin/trials/{hwid}/reset", s.admin(s.handleTrialReset))
 	return secureHeaders(m)
@@ -263,6 +264,7 @@ type subRow struct {
 	Seats, GraceDays                    int
 	TermStart, TermEnd                  time.Time
 	Trial                               bool
+	Plan                                string
 }
 
 func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validUntil *time.Time) (*sign.Envelope, error) {
@@ -282,15 +284,18 @@ func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validU
 	}
 	l := licence.Licence{LicenceID: actID, SubscriptionID: sub.ID, CustomerID: sub.CustomerID, CustomerName: sub.CustomerName,
 		DeviceFingerprint: fp, Product: "ENFORIX", Trial: sub.Trial, IssuedAt: now, ValidFrom: sub.TermStart, ValidUntil: end,
-		GraceDays: grace, RefreshAfter: refresh, Nonce: nonce, Offline: offline}
+		GraceDays: grace, RefreshAfter: refresh, Nonce: nonce, Offline: offline, Plan: sub.Plan}
+	if l.Trial || l.Plan == "" {
+		l.Plan = "business" // trials and pre-plan subscriptions get Business features
+	}
 	return sign.SignJSON(sign.TypeLicence, l, s.Signer, false)
 }
 
 func lockSub(ctx context.Context, tx pgx.Tx, id string) (subRow, error) {
 	var r subRow
-	err := tx.QueryRow(ctx, `SELECT s.id, s.customer_id, c.name, c.status, s.state, s.seats, s.grace_days, s.term_start, s.term_end, s.trial
+	err := tx.QueryRow(ctx, `SELECT s.id, s.customer_id, c.name, c.status, s.state, s.seats, s.grace_days, s.term_start, s.term_end, s.trial, s.plan
 		FROM subscriptions s JOIN customers c ON c.id = s.customer_id WHERE s.id=$1 FOR UPDATE OF s`, id).
-		Scan(&r.ID, &r.CustomerID, &r.CustomerName, &r.CustomerStatus, &r.State, &r.Seats, &r.GraceDays, &r.TermStart, &r.TermEnd, &r.Trial)
+		Scan(&r.ID, &r.CustomerID, &r.CustomerName, &r.CustomerStatus, &r.State, &r.Seats, &r.GraceDays, &r.TermStart, &r.TermEnd, &r.Trial, &r.Plan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, fail(404, "not_found", "subscription not found")
 	}
@@ -488,8 +493,8 @@ func (s *Server) handleCustomerTrial(w http.ResponseWriter, r *http.Request) {
 			out.SubscriptionID = NewID("sub")
 			now := s.Now()
 			// ponytail: the trial bucket's own term is long; each PC's licence ends trial.days after its first activation.
-			if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,approved_by)
-				VALUES($1,$2,$3,'paid',$4,$5,0,true,'system: portal trial policy')`, out.SubscriptionID, cust, cfg.Seats, now, now.AddDate(5, 0, 0)); err != nil {
+			if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,approved_by,plan)
+				VALUES($1,$2,$3,'paid',$4,$5,0,true,'system: portal trial policy','business')`, out.SubscriptionID, cust, cfg.Seats, now, now.AddDate(5, 0, 0)); err != nil {
 				return err
 			}
 			if err := s.audit(r.Context(), tx, "customer-portal", "trial.subscription_created", "subscription", out.SubscriptionID, cfg); err != nil {
@@ -656,6 +661,7 @@ type SubscriptionIn struct {
 	Months        int             `json:"months,omitempty"` // monthly plans: term in months instead of years
 	GraceDays     *int            `json:"grace_days,omitempty"`
 	Trial         bool            `json:"trial,omitempty"`
+	Plan          string          `json:"plan,omitempty"` // starter | business | enterprise
 	TrialDays     int             `json:"trial_days,omitempty"`
 	Complimentary bool            `json:"complimentary,omitempty"`
 	ApprovedBy    *string         `json:"approved_by,omitempty"`
@@ -696,8 +702,8 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 	id := NewID("sub")
 	code, hash := NewActivationCode()
 	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,complimentary,approved_by,price_snapshot)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, in.CustomerID, in.Seats, in.State, in.TermStart, end, grace, in.Trial, in.Complimentary, in.ApprovedBy, nullRaw(in.PriceSnapshot)); err != nil {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,complimentary,approved_by,price_snapshot,plan)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, id, in.CustomerID, in.Seats, in.State, in.TermStart, end, grace, in.Trial, in.Complimentary, in.ApprovedBy, nullRaw(in.PriceSnapshot), in.Plan); err != nil {
 			return fail(400, "invalid", pgMsg(err))
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO activation_codes(code_hash,subscription_id) VALUES($1,$2)`, hash, id); err != nil {

@@ -470,6 +470,11 @@ func TestPortalFlow(t *testing.T) {
 	if licSub == "" || end1.Sub(time.Now()) > 32*24*time.Hour {
 		t.Fatal("monthly licence not created", licSub, end1)
 	}
+	var subPlan string
+	db.QueryRow(ctx, `SELECT plan FROM subscriptions WHERE id=$1`, licSub).Scan(&subPlan)
+	if subPlan != "business" {
+		t.Fatalf("subscription plan %q, want business", subPlan)
+	}
 	hook("subscription.charged", "evt_2", `{}`) // same event id: ignored
 	if hook("subscription.charged", "evt_3", fmt.Sprintf(`{"subscription":{"entity":{"id":"sub_R1","status":"active"}},"payment":{"entity":{"id":"pay_S2","amount":%d}}}`, sTotal)) != 200 {
 		t.Fatal("renewal charge")

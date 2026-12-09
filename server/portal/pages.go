@@ -467,14 +467,17 @@ func (p *Portal) pcsWith(w http.ResponseWriter, r *http.Request, u *user, msg st
 		}
 		rows.Close()
 	}
-	body += `</table></div><div class="card"><h2>Lost an activation code?</h2><p>Codes are shown once. Issue a new one for a subscription:</p>`
-	subs, _ := p.DB.Query(r.Context(), `SELECT id, seats, term_end FROM subscriptions WHERE customer_id=$1 AND state='paid' AND NOT trial AND term_end>now()`, u.CustomerID)
+	body += `</table></div><div class="card"><h2>Lost an activation code?</h2><p>Your licences and their plan (the plan decides which features work on your PCs). Codes are shown once. Issue a new one for a subscription:</p>`
+	subs, _ := p.DB.Query(r.Context(), `SELECT id, seats, term_end, plan FROM subscriptions WHERE customer_id=$1 AND state='paid' AND NOT trial AND term_end>now()`, u.CustomerID)
 	for subs != nil && subs.Next() {
-		var id string
+		var id, plan string
 		var seats int
 		var end time.Time
-		subs.Scan(&id, &seats, &end)
-		body += `<form class="row" method="post" action="/subscriptions/` + e(id) + `/code">` + csrf(u) + `<span class="mono">` + e(id) + `</span> · ` + e(seats) + ` PCs · until ` + when(&end) + ` <button>New activation code</button></form>`
+		subs.Scan(&id, &seats, &end, &plan)
+		if plan == "" {
+			plan = "business" // licences from before plans carry Business features
+		}
+		body += `<form class="row" method="post" action="/subscriptions/` + e(id) + `/code">` + csrf(u) + `<span class="mono">` + e(id) + `</span> · ` + e(planName(plan)) + ` plan · ` + e(seats) + ` PCs · until ` + when(&end) + ` <button>New activation code</button></form>`
 	}
 	if subs != nil {
 		subs.Close()

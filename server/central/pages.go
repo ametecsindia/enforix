@@ -210,14 +210,14 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 	admin := rank[s.Role] >= rank[Admin]
 	body := flash + `<div class="card"><h2>` + e(name) + `</h2><div class="g"><div><label>Customer ID</label><span class="mono">` + e(id) + `</span></div><div><label>GSTIN</label><span class="mono">` + d(gstin) + `</span></div><div><label>State code</label>` + d(state) + `</div><div><label>Billing e-mail</label>` + d(email) + `</div><div><label>Status</label>` + badge(status) + `</div></div></div>`
 
-	body += `<div class="card"><h2>Subscriptions</h2><table><tr><th>Subscription</th><th>Type</th><th>State</th><th>PCs used / bought</th><th>Term (IST)</th><th></th></tr>`
-	rows, _ := c.DB.Query(ctx, `SELECT s.id, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, (SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') FROM subscriptions s WHERE s.customer_id=$1 ORDER BY s.created_at DESC`, id)
+	body += `<div class="card"><h2>Subscriptions</h2><table><tr><th>Subscription</th><th>Type</th><th>Plan</th><th>State</th><th>PCs used / bought</th><th>Term (IST)</th><th></th></tr>`
+	rows, _ := c.DB.Query(ctx, `SELECT s.id, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, s.plan, (SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') FROM subscriptions s WHERE s.customer_id=$1 ORDER BY s.created_at DESC`, id)
 	for rows != nil && rows.Next() {
-		var sid, st string
+		var sid, st, plan string
 		var seats, used int
 		var trial, comp bool
 		var ts, te time.Time
-		rows.Scan(&sid, &seats, &st, &trial, &comp, &ts, &te, &used)
+		rows.Scan(&sid, &seats, &st, &trial, &comp, &ts, &te, &plan, &used)
 		typ := "Annual"
 		if trial {
 			typ = "Free trial"
@@ -241,11 +241,14 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 				if !trial {
 					act += `<form method="post" action="/subscriptions/` + e(sid) + `/extend">` + csrf(s) + back(id) + `<input name="days" type="number" min="1" max="366" placeholder="Days" required style="width:70px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Extend end date</button></form>`
 				}
-				act += `<form method="post" action="/subscriptions/` + e(sid) + `/seats">` + csrf(s) + back(id) + `<input name="seats" type="number" min="1" value="` + e(seats) + `" required style="width:80px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Change PCs</button></form>
-<form method="post" action="/subscriptions/` + e(sid) + `/code">` + csrf(s) + back(id) + `<input type="hidden" name="sub" value="` + e(sid) + `"><label style="display:inline"><input type="checkbox" name="revoke_old" value="1"> disable earlier codes</label> <button>New activation code</button></form></details>`
+				act += `<form method="post" action="/subscriptions/` + e(sid) + `/seats">` + csrf(s) + back(id) + `<input name="seats" type="number" min="1" value="` + e(seats) + `" required style="width:80px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Change PCs</button></form>`
+				if !trial {
+					act += `<form method="post" action="/subscriptions/` + e(sid) + `/plan">` + csrf(s) + back(id) + planSelect(plan) + ` <input name="reason" placeholder="Reason" required style="width:120px"> <button>Change plan</button></form>`
+				}
+				act += `<form method="post" action="/subscriptions/` + e(sid) + `/code">` + csrf(s) + back(id) + `<input type="hidden" name="sub" value="` + e(sid) + `"><label style="display:inline"><input type="checkbox" name="revoke_old" value="1"> disable earlier codes</label> <button>New activation code</button></form></details>`
 			}
 		}
-		body += `<tr><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + badge(st) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&ts) + `<br>to ` + when(&te) + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + planLabel(plan, trial) + `</td><td>` + badge(st) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&ts) + `<br>to ` + when(&te) + `</td><td>` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
@@ -279,7 +282,7 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 	body += `</table></div>`
 	if admin {
 		body += `<div class="g"><div class="card"><h2>New subscription</h2><form method="post" action="/customers/` + e(id) + `/subscriptions">` + csrf(s) + `
-<label>Number of PCs</label><input name="seats" type="number" min="1" max="100000" value="10" required style="width:100%"><label>Years</label><select name="years" style="width:100%"><option>1</option><option>2</option><option>3</option></select>
+<label>Number of PCs</label><input name="seats" type="number" min="1" max="100000" value="10" required style="width:100%"><label>Plan (features on the PCs)</label>` + planSelect("business") + `<label>Years</label><select name="years" style="width:100%"><option>1</option><option>2</option><option>3</option></select>
 <label>Payment</label><select name="state" style="width:100%"><option value="payment_pending">Awaiting payment (activates when paid)</option><option value="paid">Paid offline (bank transfer / cheque) — recorded as approved by you</option></select>
 <label><input type="checkbox" name="complimentary" value="1"> Complimentary (no charge; approved by you)</label><div style="margin-top:12px"><button class="p">Create and show activation code</button></div></form></div>
 <div class="card"><h2>Free trial code</h2><p class="muted">One trial subscription per customer; each PC gets the trial length from Settings once per hardware ID.</p><form method="post" action="/customers/` + e(id) + `/trial">` + csrf(s) + `<button>Generate trial activation code</button></form></div></div>`
@@ -294,7 +297,7 @@ func codeFlash(title, code string) string {
 func (c *Central) createSubscription(w http.ResponseWriter, r *http.Request, s *sess) {
 	seats, _ := strconv.Atoi(r.FormValue("seats"))
 	years, _ := strconv.Atoi(r.FormValue("years"))
-	in := licensing.SubscriptionIn{CustomerID: r.PathValue("id"), Seats: seats, Years: years, State: r.FormValue("state"), Complimentary: r.FormValue("complimentary") == "1"}
+	in := licensing.SubscriptionIn{CustomerID: r.PathValue("id"), Seats: seats, Years: years, State: r.FormValue("state"), Complimentary: r.FormValue("complimentary") == "1", Plan: r.FormValue("plan")}
 	if in.State == "paid" || in.Complimentary {
 		in.ApprovedBy = &s.Email
 	}
