@@ -83,12 +83,21 @@ jobs:
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\wv2.exe"
           Start-Process "$env:RUNNER_TEMP\wv2.exe" -ArgumentList '/silent', '/install' -Wait
           "after: $((Get-ItemProperty $k -ErrorAction SilentlyContinue).pv)"
+      - name: Build the 0.1.0 desktop app (handover build 824033a) to reproduce the tester report
+        shell: pwsh
+        run: |
+          git fetch --no-tags --depth=1 origin 824033a379edba532200ed4a6e2366a5807235d1
+          git worktree add "$env:RUNNER_TEMP\old" FETCH_HEAD
+          Push-Location "$env:RUNNER_TEMP\old"; $env:CGO_ENABLED = '0'
+          go build -trimpath -ldflags "-s -w -H windowsgui -X main.Version=0.1.0" -o "$env:RUNNER_TEMP\enforix-desktop-0.1.0.exe" ./cmd/enforix-desktop
+          Pop-Location
       - name: Install / use / uninstall smoke test
         shell: pwsh
         run: >
           ./packaging/ci/windows-smoke.ps1 -Msi "$PWD\artifact\ENFORIX-0.1.0-x64.msi" -UpgradeMsi "$PWD\artifact\ENFORIX-0.1.1-x64.msi" -Out "$PWD\smoke-out"
           -LicenceFile "$PWD\artifact\ci\ci-licence.json" -IssuerKeys "$PWD\artifact\ci\ci-issuer.pem"
           -Consolidator "$PWD\artifact\windows-amd64\enforix-consolidator.exe"
+          -OldDesktop "$env:RUNNER_TEMP\enforix-desktop-0.1.0.exe"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

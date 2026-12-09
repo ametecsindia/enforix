@@ -6,7 +6,8 @@ param([Parameter(Mandatory)][string]$Msi, [string]$Out = "$PWD\smoke-out",
   [string]$LicenceFile = '',   # CI-only evaluation licence signed by a throwaway CI key
   [string]$IssuerKeys = '',    # matching public key, for the Audit Consolidator
   [string]$Consolidator = '',
-  [string]$UpgradeMsi = '')   # newer package: tested as an in-place upgrade before uninstall
+  [string]$UpgradeMsi = '',
+  [string]$OldDesktop = '')   # 0.1.0 desktop exe, to reproduce the blank-window report   # newer package: tested as an in-place upgrade before uninstall
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $results = [System.Collections.Generic.List[object]]::new()
@@ -226,19 +227,19 @@ if ($Consolidator) {
 }
 
 # ------------------------------------------------------------ desktop app (WebView2)
-Check 'Desktop app renders its menu inside WebView2 (page scripts ran, service answered)' {
-  $wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
-  $log = "$Out\desktop-render.txt"; Remove-Item $log -ErrorAction SilentlyContinue; $env:ENFX_DESKTOP_LOG = $log
-  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:ENFX_DESKTOP_LOG = ''
-  $deadline = (Get-Date).AddSeconds(60); while (-not (Test-Path $log) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep 2; $p.Refresh() }
-  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-  [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("$Out\desktop-app.png")
-  $exited = $p.HasExited; if (-not $exited) { Stop-Process $p -Force }
-  if ($exited) { throw "exited with code $($p.ExitCode) (WebView2 $wv)" }
-  if (-not (Test-Path $log)) { throw "no menu drawn within 60 s (WebView2 $wv) - see desktop-app.png" }
-  $t = (Get-Content $log -Raw).Trim(); if ($t -notmatch 'nav=([1-9]\d*)') { throw "$t (WebView2 $wv)" }
-  "$t, WebView2 runtime $wv"
+$wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
+if ($OldDesktop) {
+  # Reproduction record: the 0.1.0 desktop app on this runtime (expected to show the tester bug).
+  $soft['Reproduce: 0.1.0 desktop app on this WebView2 (record only)'] = $true
+  Check 'Reproduce: 0.1.0 desktop app on this WebView2 (record only)' {
+    $s = & "$PSScriptRoot\webview-dom.ps1" -Exe $OldDesktop -Label 'desktop-0.1.0' -Out $Out
+    "WebView2 $wv; nav=$($s.nav); scripts=$($s.scriptsRan); main='$(($s.main -replace '\s+',' ').Substring(0, [math]::Min(120, "$($s.main)".Length)))'"
+  }
+}
+Check 'Desktop app draws its menu inside WebView2 (DOM check + screenshot)' {
+  $s = & "$PSScriptRoot\webview-dom.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -Label 'desktop-new' -Out $Out
+  if ($s.nav -lt 1) { throw "no menu items. WebView2 $wv; scripts=$($s.scriptsRan); errors=$($s.errors); main='$($s.main)'" }
+  "WebView2 $wv; $($s.nav) menu items ($($s.navText)); main starts '$(($s.main -replace '\s+',' ').Substring(0, [math]::Min(80, "$($s.main)".Length)))'"
 }
 Check 'Installation certificate saved in ProgramData' { if (-not (Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -ErrorAction SilentlyContinue)) { 'none yet (created by the setup wizard, not by silent install)' } else { 'present' } }
 Check 'Uninstall refused without authorisation' {
