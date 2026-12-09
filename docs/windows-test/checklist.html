@@ -1,0 +1,54 @@
+<!DOCTYPE html><html lang="en-IN"><head><meta charset="utf-8"><title>ENFORIX 9 AM Windows test checklist</title><style>
+@page{size:A4;margin:10mm 11mm}body{font-family:"Segoe UI",Arial,sans-serif;font-size:8.6pt;color:#1F2D3D;margin:0}
+header{display:flex;align-items:center;gap:12px;border-bottom:2px solid #24C7AD;padding-bottom:5px;margin-bottom:5px}header img{height:40px}header h1{font-size:13.5pt;color:#102A43;margin:0}header p{margin:0;color:#64748B}
+h2{font-size:10pt;color:#102A43;margin:7px 0 2px;border-left:3px solid #24C7AD;padding-left:5px;break-after:avoid}
+table{width:100%;border-collapse:collapse}td,th{border:1px solid #D9E1E8;padding:3px 5px;vertical-align:top}th{background:#102A43;color:#fff;text-align:left;font-weight:600}
+td.id{width:5%;font-weight:700;color:#102A43}td.ev{width:22%;color:#475569}td.b{width:5%;text-align:center}td.n{width:15%}tr{break-inside:avoid}
+.box{background:#F4F7FA;border-left:3px solid #f59e0b;padding:4px 7px;margin:4px 0}</style></head><body>
+<header><img src="../../assets/brand/ENFORIX_Logo.png"><div><h1>9 AM Windows test checklist · ENFORIX 0.1.0</h1><p>Tester: ____________ · PC / Windows build: ______________________ · Date: 09 Dec 2026 · Start ____ End ____</p></div></header>
+<div class="box"><b>Rules:</b> use a test PC, not a client PC. Tick <b>Pass</b> or <b>Fail</b>; for every Fail write what you saw and attach a screenshot. Sections A–D and F are needed before 11 AM; E (Enforce) only on the test PC. Send results and files in the ENFORIX thread.</div>
+<h2>A. Install (one Windows 10/11 Pro test PC, not a client PC)</h2><table><tr><th>ID</th><th>Step</th><th>Expected / evidence</th><th>Pass</th><th>Fail</th><th>Notes</th></tr>
+<tr><td class="id">A1</td><td>Extract ENFORIX-Client-0.1.0.zip to a folder. Check winver: Windows 11 or 10 22H2/LTSC 2021, Pro/Enterprise/Education.</td><td class="ev">Edition and build noted</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">A2</td><td>If the earlier script package was installed: run its uninstall.ps1 (admin PowerShell) first.</td><td class="ev">No ENFORIX service left (services.msc)</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">A3</td><td>Double-click ENFORIX-0.1.0-x64.msi. Note what SmartScreen shows (More info > Run anyway).</td><td class="ev">Screenshot of each installer screen</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">A4</td><td>Welcome screen shows logo, taglines, company address, enforix.in and ametecsindia.com; licence agreement must be ticked before Next.</td><td class="ev">Screenshot</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">A5</td><td>Admin screen: user name, e-mail, password typed twice. Try two different passwords first.</td><td class="ev">Mismatch message shown</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">A6</td><td>Install finishes; Finish with Launch ENFORIX ticked. services.msc: ENFORIX Security Service Running, Automatic.</td><td class="ev">Screenshot</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">A7</td><td>After finishing the wizard (section C): Desktop has ENFORIX-Installation-Certificate-…pdf. It shows no password and no recovery key.</td><td class="ev">PDF attached</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+</table>
+<h2>B. ENFORIX administrator and access</h2><table><tr><th>ID</th><th>Step</th><th>Expected / evidence</th><th>Pass</th><th>Fail</th><th>Notes</th></tr>
+<tr><td class="id">B1</td><td>App opens (if not: run webview2.ps1 as admin, retry). Sidebar shows Installation ID ENFX-….</td><td class="ev">Screenshot</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">B2</td><td>Sign in with the ENFORIX admin. Recovery key shown once: print or save it.</td><td class="ev">Key saved off the PC</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">B3</td><td>Sign out. As a Windows standard user AND as another Windows admin: try to change a policy.</td><td class="ev">Refused: sign in as ENFORIX administrator</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">B4</td><td>Enter a wrong ENFORIX password 6 times.</td><td class="ev">Locked for 1 minute message</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">B5</td><td>Forgot password > recovery key: reset works; a NEW recovery key is shown.</td><td class="ev">Screenshot</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+</table>
+<h2>C. Wizard, organisation and logo</h2><table><tr><th>ID</th><th>Step</th><th>Expected / evidence</th><th>Pass</th><th>Fail</th><th>Notes</th></tr>
+<tr><td class="id">C1</td><td>Organisation step: company name, branch, asset tag, assigned user; upload a company logo (PNG/JPG).</td><td class="ev">Logo preview shown</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">C2</td><td>Licence step shows ENFORIX Evaluation, valid to 12 Dec 2026.</td><td class="ev">Screenshot</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">C3</td><td>Template Banking Recovery Agency, mode AUDIT. Preview, then Back up, apply and verify.</td><td class="ev">Applied, no errors</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">C4</td><td>Overview page: protection status, posture results look like Windows Security app (Defender, firewall, BitLocker).</td><td class="ev">Note any mismatch</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+</table>
+<h2>D. Reports</h2><table><tr><th>ID</th><th>Step</th><th>Expected / evidence</th><th>Pass</th><th>Fail</th><th>Notes</th></tr>
+<tr><td class="id">D1</td><td>Audit Reports > Endpoint Security Assessment > Generate. Files in Documents\ENFORIX.</td><td class="ev">PDF+CSV+.enfxevidence</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">D2</td><td>PDF: client logo and company name at top, 'Powered by ENFORIX by AMETECS' at bottom.</td><td class="ev">PDF attached</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">D3</td><td>Generate 3 more types: Device Control, Software Inventory, Control Mapping.</td><td class="ev">PDFs attached</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">D4</td><td>Copy the assessment .enfxevidence to C:\Audit; run: & "C:\Program Files\ENFORIX\enforix-consolidator.exe" -in C:\Audit</td><td class="ev">enforix-consolidated.pdf</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">D5</td><td>Edit one byte of a copy of the .enfxevidence in Notepad; run the Consolidator again.</td><td class="ev">Copy marked INVALID</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+</table>
+<h2>E. Controls (test PC only; switch to Enforce here, never at the client today)</h2><table><tr><th>ID</th><th>Step</th><th>Expected / evidence</th><th>Pass</th><th>Fail</th><th>Notes</th></tr>
+<tr><td class="id">E1</td><td>Policies: switch to ENFORCE, confirm. Insert a USB pen drive as a standard user.</td><td class="ev">Cannot open/copy (screenshot)</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">E2</td><td>USB keyboard, mouse, headset still work; phone charges.</td><td class="ev">Note</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">E3</td><td>Chrome and Edge: a blocked category site (e.g. youtube.com) is blocked; chrome://policy shows URLBlocklist.</td><td class="ev">Screenshots</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">E4</td><td>meet.google.com / Teams / SmartDCM / bank portal still open.</td><td class="ev">Note</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">E5</td><td>Add a 15-minute exception for youtube.com; it opens, then blocks again after 15 minutes.</td><td class="ev">Times noted</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">E6</td><td>Reboot. Restrictions still in force; service running.</td><td class="ev">Note</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+</table>
+<h2>F. Recovery and uninstall</h2><table><tr><th>ID</th><th>Step</th><th>Expected / evidence</th><th>Pass</th><th>Fail</th><th>Notes</th></tr>
+<tr><td class="id">F1</td><td>Settings > Emergency recovery (reason 'test'). USB and websites work again. Then exit recovery.</td><td class="ev">Screenshot</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">F2</td><td>Windows Settings > Apps > ENFORIX > Uninstall WITHOUT authorising first.</td><td class="ev">Uninstall refused (error)</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">F3</td><td>ENFORIX > Settings > Uninstall ENFORIX…, confirm; within 15 min uninstall from Windows Apps.</td><td class="ev">Uninstall completes</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">F4</td><td>After uninstall: USB works, websites unblocked, chrome://policy has no ENFORIX values, service gone.</td><td class="ev">Screenshots</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+<tr><td class="id">F5</td><td>Reinstall the MSI on the same PC (licence file next to it): installs and activates again.</td><td class="ev">Note</td><td class="b">☐</td><td class="b">☐</td><td class="n"></td></tr>
+</table>
+<h2>Send back</h2><p>The ticked sheet (photo is fine), screenshots of any failure, the generated PDFs, and if something failed: <code>C:\ProgramData\ENFORIX</code> is admin-only, so instead export <b>Event Viewer &gt; Windows Logs &gt; Application</b> filtered on source <b>ENFORIXService</b>, and for install problems run <code>msiexec /i ENFORIX-0.1.0-x64.msi /l*v C:\enforix-install.log</code> and send the log.</p></body></html>
