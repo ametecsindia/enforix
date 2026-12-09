@@ -96,11 +96,14 @@ var Catalog = []Category{
 		Limitation: "Blocking the microphone globally breaks Meet/Teams/SmartDCM calls; prefer per-service browser policy."},
 
 	// ---- Application control
-	{ID: "app_execution", Module: ModApp, Title: "Application allow/block lists", Actions: allActs, Method: WindowsNative, Mechanism: "App Control for Business (WDAC) policy; AppLocker where edition supports it", Status: Planned, TargetFields: appFields,
-		Limitation: "Policy model and identity collection only in this build; WDAC policy generation and deployment pending Windows test machine."},
-	{ID: "app_installers", Module: ModApp, Title: "Unauthorised installers (EXE/MSI)", Actions: allActs, Method: WindowsNative, Mechanism: "WDAC / AppLocker MSI rules; Windows Installer DisableMSI policy", Status: Planned, TargetFields: appFields},
-	{ID: "scripts", Module: ModApp, Title: "Script execution (PowerShell, VBScript, JScript)", Actions: allActs, Method: WindowsNative, Mechanism: "WDAC script enforcement (constrained language), Windows Script Host Enabled=0", Status: Planned, TargetFields: appFields},
-	{ID: "remote_access_apps", Module: ModApp, Title: "Unauthorised remote-access applications", Actions: allActs, Method: WindowsNative, Mechanism: "WDAC publisher deny rules", Status: Planned, TargetFields: appFields},
+	{ID: "app_execution", Module: ModApp, Title: "Application allow/block lists", Actions: allActs, Method: WindowsNative, Mechanism: "App Control for Business (WDAC) supplemental-style base policy: allow-all plus deny rules by product name, file name or Authenticode hash; compiled with ConvertFrom-CIPolicy, activated with CiTool (Win11) or the CI WMI provider (Win10)", Status: Implemented, TargetFields: appFields,
+		Limitation: "Deny-list only: a whole-category block of every application is refused. File-name rules can be bypassed by renaming; prefer product name or hash. Not yet validated on a Windows test machine."},
+	{ID: "app_installers", Module: ModApp, Title: "Unauthorised installers (EXE/MSI)", Actions: allActs, Method: WindowsNative, Mechanism: "Windows Installer DisableMSI=1 for MSI packages; named EXE installers through App Control deny rules", Status: Implemented, TargetFields: appFields,
+		Limitation: "DisableMSI blocks non-managed MSI installs; generic EXE installers are only blocked when listed as application rules."},
+	{ID: "scripts", Module: ModApp, Title: "Script execution (VBScript, JScript)", Actions: allActs, Method: WindowsNative, Mechanism: "Windows Script Host Enabled=0 (HKLM)", Status: Implemented, TargetFields: appFields,
+		Limitation: "Blocks wscript/cscript only. PowerShell is not restricted in this build (ENFORIX itself uses PowerShell for posture collection)."},
+	{ID: "remote_access_apps", Module: ModApp, Title: "Unauthorised remote-access applications", Actions: allActs, Method: WindowsNative, Mechanism: "App Control deny rules for a curated list (AnyDesk, TeamViewer, RustDesk, UltraViewer, AeroAdmin, Supremo, Ammyy Admin, RemotePC, Chrome Remote Desktop host)", Status: Implemented, TargetFields: appFields,
+		Limitation: "Curated list matched by product and file name; approved tools can be excepted by allow rules. Unknown or renamed tools are not detected."},
 
 	// ---- Web
 	{ID: "web_domain", Module: ModWeb, Title: "Website allow/block by domain", Actions: allActs, Method: BrowserPolicy, Mechanism: `Chrome & Edge enterprise policies URLBlocklist / URLAllowlist (HKLM\SOFTWARE\Policies\Google\Chrome, ...\Microsoft\Edge)`, Status: Implemented, TargetFields: webFields,

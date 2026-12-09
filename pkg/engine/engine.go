@@ -24,15 +24,19 @@ import (
 type Probe func(st *policy.CategoryState) (tested, effective bool, detail string)
 
 type Engine struct {
-	Store    *store.Store
-	Reg      winreg.Registry
-	Adapters []Adapter
-	Probes   map[string]Probe
-	mu       sync.Mutex
+	Store     *store.Store
+	Reg       winreg.Registry
+	Adapters  []Adapter
+	Deployers []Deployer
+	Probes    map[string]Probe
+	mu        sync.Mutex
 }
 
 func New(s *store.Store, r winreg.Registry, probes map[string]Probe) *Engine {
-	return &Engine{Store: s, Reg: r, Adapters: []Adapter{RemovableStorage{}, BrowserPolicy{}, DeviceInstall{}, Privacy{}}, Probes: probes}
+	get := func(k string) string { v, _ := s.Get(k); return v }
+	return &Engine{Store: s, Reg: r, Probes: probes,
+		Adapters:  []Adapter{RemovableStorage{}, BrowserPolicy{}, DeviceInstall{}, Privacy{}, AppRestrictions{}},
+		Deployers: []Deployer{AppControl{Runner: platformCI, State: get, Save: s.Set}}}
 }
 
 type Preview struct {
@@ -86,6 +90,11 @@ func (e *Engine) Preview(p *policy.Policy) (*Preview, error) {
 		for _, c := range cf {
 			pv.Conflicts = append(pv.Conflicts, c.String())
 		}
+	}
+	for _, d := range e.Deployers {
+		ch, notes := d.Plan(pv.Compiled)
+		pv.Changes = append(pv.Changes, ch...)
+		pv.Notes = append(pv.Notes, notes...)
 	}
 	return pv, nil
 }
@@ -166,6 +175,11 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 			return err
 		}
 	}
+	for _, d := range e.Deployers {
+		if err := d.Deploy(compiled); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -175,6 +189,11 @@ func (e *Engine) rollbackTo(snaps map[string]Snapshot) {
 			_ = restore(e.Reg, a.Scopes(), s)
 		}
 		_ = e.Store.Set("regstate."+a.Name(), "")
+	}
+	// ponytail: non-registry enforcement fails open on rollback (ENFORIX app
+	// policies removed); the previous version's rules return on the next apply.
+	for _, d := range e.Deployers {
+		_ = d.Deploy(map[string]*policy.CategoryState{})
 	}
 }
 
@@ -250,6 +269,22 @@ func (e *Engine) verify(p *policy.Policy, compiled map[string]*policy.CategorySt
 			r.Evidence = ev
 			if prev, ok := catResult[cat]; ok && !strings.HasPrefix(prev.Detail, "no enforcement values") {
 				r = worse(prev, r)
+			}
+			catResult[cat] = r
+		}
+	}
+	for _, d := range e.Deployers {
+		for _, cat := range d.Categories() {
+			st := compiled[cat]
+			if st == nil || (st.Action == policy.Allow && len(st.Blocked) == 0) {
+				continue
+			}
+			ok, detail := d.Status(cat)
+			r := evidence.ControlResult{CheckedAt: now, Evidence: []string{d.Name() + " status at " + now.Format(time.RFC3339) + ": " + detail}}
+			if ok {
+				r.Status, r.Detail = evidence.NotVerified, "App Control policy is active ("+detail+"); blocking not functionally tested"
+			} else {
+				r.Status, r.Detail = evidence.Fail, "App Control policy is not active: "+detail
 			}
 			catResult[cat] = r
 		}

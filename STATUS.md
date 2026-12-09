@@ -59,7 +59,7 @@
 | Approved-device-only (VID/PID/serial) | MODEL-ONLY | Device Installation Restrictions (planned) |
 | Bluetooth transfer / adapters, USB tethering, printers, scanners | MODEL-ONLY | |
 | Webcam / microphone | MODEL-ONLY | |
-| Application control (allow/block, installers, scripts, remote tools, VPN) | MODEL-ONLY | App Control for Business (planned) |
+| Application control (block named apps, remote-access tools, MSI installers, WSH scripts) | IMPLEMENTED (Linux tests only, NOT VERIFIED ON WINDOWS) | App Control for Business deny policies (enforce + audit), DisableMSI, WSH Enabled=0. VPN apps and PowerShell not covered |
 | Website block/allow by domain & category (Chrome, Edge) | IMPL-TESTED | URLBlocklist/URLAllowlist |
 | DoH bypass prevention (Chrome, Edge) | IMPL-TESTED | DnsOverHttpsMode=off |
 | Unmanaged browser detection | IMPL-TESTED | posture WEB-BYPASS-001 |
@@ -120,7 +120,7 @@
 1. Windows test VM: run `docs/WINDOWS-BUILD-AND-TEST.md` test matrix; fix findings.
 2. Desktop UI (WebView2) + first-time wizard on top of existing IPC commands.
 3. Device Installation Restrictions adapter (approved devices, Bluetooth, USB network, printers).
-4. App Control for Business adapter (audit mode first).
+4. ~~App Control for Business adapter~~ done; validate on Windows 11 and Windows 10 test PCs (CiTool and WMI paths).
 5. Central Admin + Customer Portal + website; payment gateway (sandbox only).
 6. MSI (WiX) installer, update manifests, code-signing pipeline.
 7. Regulatory mapping from primary RBI/CERT-In/DPDP sources.
