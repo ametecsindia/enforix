@@ -1,11 +1,13 @@
 package central
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -48,11 +50,14 @@ func TestCentralAdminPages(t *testing.T) {
 	defer ts.Close()
 
 	csrfRe := regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+	clients := map[string]*http.Client{}
+	tokens := map[string]*string{}
 	signIn := func(email string, role Role) func(path string, form url.Values) (int, string) {
 		pw, _ := AddStaff(ctx, db, email, "X", role)
 		jar, _ := cookiejar.New(nil)
 		cl := &http.Client{Jar: jar}
 		var csrf string
+		clients[email], tokens[email] = cl, &csrf
 		do := func(path string, form url.Values) (int, string) {
 			var res *http.Response
 			var err error
@@ -180,6 +185,44 @@ func TestCentralAdminPages(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o644)
 	must("/releases", nil, "NOT accepted by ENFORIX PCs")
 
+	// MSI upload from the browser: staged, used for portal downloads, duplicates and non-MSI refused
+	upload := func(email, ver, fname string, data []byte) string {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		mw.WriteField("csrf", *tokens[email])
+		mw.WriteField("version", ver)
+		mw.WriteField("portal", "1")
+		fw, _ := mw.CreateFormFile("msi", fname)
+		fw.Write(data)
+		mw.Close()
+		res, err := clients[email].Post(ts.URL+"/releases/upload", mw.FormDataContentType(), &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if m := csrfRe.FindStringSubmatch(string(b)); m != nil {
+			*tokens[email] = m[1]
+		}
+		return string(b)
+	}
+	msi := append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, bytes.Repeat([]byte("x"), 5000)...)
+	do("/releases", nil)
+	if b := upload("owner@ametecsindia.com", "0.1.3", "ENFORIX-0.1.3-x64.msi", msi); !strings.Contains(b, "New portal downloads now get this version") {
+		i := strings.Index(b, "<main>")
+		t.Fatalf("upload: %s", b[max(i, 0):min(len(b), max(i, 0)+500)])
+	}
+	if got, _ := os.ReadFile(c.MSIPath); !bytes.Equal(got, msi) {
+		t.Fatal("portal MSI not replaced")
+	}
+	if b := upload("owner@ametecsindia.com", "0.1.3", "x.msi", msi); !strings.Contains(b, "already uploaded") {
+		t.Fatal("duplicate version accepted")
+	}
+	if b := upload("owner@ametecsindia.com", "0.1.4", "evil.msi", []byte("MZ not an msi")); !strings.Contains(b, "not a Windows Installer") {
+		t.Fatal("non-MSI accepted")
+	}
+	must("/releases", nil, "enfx-keytool manifest -key /root/enforix-keys/update.key -msi "+dir+"/ENFORIX-0.1.3-x64.msi -version 0.1.3")
+
 	// staff: last owner stays, roles change, support is read-only for new pages
 	sdo := signIn("support@ametecsindia.com", Support)
 	var ownerID, supID string
@@ -188,6 +231,10 @@ func TestCentralAdminPages(t *testing.T) {
 	must("/staff/"+ownerID+"/role", url.Values{"role": {"admin"}}, "your own role")
 	if _, b := sdo("/orders/"+oid2+"/pay", url.Values{"mode": {"neft"}, "reference": {"UTR1"}}); !strings.Contains(b, "cannot open") {
 		t.Fatal("support recorded a payment")
+	}
+	sdo("/releases", nil)
+	if b := upload("support@ametecsindia.com", "0.1.5", "a.msi", msi); !strings.Contains(b, "cannot open") {
+		t.Fatal("support uploaded an installer")
 	}
 	if _, b := sdo("/export/audit", nil); !strings.Contains(b, "cannot open") {
 		t.Fatal("support exported data")

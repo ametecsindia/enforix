@@ -49,6 +49,8 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("GET /offline", c.guard(Admin, c.offlinePage))
 	m.HandleFunc("POST /offline", c.guard(Admin, c.offline))
 	m.HandleFunc("GET /releases", c.guard(Support, c.releases))
+	m.Handle("POST /releases/upload", bigUpload(c.guard(Owner, c.uploadMSI)))
+	m.HandleFunc("POST /releases/portal", c.guard(Owner, c.usePortalPost))
 	m.HandleFunc("GET /reports", c.guard(Support, c.reports))
 	m.HandleFunc("GET /export/{what}", c.guard(Admin, c.export))
 	m.HandleFunc("POST /settings/pricing", c.guard(Admin, c.savePricing))
@@ -692,7 +694,12 @@ func fileSHA(path string) (string, int64, time.Time, error) {
 }
 
 func (c *Central) releases(w http.ResponseWriter, r *http.Request, s *sess) {
-	b := `<div class="g">`
+	c.releasesWith(w, r, s, "")
+}
+
+func (c *Central) releasesWith(w http.ResponseWriter, r *http.Request, s *sess, msg string) {
+	portalSum := ""
+	b := msg + `<div class="g">`
 	// what the portal hands out
 	b += `<div class="card"><h2>Portal download (new installs)</h2>`
 	if c.MSIPath == "" {
@@ -700,6 +707,7 @@ func (c *Central) releases(w http.ResponseWriter, r *http.Request, s *sess) {
 	} else if sum, n, mt, err := fileSHA(c.MSIPath); err != nil {
 		b += `<div class="note e">` + e(c.MSIPath) + `: ` + e(err) + `</div>`
 	} else {
+		portalSum = sum
 		b += `<label>File</label><span class="mono">` + e(c.MSIPath) + `</span><label>Size</label>` + e(n/1024) + ` KB<label>Changed</label>` + when(&mt) + `<label>SHA-256</label><small class="mono" style="word-break:break-all">` + e(sum) + `</small>`
 	}
 	b += `</div>`
@@ -751,14 +759,7 @@ func (c *Central) releases(w http.ResponseWriter, r *http.Request, s *sess) {
 	if rows != nil {
 		rows.Close()
 	}
-	b += `<div class="card"><h2>ENFORIX versions on active PCs</h2><table><tr><th>Version</th><th>PCs</th></tr>` + counts + `</table></div>
-<div class="card"><h2>Publishing a new version</h2><p class="muted">Updates are signed with the update key, which stays in /root/enforix-keys on the server and is never loaded by this web console. On the server, as an administrator:</p>
-<pre class="mono" style="white-space:pre-wrap;background:#f4f7fa;padding:10px;border-radius:8px">V=0.1.3; MSI=ENFORIX-$V-x64.msi
-sudo install -m 0644 ~/$MSI ` + e(dir) + `/$MSI
-sudo /opt/enforix/bin/enfx-keytool manifest -key /root/enforix-keys/update.key -msi ` + e(dir) + `/$MSI -version $V \
-  -url https://updates.enforix.in/v1/stable/$MSI -notes "What changed" -out /tmp/manifest.json
-sudo install -m 0644 /tmp/manifest.json ` + e(dir) + `/manifest.json
-sudo install -m 0644 ` + e(dir) + `/$MSI /srv/enforix/msi/ENFORIX-current-x64.msi   # new portal downloads</pre><p class="muted">Then reload this page: it checks the signature and the file.</p></div>`
+	b += c.uploadCard(s, portalSum) + `<div class="card"><h2>ENFORIX versions on active PCs</h2><table><tr><th>Version</th><th>PCs</th></tr>` + counts + `</table></div>`
 	c.page(w, s, "Releases & updates", b)
 }
 
@@ -1160,8 +1161,10 @@ func (c *Central) resetStaff(w http.ResponseWriter, r *http.Request, s *sess) {
 // subNext mirrors pkg/licence's allowed subscription transitions for the UI.
 var subNext = map[string][]string{"created": {"payment_pending", "paid", "cancelled"}, "payment_pending": {"paid", "cancelled"}, "paid": {"revoked"}}
 
-func notFound(w http.ResponseWriter) {
-	portal.ErrorPage(w, "ENFORIX Central", 404, "That page or item does not exist.")
+func notFound(w http.ResponseWriter) { errPage(w, 404, "That page or item does not exist.") }
+
+func errPage(w http.ResponseWriter, code int, msg string) {
+	portal.ErrorPage(w, "ENFORIX Central", code, msg)
 }
 
 // badge colours a state: green good, amber attention, red problem, navy info.
