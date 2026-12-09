@@ -98,9 +98,9 @@ func (z *Razorpay) call(ctx context.Context, method, path string, in, out any) e
 // gatewayName marks orders paid through Razorpay; test-mode orders get sandbox invoices.
 func (p *Portal) gatewayName() string {
 	switch {
-	case p.RZP != nil && p.RZP.Test():
+	case p.Rzp() != nil && p.Rzp().Test():
 		return "razorpay_test"
-	case p.RZP != nil:
+	case p.Rzp() != nil:
 		return "razorpay"
 	}
 	return p.gateway()
@@ -116,7 +116,7 @@ func (p *Portal) startPayment(ctx context.Context, u *user, o *order, autopay bo
 			ID       string `json:"id"`
 			ShortURL string `json:"short_url"`
 		}
-		err := p.RZP.call(ctx, "POST", "/v1/payment_links", map[string]any{
+		err := p.Rzp().call(ctx, "POST", "/v1/payment_links", map[string]any{
 			"amount": o.Total, "currency": "INR", "accept_partial": false, "reference_id": o.ID,
 			"description": "ENFORIX order " + o.ID, "customer": map[string]string{"name": u.Name, "email": u.Email},
 			"notify": map[string]bool{"email": true, "sms": false}, "reminder_enable": false,
@@ -146,7 +146,7 @@ func (p *Portal) startPayment(ctx context.Context, u *user, o *order, autopay bo
 		ShortURL string `json:"short_url"`
 		Status   string `json:"status"`
 	}
-	if err := p.RZP.call(ctx, "POST", "/v1/subscriptions", map[string]any{
+	if err := p.Rzp().call(ctx, "POST", "/v1/subscriptions", map[string]any{
 		"plan_id": planID, "total_count": count, "quantity": o.Seats, "customer_notify": 1,
 		"notes": map[string]string{"enfx_order": o.ID, "enfx_customer": u.CustomerID, "enfx_plan": pl.ID, "enfx_cycle": *o.Cycle}}, &sub); err != nil {
 		return "", err
@@ -164,7 +164,7 @@ func (p *Portal) startPayment(ctx context.Context, u *user, o *order, autopay bo
 // (the amount includes GST; Razorpay multiplies it by the number of PCs).
 func (p *Portal) rzpPlan(ctx context.Context, pl *Plan, cycle string) (string, error) {
 	amount := unitWithGST(pl.unit(cycle), p.pricing(ctx).GSTbp)
-	key := fmt.Sprintf("%s:%s:%s:%d", p.RZP.Mode(), pl.ID, cycle, amount)
+	key := fmt.Sprintf("%s:%s:%s:%d", p.Rzp().Mode(), pl.ID, cycle, amount)
 	var id string
 	if p.DB.QueryRow(ctx, `SELECT value->>$1 FROM settings WHERE key='rzp_plans'`, key).Scan(&id) == nil && id != "" {
 		return id, nil
@@ -172,7 +172,7 @@ func (p *Portal) rzpPlan(ctx context.Context, pl *Plan, cycle string) (string, e
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := p.RZP.call(ctx, "POST", "/v1/plans", map[string]any{"period": cycle, "interval": 1,
+	if err := p.Rzp().call(ctx, "POST", "/v1/plans", map[string]any{"period": cycle, "interval": 1,
 		"item": map[string]any{"name": "ENFORIX " + pl.Name + " (per PC, incl. GST)", "amount": amount, "currency": "INR"}}, &out); err != nil {
 		return "", err
 	}
@@ -190,7 +190,7 @@ func (p *Portal) payReturn(w http.ResponseWriter, r *http.Request, u *user) {
 		notFound(w)
 		return
 	}
-	if o.State == "created" && p.RZP != nil && o.GatewayRef != nil && strings.HasPrefix(*o.GatewayRef, "plink_") {
+	if o.State == "created" && p.Rzp() != nil && o.GatewayRef != nil && strings.HasPrefix(*o.GatewayRef, "plink_") {
 		p.confirmLink(r.Context(), o.ID, *o.GatewayRef)
 		o, _ = p.order(r.Context(), o.ID, u.CustomerID)
 	}
@@ -212,7 +212,7 @@ func (p *Portal) confirmLink(ctx context.Context, orderID, linkID string) {
 			Status    string `json:"status"`
 		} `json:"payments"`
 	}
-	if p.RZP.call(ctx, "GET", "/v1/payment_links/"+linkID, nil, &l) != nil || l.Status != "paid" {
+	if p.Rzp().call(ctx, "GET", "/v1/payment_links/"+linkID, nil, &l) != nil || l.Status != "paid" {
 		return
 	}
 	for _, x := range l.Payments {
@@ -276,12 +276,12 @@ type rzpEvent struct {
 }
 
 func (p *Portal) rzpWebhook(w http.ResponseWriter, r *http.Request) {
-	if p.RZP == nil {
+	if p.Rzp() == nil {
 		http.Error(w, "razorpay not configured", http.StatusServiceUnavailable)
 		return
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 256<<10))
-	if !hmac.Equal([]byte(hmacHex([]byte(p.RZP.WebhookSecret), body)), []byte(r.Header.Get("X-Razorpay-Signature"))) {
+	if !hmac.Equal([]byte(hmacHex([]byte(p.Rzp().WebhookSecret), body)), []byte(r.Header.Get("X-Razorpay-Signature"))) {
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 		return
 	}
@@ -402,7 +402,7 @@ func (p *Portal) subscriptionCharge(ctx context.Context, rzpSub, paymentID strin
 
 // CancelAutopay stops a Razorpay subscription at the end of the paid cycle.
 func (p *Portal) CancelAutopay(ctx context.Context, rzpSub, customerID string) error {
-	if p.RZP == nil {
+	if p.Rzp() == nil {
 		return fmt.Errorf("Razorpay is not configured")
 	}
 	var ok bool
@@ -413,7 +413,7 @@ func (p *Portal) CancelAutopay(ctx context.Context, rzpSub, customerID string) e
 	var out struct {
 		Status string `json:"status"`
 	}
-	if err := p.RZP.call(ctx, "POST", "/v1/subscriptions/"+rzpSub+"/cancel", map[string]int{"cancel_at_cycle_end": 1}, &out); err != nil {
+	if err := p.Rzp().call(ctx, "POST", "/v1/subscriptions/"+rzpSub+"/cancel", map[string]int{"cancel_at_cycle_end": 1}, &out); err != nil {
 		return err
 	}
 	st := out.Status
@@ -429,6 +429,6 @@ func (p *Portal) rzpRefund(ctx context.Context, paymentID string) (string, error
 	var out struct {
 		ID string `json:"id"`
 	}
-	err := p.RZP.call(ctx, "POST", "/v1/payments/"+paymentID+"/refund", map[string]any{"speed": "normal"}, &out)
+	err := p.Rzp().call(ctx, "POST", "/v1/payments/"+paymentID+"/refund", map[string]any{"speed": "normal"}, &out)
 	return out.ID, err
 }

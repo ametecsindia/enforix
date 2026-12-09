@@ -41,7 +41,7 @@ func (p *Portal) IssueCreditNote(ctx context.Context, orderID, reason, refundRef
 	var prevRefund *string
 	p.DB.QueryRow(ctx, `SELECT gateway, payment_id, refund_ref FROM orders WHERE id=$1`, orderID).Scan(&gw, &payID, &prevRefund)
 	if strings.HasPrefix(gw, "razorpay") && payID != nil && strings.HasPrefix(*payID, "rzp:") && prevRefund == nil {
-		if p.RZP == nil {
+		if p.Rzp() == nil {
 			return "", fmt.Errorf("this order was paid through Razorpay, but Razorpay is not configured on this server")
 		}
 		rid, err := p.rzpRefund(ctx, strings.TrimPrefix(*payID, "rzp:"))

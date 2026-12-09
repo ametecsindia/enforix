@@ -120,6 +120,11 @@ func main() {
 			p.RZP = z
 			log.Info("Razorpay payments enabled", "mode", z.Mode(), "key_id", z.KeyID)
 		}
+		if err := p.LoadRazorpaySettings(ctx); err != nil {
+			log.Warn("Razorpay keys saved in Central not used", "err", err)
+		} else if z := p.Rzp(); z != nil && !p.RzpFromFile() {
+			log.Info("Razorpay payments enabled (keys from Central)", "mode", z.Mode(), "key_id", z.KeyID)
+		}
 		go p.RunReminders(ctx)
 		ps := &http.Server{Addr: pa, Handler: p.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute}
 		go func() {

@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,7 +39,9 @@ type Portal struct {
 	SupplierGSTIN   string    // Ametecs GSTIN printed on invoices (empty = not configured)
 	DevShowCodes    bool      // show e-mail verification codes on screen (local testing only)
 	SandboxPayments bool      // enable the test checkout (no real money); never on a public production server
-	RZP             *Razorpay // nil = Razorpay not configured (manual payments only)
+	RZP             *Razorpay // keys file (ENFX_RAZORPAY_FILE); overrides the keys saved in Central. Use Rzp().
+	RZPBaseURL      string    // tests: fake Razorpay API for keys saved in Central
+	rzpDB           atomic.Pointer[Razorpay]
 	Now             func() time.Time
 }
 

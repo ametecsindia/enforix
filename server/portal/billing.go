@@ -151,7 +151,7 @@ func (p *Portal) buyWith(w http.ResponseWriter, r *http.Request, u *user, msg st
 		seats = "10"
 	}
 	auto := ""
-	if p.RZP != nil {
+	if p.Rzp() != nil {
 		auto = `<label><input type="checkbox" name="autopay" value="1" checked> Renew automatically every billing cycle (Razorpay subscription; cancel any time in the portal)</label>`
 	}
 	p.page(w, u, "Buy licences", note(msg, true)+`<div class="g">`+cards+`</div>
@@ -258,7 +258,7 @@ func (p *Portal) payPage(w http.ResponseWriter, r *http.Request, u *user) {
 	pay := `<p>Online payment is not enabled on this server yet. Open a <a href="/support">support ticket</a> with order <span class="mono">` + e(o.ID) + `</span> and we will send bank transfer details.</p>`
 	agree := `<label><input type="checkbox" name="agree" value="1" required> I agree to the <a href="` + TermsURL + `" target="_blank" rel="noopener">terms and conditions</a>, the <a href="` + BillingURL + `" target="_blank" rel="noopener">subscription and billing policy</a> and the <a href="` + RefundURL + `" target="_blank" rel="noopener">refund and cancellation policy</a>.</label>`
 	switch {
-	case p.RZP != nil:
+	case p.Rzp() != nil:
 		auto := ""
 		if o.Plan != nil {
 			chk := ""
@@ -268,7 +268,7 @@ func (p *Portal) payPage(w http.ResponseWriter, r *http.Request, u *user) {
 			auto = `<label><input type="checkbox" name="autopay" value="1"` + chk + `> Renew automatically every ` + strings.TrimPrefix(termLabel(*o.Cycle), "1 ") + ` with Razorpay (cancel any time under Orders &amp; invoices)</label>`
 		}
 		test := ""
-		if p.RZP.Test() {
+		if p.Rzp().Test() {
 			test = `<div class="note e"><b>TEST MODE:</b> Razorpay test keys are configured. No real money moves and the invoice is marked "not a tax document".</div>`
 		}
 		pay = test + `<form method="post" action="/pay/` + e(o.ID) + `/razorpay">` + csrf(u) + auto + agree + `<div style="margin-top:12px"><button class="p">Pay ₹` + rupees(o.Total) + ` securely with Razorpay</button></div></form>
@@ -282,7 +282,7 @@ func (p *Portal) payPage(w http.ResponseWriter, r *http.Request, u *user) {
 
 func (p *Portal) payRazorpay(w http.ResponseWriter, r *http.Request, u *user) {
 	o, err := p.order(r.Context(), r.PathValue("id"), u.CustomerID)
-	if err != nil || p.RZP == nil {
+	if err != nil || p.Rzp() == nil {
 		notFound(w)
 		return
 	}

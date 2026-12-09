@@ -17,12 +17,12 @@ func rzpState(p *portal.Portal) string {
 	switch {
 	case p == nil:
 		return `<span class="tag">portal not enabled</span>`
-	case p.RZP == nil:
-		return `<span class="tag warn">not configured (ENFX_RAZORPAY_FILE): manual payments only</span>`
-	case p.RZP.Test():
-		return `<span class="tag warn">TEST mode (` + e(p.RZP.KeyID) + `): no real money</span>`
+	case p.Rzp() == nil:
+		return `<span class="tag warn">not configured: manual payments only (owner: Settings &amp; system → Payments)</span>`
+	case p.Rzp().Test():
+		return `<span class="tag warn">TEST mode (` + e(p.Rzp().KeyID) + `): no real money</span>`
 	}
-	return `<span class="tag ok">LIVE (` + e(p.RZP.KeyID) + `)</span>`
+	return `<span class="tag ok">LIVE (` + e(p.Rzp().KeyID) + `)</span>`
 }
 
 func (c *Central) razorpayCard(ctx context.Context, s *sess) string {
@@ -30,9 +30,7 @@ func (c *Central) razorpayCard(ctx context.Context, s *sess) string {
 		return ""
 	}
 	b := `<div class="card"><h2>Razorpay</h2><p>` + rzpState(c.Portal) + `</p>`
-	if c.Portal.RZP != nil {
-		b += `<p class="muted">Webhook URL to set in the Razorpay Dashboard (Settings → Webhooks): <span class="mono">` + portal.PublicURL + `/webhooks/razorpay</span>, with the same secret as webhook_secret in the keys file. Events: payment_link.paid, subscription.activated, subscription.charged, subscription.halted, subscription.cancelled, subscription.completed, subscription.pending, refund.processed.</p>`
-	}
+	b += `<p class="muted">Keys, webhook address and events: <a href="/settings#payments">Settings &amp; system → Payments</a>.</p>`
 	rows, err := c.DB.Query(ctx, `SELECT r.id, c.id, c.name, r.plan, r.cycle, r.seats, r.status, r.updated_at, coalesce(r.licence_sub_id,'') FROM rzp_subscriptions r JOIN customers c ON c.id=r.customer_id WHERE r.status<>'created' ORDER BY r.updated_at DESC LIMIT 200`)
 	if err != nil {
 		return b + `</div>`
@@ -134,4 +132,95 @@ func (c *Central) savePlans(w http.ResponseWriter, r *http.Request, s *sess) {
 		c.auditAs(r.Context(), s.Email, "settings.plans", "settings", "plans", pl)
 	}
 	c.plansWith(w, r, s, flash(err, "Plans saved. The portal shows the new prices now."))
+}
+
+// ---- Settings → Payments (Razorpay keys) --------------------------------------------
+
+var rzpEvents = []string{"payment_link.paid", "subscription.activated", "subscription.charged", "subscription.pending", "subscription.halted", "subscription.cancelled", "subscription.completed", "refund.processed"}
+
+func (c *Central) paymentsCard(ctx context.Context, s *sess) string {
+	if c.Portal == nil {
+		return ""
+	}
+	p := c.Portal
+	hook := portal.PublicURL + "/webhooks/razorpay"
+	b := `<div class="card" id="payments"><h2>Payments (Razorpay)</h2><p>` + rzpState(p) + `</p>`
+	if p.RzpFromFile() {
+		b += `<div class="note">The keys file on the server (ENFX_RAZORPAY_FILE) is in use and overrides the keys saved here. To manage the keys here instead, remove that line from /etc/enforix/enforix.env and restart the Licence Manager.</div>`
+	}
+	info, saved := p.RazorpaySettings(ctx)
+	if saved {
+		b += `<p class="muted">Saved by ` + e(info.UpdatedBy) + ` on ` + when(&info.UpdatedAt) + `. Key Secret: set, ends in <span class="mono">…` + e(info.SecretLast4) + `</span>. Webhook Secret: set, ends in <span class="mono">…` + e(info.HookLast4) + `</span>.</p>`
+	}
+	if rank[s.Role] >= rank[Owner] {
+		keep := ""
+		if saved {
+			keep = ` placeholder="saved: leave empty to keep"`
+		}
+		req := ` required`
+		if saved {
+			req = ""
+		}
+		b += `<form method="post" action="/settings/razorpay" autocomplete="off">` + csrf(s) + `
+<label>Key ID (rzp_test_… for testing, rzp_live_… for real payments)</label><input name="key_id" value="` + e(info.KeyID) + `" required pattern="rzp_(test|live)_[A-Za-z0-9]{6,40}" style="width:100%" autocomplete="off">
+<label>Key Secret</label><input name="key_secret" type="password" autocomplete="new-password" style="width:100%"` + keep + req + `>
+<label>Webhook Secret (the secret you typed when adding the webhook in Razorpay)</label><input name="webhook_secret" type="password" autocomplete="new-password" style="width:100%"` + keep + req + `>
+<p class="muted">Secrets are stored encrypted and are never shown again. Changes apply at once, no restart.</p>
+<div class="row" style="margin-top:8px"><button class="p">Save keys</button></div></form>`
+		if p.Rzp() != nil {
+			b += `<form class="i" method="post" action="/settings/razorpay/test">` + csrf(s) + `<button>Test connection</button></form> `
+		}
+		if saved {
+			b += `<form class="i" method="post" action="/settings/razorpay/remove">` + csrf(s) + `<button class="d">Remove saved keys</button></form>`
+		}
+	} else {
+		b += `<p class="muted">Only an owner can change the Razorpay keys.</p>`
+	}
+	ev := ""
+	for _, x := range rzpEvents {
+		ev += `<li class="mono">` + x + `</li>`
+	}
+	b += `<h2 style="margin-top:14px">Webhook (Razorpay Dashboard → Account &amp; Settings → Webhooks)</h2>
+<p>URL: <span class="mono">` + e(hook) + `</span> <button type="button" data-copy="` + e(hook) + `">Copy</button></p>
+<p>Secret: the same text as the Webhook Secret above. Active events <button type="button" data-copy="` + e(strings.Join(rzpEvents, ", ")) + `">Copy list</button></p><ul>` + ev + `</ul>
+<p class="muted">Also turn on Subscriptions in your Razorpay account for automatic renewals.</p></div>`
+	return b
+}
+
+func (c *Central) saveRazorpay(w http.ResponseWriter, r *http.Request, s *sess) {
+	if c.Portal == nil {
+		notFound(w)
+		return
+	}
+	ks, hs := r.FormValue("key_secret"), r.FormValue("webhook_secret")
+	err := c.Portal.SaveRazorpaySettings(r.Context(), r.FormValue("key_id"), ks, hs, s.Email)
+	msg := "Razorpay keys saved and in use now. Use Test connection to check them."
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "settings.razorpay", "settings", "razorpay", map[string]any{"key_id": strings.TrimSpace(r.FormValue("key_id")), "key_secret_changed": ks != "", "webhook_secret_changed": hs != ""})
+		if c.Portal.RzpFromFile() {
+			msg = "Keys saved, but the keys file on the server still overrides them (see the note)."
+		}
+	}
+	c.settingsDone(w, r, s, err, msg)
+}
+
+func (c *Central) testRazorpay(w http.ResponseWriter, r *http.Request, s *sess) {
+	z := c.Portal.Rzp()
+	if z == nil {
+		c.settingsDone(w, r, s, fmt.Errorf("Razorpay is not configured"), "")
+		return
+	}
+	err := z.Ping(r.Context())
+	if err != nil {
+		err = fmt.Errorf("Razorpay refused these keys or could not be reached: %v", err)
+	}
+	c.settingsDone(w, r, s, err, "Connection OK: Razorpay accepted the "+z.Mode()+" keys ("+z.KeyID+").")
+}
+
+func (c *Central) removeRazorpay(w http.ResponseWriter, r *http.Request, s *sess) {
+	err := c.Portal.ClearRazorpaySettings(r.Context())
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "settings.razorpay_removed", "settings", "razorpay", nil)
+	}
+	c.settingsDone(w, r, s, err, "Saved Razorpay keys removed. Customers now see manual payment unless the server keys file is set.")
 }

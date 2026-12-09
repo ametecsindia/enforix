@@ -49,7 +49,12 @@ document.querySelectorAll('input[type=password]').forEach(function(i){
   else if(first&&v.length&&v!==first.value)m='The passwords do not match yet.';
   h.textContent=m;i.setCustomValidity(m);}
  i.addEventListener('input',check);if(first)first.addEventListener('input',check);
-});})();`
+});
+document.querySelectorAll('button[data-copy]').forEach(function(b){b.addEventListener('click',function(){
+ var t=b.getAttribute('data-copy'),l=b.textContent;
+ (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied';},function(){b.textContent='Select and copy';}).then(function(){setTimeout(function(){b.textContent=l;},1500);});
+});});
+})();`
 
 // ServePasswordJS serves PasswordJS.
 func ServePasswordJS(w http.ResponseWriter, r *http.Request) {

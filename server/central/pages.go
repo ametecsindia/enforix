@@ -371,7 +371,7 @@ func (c *Central) settingsWith(w http.ResponseWriter, r *http.Request, s *sess, 
 <label>User name</label><input name="username" value="` + e(m.Username) + `" style="width:100%"` + dis + `><label>From address</label><input name="from" value="` + e(m.From) + `" style="width:100%"` + dis + `>
 <label>From name</label><input name="from_name" value="` + e(m.FromName) + `" style="width:100%"` + dis + `>
 <label>Password</label>` + pw + `<p class="muted">The SMTP password (Google Workspace app password) is never stored in the database or shown here. Put it in the file named by ENFX_SMTP_PASSWORD_FILE on the server and restart the Licence Manager.</p>
-<div style="margin-top:12px"><button class="p"` + dis + `>Save e-mail settings</button></div></form></div></div>` + c.settingsExtras(r.Context(), s)
+<div style="margin-top:12px"><button class="p"` + dis + `>Save e-mail settings</button></div></form></div></div>` + c.paymentsCard(r.Context(), s) + c.settingsExtras(r.Context(), s)
 	c.page(w, s, "Settings & system", body)
 }
 

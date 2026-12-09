@@ -219,6 +219,52 @@ func TestCentralAdminPages(t *testing.T) {
 		t.Fatal("plans not saved", pl[1])
 	}
 
+	// Settings → Payments: owner saves Razorpay keys (encrypted), live at once, test connection, keep-blank, remove
+	rzp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, pw, _ := r.BasicAuth(); u != "rzp_test_abcdef1" || pw != "keysecret-123" {
+			w.WriteHeader(401)
+			w.Write([]byte(`{"error":{"description":"Authentication failed"}}`))
+			return
+		}
+		w.Write([]byte(`{"items":[]}`))
+	}))
+	defer rzp.Close()
+	p.RZPBaseURL = rzp.URL
+	must("/settings", nil, "/webhooks/razorpay")
+	must("/settings/razorpay", url.Values{"key_id": {"pk_live_x"}, "key_secret": {"keysecret-123"}, "webhook_secret": {"hooksecret-1"}}, "rzp_test_")
+	must("/settings/razorpay", url.Values{"key_id": {"rzp_test_abcdef1"}, "key_secret": {"keysecret-123"}, "webhook_secret": {"hooksecret-1"}}, "in use now")
+	if z := p.Rzp(); z == nil || z.KeySecret != "keysecret-123" || z.WebhookSecret != "hooksecret-1" {
+		t.Fatal("saved keys not live", z)
+	}
+	var stored string
+	db.QueryRow(ctx, `SELECT value::text FROM settings WHERE key='razorpay'`).Scan(&stored)
+	if strings.Contains(stored, "keysecret") || strings.Contains(stored, "hooksecret") {
+		t.Fatal("secret stored in plain text:", stored)
+	}
+	if b := must("/settings", nil, "ends in"); strings.Contains(b, "keysecret") {
+		t.Fatal("secret shown back")
+	}
+	must("/settings/razorpay/test", url.Values{}, "Connection OK")
+	must("/settings/razorpay", url.Values{"key_id": {"rzp_test_abcdef1"}, "webhook_secret": {"hooksecret-2"}}, "in use now") // key secret kept
+	if z := p.Rzp(); z.KeySecret != "keysecret-123" || z.WebhookSecret != "hooksecret-2" {
+		t.Fatal("blank secret not kept")
+	}
+	must("/settings/razorpay", url.Values{"key_id": {"rzp_live_zzzzzz1"}}, "needs its Key Secret")
+	must("/settings/razorpay", url.Values{"key_id": {"rzp_test_abcdef1"}, "key_secret": {"wrongsecret-9"}}, "in use now")
+	must("/settings/razorpay/test", url.Values{}, "refused these keys")
+	must("/audit?q=settings.razorpay", nil, "key_secret_changed")
+	p2 := &portal.Portal{DB: db, AdminToken: tok} // restart: keys load from the database
+	if p2.LoadRazorpaySettings(ctx) != nil || p2.Rzp() == nil || p2.Rzp().KeySecret != "wrongsecret-9" {
+		t.Fatal("keys not loaded after restart")
+	}
+	if (&portal.Portal{DB: db, AdminToken: strings.Repeat("z", 40)}).LoadRazorpaySettings(ctx) == nil {
+		t.Fatal("keys opened with a different admin token")
+	}
+	must("/settings/razorpay/remove", url.Values{}, "removed")
+	if p.Rzp() != nil {
+		t.Fatal("keys still live after remove")
+	}
+
 	// a manifest signed with any key other than the production update key is flagged
 	env, _ := sign.SignJSON(sign.TypeUpdateManifest, update.Manifest{Product: "enforix", Version: "9.9.9", File: "x.msi", SHA256: strings.Repeat("0", 64), Size: 1}, priv, false)
 	raw, _ := json.Marshal(env)
@@ -297,6 +343,9 @@ func TestCentralAdminPages(t *testing.T) {
 		t.Fatal("support recorded a payment")
 	}
 	sdo("/releases", nil)
+	if _, b := sdo("/settings/razorpay", url.Values{"key_id": {"rzp_test_abcdef1"}, "key_secret": {"keysecret-123"}, "webhook_secret": {"hooksecret-1"}}); !strings.Contains(b, "cannot open") {
+		t.Fatal("support saved Razorpay keys")
+	}
 	if b := upload("support@ametecsindia.com", "0.1.5", "a.msi", msi); !strings.Contains(b, "cannot open") {
 		t.Fatal("support uploaded an installer")
 	}
