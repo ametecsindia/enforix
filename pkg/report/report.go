@@ -5,6 +5,10 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"image"
+	"image/color"
+	_ "image/jpeg"
+	"image/png"
 	"io"
 	"strings"
 	"time"
@@ -35,34 +39,88 @@ type Doc struct {
 	tr  func(string) string
 }
 
-// NewDoc starts an A4 document with the ENFORIX header and footer.
-func NewDoc(title, subtitle string) *Doc {
+// NewDoc starts an A4 document branded as ENFORIX (Ametecs' own documents,
+// e.g. invoices).
+func NewDoc(title, subtitle string) *Doc { return newDoc(title, subtitle, "", nil) }
+
+// NewClientDoc starts a report branded for the customer: their logo (if set)
+// and company name in the header, "Powered by ENFORIX by AMETECS" in the footer.
+func NewClientDoc(title, org string, logo []byte) *Doc {
+	if org == "" {
+		org = "Organisation not set"
+	}
+	return newDoc(title, "", org, logo)
+}
+
+func newDoc(title, subtitle, client string, clientLogo []byte) *Doc {
 	p := fpdf.New("P", "mm", "A4", "")
 	d := &Doc{pdf: p, tr: p.UnicodeTranslatorFromDescriptor("")}
 	p.SetMargins(15, 15, 15)
 	p.SetAutoPageBreak(true, 18)
 	p.RegisterImageOptionsReader("logo", fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(brand.Logo))
 	p.RegisterImageOptionsReader("shield", fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(brand.Shield))
+	hasClientLogo := false
+	if len(clientLogo) > 0 {
+		p.RegisterImageOptionsReader("client", fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(clientLogo))
+		hasClientLogo = !p.Err()
+		p.ClearError()
+	}
 	p.SetHeaderFunc(func() {
+		if client == "" { // ENFORIX-branded document
+			if p.PageNo() == 1 {
+				p.ImageOptions("logo", 15, 10, 0, 26, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+				p.SetXY(50, 14)
+				p.SetFont("Helvetica", "B", 17)
+				p.SetTextColor(16, 42, 67)
+				p.CellFormat(145, 8, d.tr(title), "", 2, "R", false, 0, "")
+				p.SetFont("Helvetica", "", 10)
+				p.SetTextColor(90, 100, 110)
+				p.CellFormat(145, 6, d.tr(subtitle), "", 2, "R", false, 0, "")
+				p.SetDrawColor(36, 199, 173)
+				p.SetLineWidth(0.8)
+				p.Line(15, 39, 195, 39)
+				p.SetY(44)
+			} else {
+				p.ImageOptions("shield", 15, 8, 0, 8, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+				p.SetXY(25, 9)
+				p.SetFont("Helvetica", "", 8)
+				p.SetTextColor(90, 100, 110)
+				p.CellFormat(170, 6, d.tr(title), "", 0, "R", false, 0, "")
+				p.SetY(20)
+			}
+			return
+		}
 		if p.PageNo() == 1 {
-			p.ImageOptions("logo", 15, 10, 0, 26, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
-			p.SetXY(50, 14)
-			p.SetFont("Helvetica", "B", 17)
+			// client identity on top, report title under the rule
+			x := 15.0
+			if hasClientLogo { // fit within 70 x 20 mm, keep aspect ratio
+				info := p.GetImageInfo("client")
+				w, h := info.Width(), info.Height()
+				sc := min(70/w, 20/h)
+				p.ImageOptions("client", 15, 10+(20-h*sc)/2, w*sc, h*sc, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+				x = 15 + w*sc + 6
+			}
+			p.SetFont("Helvetica", "B", 14)
+			lines := p.SplitLines([]byte(d.tr(client)), 195-x)
+			p.SetXY(x, 20-float64(len(lines))*3)
 			p.SetTextColor(16, 42, 67)
-			p.CellFormat(145, 8, d.tr(title), "", 2, "R", false, 0, "")
-			p.SetFont("Helvetica", "", 10)
-			p.SetTextColor(90, 100, 110)
-			p.CellFormat(145, 6, d.tr(subtitle), "", 2, "R", false, 0, "")
+			p.MultiCell(195-x, 6, d.tr(client), "", "L", false)
 			p.SetDrawColor(36, 199, 173)
 			p.SetLineWidth(0.8)
-			p.Line(15, 39, 195, 39)
-			p.SetY(44)
+			p.Line(15, 33, 195, 33)
+			p.SetXY(15, 36)
+			p.SetFont("Helvetica", "B", 16)
+			p.SetTextColor(16, 42, 67)
+			p.CellFormat(180, 8, d.tr(title), "", 1, "L", false, 0, "")
+			p.SetY(47)
 		} else {
-			p.ImageOptions("shield", 15, 8, 0, 8, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
-			p.SetXY(25, 9)
+			p.SetXY(15, 9)
+			p.SetFont("Helvetica", "B", 8)
+			p.SetTextColor(16, 42, 67)
+			p.CellFormat(90, 6, d.tr(client), "", 0, "L", false, 0, "")
 			p.SetFont("Helvetica", "", 8)
 			p.SetTextColor(90, 100, 110)
-			p.CellFormat(170, 6, d.tr(title), "", 0, "R", false, 0, "")
+			p.CellFormat(90, 6, d.tr(title), "", 0, "R", false, 0, "")
 			p.SetY(20)
 		}
 	})
@@ -70,8 +128,14 @@ func NewDoc(title, subtitle string) *Doc {
 		p.SetY(-13)
 		p.SetFont("Helvetica", "", 7)
 		p.SetTextColor(120, 130, 140)
-		p.CellFormat(120, 5, d.tr("ENFORIX by AMETECS  |  enforix.in  |  Enforce. Protect. Comply.  |  Not a regulatory certification."), "", 0, "L", false, 0, "")
-		p.CellFormat(60, 5, fmt.Sprintf("Page %d/{nb}", p.PageNo()), "", 0, "R", false, 0, "")
+		if client == "" {
+			p.CellFormat(120, 5, d.tr("ENFORIX by AMETECS  |  enforix.in  |  Enforce. Protect. Comply.  |  Not a regulatory certification."), "", 0, "L", false, 0, "")
+		} else {
+			p.ImageOptions("shield", 15, p.GetY()+0.3, 0, 4.4, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+			p.SetX(20)
+			p.CellFormat(115, 5, d.tr("Powered by ENFORIX by AMETECS  |  enforix.in  |  Not a regulatory certification."), "", 0, "L", false, 0, "")
+		}
+		p.CellFormat(0, 5, fmt.Sprintf("Page %d/{nb}", p.PageNo()), "", 0, "R", false, 0, "")
 	})
 	p.AliasNbPages("")
 	p.AddPage()
@@ -256,7 +320,7 @@ func (d *Doc) Write(w io.Writer) error { return d.pdf.Output(w) }
 // EndpointPDF renders a single endpoint assessment. docHash is the SHA-256
 // of the signed evidence JSON shipped alongside the PDF.
 func EndpointPDF(r *evidence.Report, keyID, docHash string, w io.Writer) error {
-	d := NewDoc(evidence.KindTitle(r.Kind), r.Endpoint.Organisation)
+	d := NewClientDoc(evidence.KindTitle(r.Kind), r.Endpoint.Organisation, r.OrgLogo)
 	e := r.Endpoint
 	d.KV([][2]string{
 		{"Organisation", e.Organisation}, {"Branch", dash(e.Branch)}, {"Asset ID", dash(e.AssetID)}, {"Computer", e.Computer},
@@ -339,11 +403,12 @@ type Installation struct {
 	PolicyName, PolicyMode  string
 	DeviceKeyStore, SetupBy string
 	RecoveryKeyCreated      bool
+	OrgLogo                 []byte // client logo (normalised PNG), optional
 }
 
 func InstallationPDF(in *Installation, w io.Writer) error {
 	e := in.Endpoint
-	d := NewDoc("Installation Certificate", e.Organisation)
+	d := NewClientDoc("Installation Certificate", e.Organisation, in.OrgLogo)
 	d.Para("This certificate records how ENFORIX was installed and configured on this PC. Keep it with your asset records; auditors may ask for it.")
 	d.H("PC details")
 	d.KV(append([][2]string{{"Computer name", e.Computer}, {"Operating system", e.OS}, {"Installation ID", dash(e.InstallID)},
@@ -390,4 +455,54 @@ func policyLine(r *evidence.Report) string {
 		return "No ENFORIX policy applied"
 	}
 	return fmt.Sprintf("%s v%s (%s mode)", r.PolicyName, r.PolicyVersion, r.PolicyMode)
+}
+
+// NormaliseLogo accepts a PNG or JPEG company logo (max 512 KB, 4000 px) and
+// re-encodes it as a plain PNG so every PDF renderer accepts it.
+func NormaliseLogo(b []byte) ([]byte, error) {
+	if len(b) > 512<<10 {
+		return nil, fmt.Errorf("logo is larger than 512 KB")
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("logo must be a PNG or JPEG image")
+	}
+	if cfg.Width > 4000 || cfg.Height > 4000 || cfg.Width < 16 || cfg.Height < 16 {
+		return nil, fmt.Errorf("logo must be between 16 and 4000 pixels on each side")
+	}
+	img, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("logo could not be read: %v", err)
+	}
+	img = shrink(img, 600)
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// shrink box-averages an image so its longer side is at most max pixels
+// (keeps the stored logo small; print needs ~600 px for a 60 mm header).
+func shrink(src image.Image, limit int) image.Image {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	f := (max(w, h) + limit - 1) / limit
+	if f <= 1 {
+		return src
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, w/f, h/f))
+	for y := 0; y < h/f; y++ {
+		for x := 0; x < w/f; x++ {
+			var r, g, bl, a, n uint32
+			for dy := 0; dy < f; dy++ {
+				for dx := 0; dx < f; dx++ {
+					c := color.NRGBAModel.Convert(src.At(b.Min.X+x*f+dx, b.Min.Y+y*f+dy)).(color.NRGBA)
+					r, g, bl, a, n = r+uint32(c.R), g+uint32(c.G), bl+uint32(c.B), a+uint32(c.A), n+1
+				}
+			}
+			dst.SetNRGBA(x, y, color.NRGBA{uint8(r / n), uint8(g / n), uint8(bl / n), uint8(a / n)})
+		}
+	}
+	return dst
 }

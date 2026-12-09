@@ -24,7 +24,7 @@ func (a *Agent) InstallationCertificate(ctx context.Context, c ipc.Caller) (pdf 
 		return nil, nil, err
 	}
 	in := &report.Installation{GeneratedAt: a.now(), Endpoint: r.Endpoint, PolicyName: r.PolicyName, PolicyMode: r.PolicyMode,
-		DeviceKeyStore: map[string]string{"tpm": "TPM (non-exportable)"}[devkey.Kind], SetupBy: c.User}
+		DeviceKeyStore: map[string]string{"tpm": "TPM (non-exportable)"}[devkey.Kind], SetupBy: c.User, OrgLogo: r.OrgLogo}
 	if in.PolicyName == "" {
 		in.PolicyName, in.PolicyMode = "No policy applied yet", "Audit (nothing blocked)"
 	}

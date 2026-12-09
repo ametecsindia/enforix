@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -279,6 +280,12 @@ var baseLimitations = []string{
 	"Controls marked NOT VERIFIED were configured and read back from Windows but not functionally tested; UNSUPPORTED controls are not enforced by this build.",
 }
 
+func (a *Agent) orgLogo() []byte {
+	v, _ := a.Store.Get("org.logo")
+	b, _ := base64.StdEncoding.DecodeString(v)
+	return b
+}
+
 // BuildReport assembles the endpoint assessment from current verified data.
 func (a *Agent) BuildReport(ctx context.Context) (*evidence.Report, error) {
 	now := a.now()
@@ -296,7 +303,7 @@ func (a *Agent) BuildReport(ctx context.Context) (*evidence.Report, error) {
 	}
 	r := &evidence.Report{ReportID: evidence.NewReportID(now, a.EndpointID()), Kind: "endpoint-assessment", GeneratedAt: now,
 		Endpoint:    evidence.Endpoint{EndpointID: a.EndpointID(), InstallID: sign.InstallationID(a.EndpointID()), Organisation: org, Branch: branch, AssetID: asset, Computer: host, OS: osVersion(a), AppVersion: a.cfg.Version, Asset: assetInfo},
-		Limitations: append([]string{}, baseLimitations...)}
+		Limitations: append([]string{}, baseLimitations...), OrgLogo: a.orgLogo()}
 	p, _, err := a.Engine.Current()
 	if err != nil {
 		return nil, err

@@ -49,6 +49,7 @@ type Options struct {
 	Now          time.Time
 	Inventory    []InventoryItem
 	PolicyID     string // expected policy; "" => most common
+	Logo         []byte // client logo for the report; nil => taken from the evidence files
 }
 
 type Endpoint struct {
@@ -75,6 +76,7 @@ type ControlAgg struct {
 
 type Result struct {
 	Organisation string                `json:"organisation"`
+	Logo         []byte                `json:"-"`
 	GeneratedAt  time.Time             `json:"generated_at"`
 	Endpoints    []Endpoint            `json:"endpoints"`
 	Controls     []ControlAgg          `json:"controls"`
@@ -90,7 +92,7 @@ func Consolidate(in []Input, o Options) *Result {
 	if o.MaxAge == 0 {
 		o.MaxAge = 30 * 24 * time.Hour
 	}
-	res := &Result{GeneratedAt: o.Now, States: map[EndpointState]int{}, Organisation: o.Organisation}
+	res := &Result{GeneratedAt: o.Now, States: map[EndpointState]int{}, Organisation: o.Organisation, Logo: o.Logo}
 	type good struct {
 		ep  Endpoint
 		rep evidence.Report
@@ -133,6 +135,9 @@ func Consolidate(in []Input, o Options) *Result {
 			ep.State, ep.Reason = OtherOrg, "evidence belongs to "+org
 			res.Endpoints = append(res.Endpoints, ep)
 			continue
+		}
+		if res.Logo == nil && len(r.OrgLogo) > 0 {
+			res.Logo, _ = report.NormaliseLogo(r.OrgLogo) // re-checked: the file came from a PC
 		}
 		valid = append(valid, good{ep, r})
 	}
@@ -266,7 +271,7 @@ func (r *Result) Total() int {
 }
 
 func (r *Result) PDF(w io.Writer) error {
-	d := report.NewDoc("Organisation Security Assessment", r.Organisation)
+	d := report.NewClientDoc("Organisation Security Assessment", r.Organisation, r.Logo)
 	d.KV([][2]string{{"Organisation", r.Organisation}, {"Generated", report.IST(r.GeneratedAt)}, {"Reference policy", r.PolicyID},
 		{"Endpoints", fmt.Sprintf("%d total: %d compliant, %d need attention, %d stale, %d missing, %d invalid/unlicensed",
 			r.Total(), r.States[Compliant], r.States[NeedsAttention], r.States[Stale], r.States[Missing], r.States[Invalid]+r.States[Unlicensed]+r.States[OtherOrg])}})

@@ -5,10 +5,13 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -147,6 +150,14 @@ func TestEndToEnd(t *testing.T) {
 	if !strings.HasPrefix(string(rf.PDF), "%PDF") || len(rf.Evidence) == 0 {
 		t.Fatal("report not generated")
 	}
+	// client logo: bad files refused, a PNG is stored and carried into the signed evidence
+	if r := call(t, pc1, admin, "org.set_logo", map[string]any{"logo": []byte("not an image")}); r.OK {
+		t.Fatal("non-image logo accepted")
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 1200, 400))
+	var lb bytes.Buffer
+	png.Encode(&lb, img)
+	must(t, call(t, pc1, admin, "org.set_logo", map[string]any{"logo": lb.Bytes()}))
 	// every focused report type renders and is signed
 	for _, k := range evidence.Kinds {
 		var fr agent.ReportFiles
@@ -157,9 +168,17 @@ func TestEndToEnd(t *testing.T) {
 		if k.ID == "device-control" {
 			devRep = fr.Evidence
 		}
+		if !strings.Contains(string(fr.Evidence), "payload") {
+			t.Fatal("no signed payload")
+		}
 		if k.ID == "regulatory-mapping" && !strings.Contains(string(fr.CSV), "Removable media and device control") {
 			t.Fatalf("mapping csv: %s", fr.CSV)
 		}
+	}
+	var lr agent.ReportFiles
+	json.Unmarshal(must(t, call(t, pc1, auditor, "report.generate", nil)), &lr)
+	if c := consolidator.Consolidate([]consolidator.Input{{Name: "l", Data: lr.Evidence}}, consolidator.Options{Issuers: sign.NewKeyring(pub)}); len(c.Logo) == 0 {
+		t.Fatal("client logo not carried in evidence to the Consolidator")
 	}
 	if r := call(t, pc1, auditor, "report.generate", map[string]any{"kind": "bogus"}); r.OK {
 		t.Fatal("unknown report kind accepted")

@@ -105,7 +105,8 @@ type Report struct {
 	LogHeadHash   string             `json:"log_head_hash,omitempty"`
 	LogIntact     bool               `json:"log_intact"`
 	Limitations   []string           `json:"limitations"`
-	Sections      []Section          `json:"sections,omitempty"` // tables for focused reports (events, inventory, mapping)
+	Sections      []Section          `json:"sections,omitempty"`
+	OrgLogo       []byte             `json:"org_logo,omitempty"` // client logo (PNG) for report headers // tables for focused reports (events, inventory, mapping)
 }
 
 // Section is a titled table inside a focused report.

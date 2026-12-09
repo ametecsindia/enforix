@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"enforix.in/enforix/pkg/licence"
 	"enforix.in/enforix/pkg/policy"
 	"enforix.in/enforix/pkg/posture"
+	"enforix.in/enforix/pkg/report"
 	"enforix.in/enforix/pkg/sign"
 )
 
@@ -446,6 +448,28 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			a.Store.Set(k, v)
 		}
 		a.logAdmin(c, "org.updated", "ok", map[string]any{"organisation": x.Organisation, "branch": x.Branch, "asset_id": x.AssetID})
+		return "saved", nil
+	})
+	// Client logo shown on every report header (stored only on this PC).
+	d.Register("org.logo", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.orgLogo(), nil })
+	d.Register("org.set_logo", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct {
+			Logo []byte `json:"logo"` // empty removes the logo
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		if len(x.Logo) == 0 {
+			a.Store.Set("org.logo", "")
+			a.logAdmin(c, "org.logo_removed", "ok", nil)
+			return "removed", nil
+		}
+		png, err := report.NormaliseLogo(x.Logo)
+		if err != nil {
+			return nil, err
+		}
+		a.Store.Set("org.logo", base64.StdEncoding.EncodeToString(png))
+		a.logAdmin(c, "org.logo_set", "ok", map[string]any{"bytes": len(png)})
 		return "saved", nil
 	})
 	d.Register("asset.get", A, func(ipc.Caller, json.RawMessage) (any, error) {

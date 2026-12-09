@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"enforix.in/enforix/pkg/consolidator"
+	"enforix.in/enforix/pkg/report"
 	"enforix.in/enforix/pkg/sign"
 )
 
@@ -26,6 +27,7 @@ func main() {
 	org := flag.String("org", "", "organisation name as licensed (default: from the first valid file)")
 	maxAge := flag.Int("max-age-days", 30, "assessments older than this are STALE")
 	out := flag.String("out", "", "output file prefix (.pdf and .csv); default: enforix-consolidated in the -in folder")
+	logo := flag.String("logo", "", "optional company logo (PNG/JPEG) for the report header; default: from the evidence files")
 	keys := flag.String("issuer-keys", "", "override Ametecs licence public keys (PEM)")
 	flag.Parse()
 	if *out == "" {
@@ -51,6 +53,12 @@ func main() {
 		inputs = append(inputs, consolidator.Input{Name: filepath.Base(f), Data: b})
 	}
 	opt := consolidator.Options{Issuers: sign.NewKeyring(pubs...), Organisation: *org, MaxAge: time.Duration(*maxAge) * 24 * time.Hour}
+	if *logo != "" {
+		b, err := os.ReadFile(*logo)
+		die(err)
+		opt.Logo, err = report.NormaliseLogo(b)
+		die(err)
+	}
 	if *inv != "" {
 		f, err := os.Open(*inv)
 		die(err)
