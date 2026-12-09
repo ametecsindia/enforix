@@ -195,6 +195,15 @@ func (s *Server) rate(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// RateAllow is the shared fixed-window limit for other services on the same
+// database (Central sign-in). key should include the service name.
+func RateAllow(ctx context.Context, db *pgxpool.Pool, key string, n int, window time.Duration) bool {
+	return newLimiter(db, "", n, window).allow(ctx, key)
+}
+
+// ClientIP is the caller's address (X-Real-IP from the local nginx, else the socket).
+func ClientIP(r *http.Request) string { return clientIP(r) }
+
 func clientIP(r *http.Request) string {
 	// behind the reverse proxy, X-Real-IP is set by nginx (trusted hop only)
 	if ip := r.Header.Get("X-Real-IP"); ip != "" {

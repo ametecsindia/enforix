@@ -68,6 +68,18 @@ func TestCentralSignInAndLicences(t *testing.T) {
 			}
 			return res.StatusCode, string(b)
 		}
+		if !strings.HasPrefix(email, "owner@") { // MFA is off by default: straight to the password change
+			do("/login", url.Values{"email": {email}, "password": {pw}, "csrf": {"-"}})
+			if _, b := do("/", nil); !strings.Contains(b, "Choose your own password") {
+				t.Fatal("MFA-off sign-in did not reach the password change")
+			}
+			if _, b := do("/password", url.Values{"old": {pw}, "new1": {"longenoughpass"}, "new2": {"longenoughpass"}}); !strings.Contains(b, "at least three") {
+				t.Fatal("weak password accepted")
+			}
+			do("/password", url.Values{"old": {pw}, "new1": {"Long-enough-pass-1"}, "new2": {"Long-enough-pass-1"}})
+			return cl, do
+		}
+		db.Exec(ctx, `UPDATE staff SET mfa_required=true WHERE email=$1`, email)
 		do("/login", url.Values{"email": {email}, "password": {pw}, "csrf": {"-"}})
 		_, body := do("/mfa", nil)
 		var secret string

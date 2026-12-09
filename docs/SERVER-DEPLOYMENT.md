@@ -51,7 +51,7 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 ```
-4. First Central owner: `sudo -u enforix env ... /opt/enforix/current/licence-manager staff-add -email you@ametecsindia.com -name "Name" -role owner` (prints a one-time password; MFA is enrolled at first sign-in).
+4. First Central owner: `sudo -u enforix env ... /opt/enforix/current/licence-manager staff-add -email you@ametecsindia.com -name "Name" -role owner` (prints a one-time password, changed at first sign-in). MFA is OFF by default; an owner turns it on per account or for everyone under Staff accounts. Sign-in is still protected by account lockout (5 wrong passwords) and a limit of 20 attempts per 15 minutes per IP address.
 5. Reverse proxy (Caddy example):
 ```
 licence.enforix.in {

@@ -382,29 +382,35 @@ func (c *Central) staffPage(w http.ResponseWriter, r *http.Request, s *sess) {
 }
 
 func (c *Central) staffWith(w http.ResponseWriter, r *http.Request, s *sess, flash string) {
-	rows, _ := c.DB.Query(r.Context(), `SELECT id, name, email, role, totp_ok, disabled, created_at FROM staff ORDER BY created_at`)
+	rows, _ := c.DB.Query(r.Context(), `SELECT id, name, email, role, totp_ok, mfa_required, disabled, created_at FROM staff ORDER BY created_at`)
 	body := flash + `<div class="card"><table><tr><th>Name</th><th>E-mail</th><th>Role</th><th>MFA</th><th>Status</th><th></th></tr>`
 	for rows != nil && rows.Next() {
 		var id, n, em, ro string
-		var mfa, dis bool
+		var mfa, req, dis bool
 		var ca time.Time
-		rows.Scan(&id, &n, &em, &ro, &mfa, &dis, &ca)
+		rows.Scan(&id, &n, &em, &ro, &mfa, &req, &dis, &ca)
 		st, act := "active", ""
 		if dis {
 			st = "disabled"
 		} else if id != s.ID {
 			act = `<form class="i" method="post" action="/staff/` + e(id) + `/disable">` + csrf(s) + `<button class="d">Disable</button></form>`
 		}
-		m := "enrolled"
-		if !mfa {
-			m = "pending first sign-in"
+		m, next, label := "off", "on", "Turn on"
+		if req {
+			m, next, label = "on, enrolled", "off", "Turn off"
+			if !mfa {
+				m = "on, set up at next sign-in"
+			}
+		}
+		if !dis {
+			m += ` <form class="i" method="post" action="/staff/` + e(id) + `/mfa">` + csrf(s) + `<input type="hidden" name="mfa" value="` + next + `"><button>` + label + `</button></form>`
 		}
 		body += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + e(ro) + `</td><td>` + m + `</td><td>` + st + `</td><td>` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
 	}
-	body += `</table></div><div class="card"><h2>Add staff member</h2><form method="post" action="/staff">` + csrf(s) + `<div class="g"><div><label>Name</label><input name="name" required style="width:100%"></div><div><label>E-mail</label><input name="email" type="email" required style="width:100%"></div>
+	body += `</table><p class="muted">MFA (a 6-digit code from an authenticator app at sign-in) is off by default. Turning it on asks that person to set up their authenticator app at their next sign-in.</p><form class="i" method="post" action="/staff/mfa-all">` + csrf(s) + `<input type="hidden" name="mfa" value="on"><button>Turn MFA on for everyone</button></form> <form class="i" method="post" action="/staff/mfa-all">` + csrf(s) + `<input type="hidden" name="mfa" value="off"><button>Turn MFA off for everyone</button></form></div><div class="card"><h2>Add staff member</h2><form method="post" action="/staff">` + csrf(s) + `<div class="g"><div><label>Name</label><input name="name" required style="width:100%"></div><div><label>E-mail</label><input name="email" type="email" required style="width:100%"></div>
 <div><label>Role</label><select name="role" style="width:100%"><option value="support">Support (read-only)</option><option value="admin">Admin (customers, licences, settings)</option><option value="owner">Owner (also staff accounts)</option></select></div></div><div style="margin-top:12px"><button class="p">Add and show one-time password</button></div></form></div>`
 	c.page(w, s, "Staff accounts", body)
 }
@@ -417,7 +423,7 @@ func (c *Central) addStaff(w http.ResponseWriter, r *http.Request, s *sess) {
 		return
 	}
 	c.audit(r.Context(), s.Email, "staff.created", email, map[string]string{"role": r.FormValue("role")})
-	c.staffWith(w, r, s, `<div class="note">Account created. Give this one-time password to `+e(email)+` privately (it is not shown again): <b class="mono">`+e(pw)+`</b>. They set their own password and authenticator app at first sign-in.</div>`)
+	c.staffWith(w, r, s, `<div class="note">Account created. Give this one-time password to `+e(email)+` privately (it is not shown again): <b class="mono">`+e(pw)+`</b>. They set their own password at first sign-in. MFA is off for new accounts; turn it on in the table above if needed.</div>`)
 }
 
 func (c *Central) disableStaff(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -428,4 +434,35 @@ func (c *Central) disableStaff(w http.ResponseWriter, r *http.Request, s *sess) 
 		c.audit(r.Context(), s.Email, "staff.disabled", id, nil)
 	}
 	c.staffWith(w, r, s, `<div class="note">Account disabled and signed out.</div>`)
+}
+
+var onOff = map[bool]string{true: "on", false: "off"}
+
+func (c *Central) setStaffMFA(w http.ResponseWriter, r *http.Request, s *sess) {
+	on := r.FormValue("mfa") == "on"
+	id := r.PathValue("id")
+	c.DB.Exec(r.Context(), `UPDATE staff SET mfa_required=$2 WHERE id=$1`, id, on)
+	if on { // that person's open sessions must pass MFA too
+		c.DB.Exec(r.Context(), `DELETE FROM staff_sessions WHERE staff_id=$1 AND token_hash<>$2`, id, hashToken(s.Token))
+	}
+	c.audit(r.Context(), s.Email, "staff.mfa_"+onOff[on], id, nil)
+	msg := "MFA turned off."
+	if on {
+		msg = "MFA turned on. The person sets up their authenticator app at their next sign-in."
+	}
+	c.staffWith(w, r, s, `<div class="note">`+msg+`</div>`)
+}
+
+func (c *Central) setAllMFA(w http.ResponseWriter, r *http.Request, s *sess) {
+	on := r.FormValue("mfa") == "on"
+	c.DB.Exec(r.Context(), `UPDATE staff SET mfa_required=$1`, on)
+	if on {
+		c.DB.Exec(r.Context(), `DELETE FROM staff_sessions WHERE token_hash<>$1`, hashToken(s.Token))
+	}
+	c.audit(r.Context(), s.Email, "staff.mfa_all_"+onOff[on], "", nil)
+	msg := "MFA turned off for every account."
+	if on {
+		msg = "MFA turned on for every account. Each person, you included, sets up an authenticator app at their next sign-in."
+	}
+	c.staffWith(w, r, s, `<div class="note">`+msg+`</div>`)
 }

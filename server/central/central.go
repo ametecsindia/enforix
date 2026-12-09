@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -69,6 +70,8 @@ CREATE TABLE IF NOT EXISTS staff (
   locked_until  timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
+-- MFA is off by default (owner decision 2026-12-09); an owner turns it on per account.
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS mfa_required boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS staff_sessions (
   token_hash  text PRIMARY KEY,
   staff_id    text NOT NULL REFERENCES staff(id),
@@ -224,6 +227,8 @@ func (c *Central) Handler() http.Handler {
 	m.HandleFunc("GET /staff", c.guard(Owner, c.staffPage))
 	m.HandleFunc("POST /staff", c.guard(Owner, c.addStaff))
 	m.HandleFunc("POST /staff/{id}/disable", c.guard(Owner, c.disableStaff))
+	m.HandleFunc("POST /staff/{id}/mfa", c.guard(Owner, c.setStaffMFA))
+	m.HandleFunc("POST /staff/mfa-all", c.guard(Owner, c.setAllMFA))
 	return securityHeaders(m)
 }
 
@@ -245,10 +250,15 @@ func (c *Central) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (c *Central) login(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
+	if !licensing.RateAllow(r.Context(), c.DB, "central-login:"+licensing.ClientIP(r), 20, 15*time.Minute) {
+		c.bare(w, "Sign in", loginForm("Too many sign-in attempts from this network. Wait 15 minutes and try again."))
+		return
+	}
 	var id, hash string
 	var fails int
 	var locked *time.Time
-	err := c.DB.QueryRow(r.Context(), `SELECT id, pw_hash, fails, locked_until FROM staff WHERE email=$1 AND NOT disabled`, email).Scan(&id, &hash, &fails, &locked)
+	var mfaRequired bool
+	err := c.DB.QueryRow(r.Context(), `SELECT id, pw_hash, fails, locked_until, mfa_required FROM staff WHERE email=$1 AND NOT disabled`, email).Scan(&id, &hash, &fails, &locked, &mfaRequired)
 	now := c.now()
 	if err == nil && locked != nil && locked.After(now) {
 		c.bare(w, "Sign in", loginForm(fmt.Sprintf("Too many failed attempts. Try again after %s.", locked.In(ist).Format("15:04 IST"))))
@@ -270,8 +280,14 @@ func (c *Central) login(w http.ResponseWriter, r *http.Request) {
 	}
 	c.DB.Exec(r.Context(), `UPDATE staff SET fails=0, locked_until=NULL WHERE id=$1`, id)
 	tok := randToken(32)
-	c.DB.Exec(r.Context(), `INSERT INTO staff_sessions(token_hash,staff_id,csrf,created_at,seen_at) VALUES($1,$2,$3,$4,$4)`, hashToken(tok), id, randToken(24), now)
+	// Without MFA for this account the session is complete at once.
+	c.DB.Exec(r.Context(), `INSERT INTO staff_sessions(token_hash,staff_id,csrf,mfa,created_at,seen_at) VALUES($1,$2,$3,$4,$5,$5)`, hashToken(tok), id, randToken(24), !mfaRequired, now)
 	c.setCookie(w, tok, int(sessionMax.Seconds()))
+	if !mfaRequired {
+		c.audit(r.Context(), email, "staff.signed_in", id, map[string]string{"mfa": "off"})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/mfa", http.StatusSeeOther)
 }
 
@@ -327,6 +343,10 @@ func (c *Central) password(w http.ResponseWriter, r *http.Request, s *sess) {
 			msg = "The new passwords do not match."
 		case len([]rune(n1)) < minPassword:
 			msg = fmt.Sprintf("Use at least %d characters.", minPassword)
+		case weakPassword(n1, s.Email):
+			msg = "Use a mix of at least three of: capital letters, small letters, numbers and symbols, and do not include your e-mail name."
+		case passwd.Check(hash, n1):
+			msg = "Choose a password different from the current one."
 		default:
 			c.DB.Exec(r.Context(), `UPDATE staff SET pw_hash=$2, must_change=false WHERE id=$1`, s.ID, passwd.Hash(n1))
 			c.DB.Exec(r.Context(), `DELETE FROM staff_sessions WHERE staff_id=$1 AND token_hash<>$2`, s.ID, hashToken(s.Token))
@@ -336,4 +356,23 @@ func (c *Central) password(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 	}
 	c.page(w, s, "Change password", passwordForm(s, msg))
+}
+
+// weakPassword: fewer than 3 character classes, or contains the e-mail name.
+func weakPassword(pw, email string) bool {
+	var up, lo, dg, sy int
+	for _, r := range pw {
+		switch {
+		case unicode.IsUpper(r):
+			up = 1
+		case unicode.IsLower(r):
+			lo = 1
+		case unicode.IsDigit(r):
+			dg = 1
+		default:
+			sy = 1
+		}
+	}
+	name, _, _ := strings.Cut(strings.ToLower(email), "@")
+	return up+lo+dg+sy < 3 || (len(name) >= 3 && strings.Contains(strings.ToLower(pw), name))
 }
