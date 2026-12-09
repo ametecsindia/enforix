@@ -205,6 +205,7 @@ Check 'No leftovers' {
   if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { $left += 'service' }
   foreach ($p in 'C:\Program Files\ENFORIX', 'C:\ProgramData\ENFORIX', 'HKLM:\SOFTWARE\AMETECS\ENFORIX', "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ENFORIX.lnk") { if (Test-Path $p) { $left += $p } }
   if (Get-Process enforix-* -ErrorAction SilentlyContinue) { $left += 'running process' }
+  if (Test-Path "$env:SystemRoot\System32\CiTool.exe") { $lp = & "$env:SystemRoot\System32\CiTool.exe" -lp 2>&1 | Out-String; if ($lp -match 'ENFORIX') { $left += 'ENFORIX App Control policy still active' } }
   reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-after.reg" /y | Out-Null
   $diff = Compare-Object (Get-Content "$Out\policies-before.reg") (Get-Content "$Out\policies-after.reg") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }
   if ($diff) { $left += "HKLM\SOFTWARE\Policies changed: $($diff -join ' ; ')" }
