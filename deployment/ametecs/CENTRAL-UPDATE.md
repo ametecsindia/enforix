@@ -1,4 +1,4 @@
-# Update the Licence Manager to the full Central Admin (build b477d67)
+# Update the Licence Manager to the full Central Admin (build bf53968)
 
 Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched.
 Database changes are additive (new tables and columns, widened checks), so the old binary still runs if you roll back.
@@ -8,12 +8,12 @@ Run as `gulab`:
 ```bash
 # 1. Download the new binary (paste your GitHub token when asked) and check it
 cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=claude/project-thread-ty72z8"; unset T
-echo "a5ca585aaf728972ae99e3185e634917b61ef46663ecf5a0ef8c3ccb6f984041  licence-manager" | sha256sum -c -
+echo "d6437677de4551a463f732ef386bd99cc52170080f924c85422fd6ba94a87918  licence-manager" | sha256sum -c -
 # must print: licence-manager: OK
 
 # 2. Back up the database and keep the current binary
 sudo install -d -m 0700 /var/backups/enforix
-sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-central-b477d67.dump > /dev/null
+sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-central-bf53968.dump > /dev/null
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
 
 # 3. Install and restart only ENFORIX
@@ -24,7 +24,7 @@ sudo journalctl -u enforix-licence -n 5 --no-pager | grep -o '"version":"[^"]*"'
 curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 ```
 
-Expected: `active`, `"version":"b477d67"`, `Central 200`. Then sign in at https://central.enforix.in and open **Settings & system**: every line should be grey except anything you still have to set (for example the supplier GSTIN).
+Expected: `active`, `"version":"bf53968"`, `Central 200`. Then sign in at https://central.enforix.in and open **Settings & system**: every line should be grey except anything you still have to set (for example the supplier GSTIN).
 
 ## Roll back (only if something is wrong)
 
@@ -66,31 +66,17 @@ sudo nginx -t && sudo systemctl reload nginx
 
 Expected: both files `:1`, then `1`, then `syntax is ok` / `test is successful`. If `nginx -t` fails, put the backups back (`~/portal.enforix.in.bak`, `~/central.enforix.in.bak2`) and run `sudo nginx -t` again.
 
-## One-time Razorpay setup (needed from build 1726e9a)
+## Razorpay setup (from build bf53968: in Central, no server file)
 
-Until this is done the portal keeps showing "pay by bank transfer / contact us", and staff can still record offline payments in Central.
+An **owner** enters the keys in Central → **Settings & system → Payments (Razorpay)**: Key ID, Key Secret and Webhook Secret. Secrets are stored encrypted (key derived from /etc/enforix/admin.token) and never shown again; changes apply at once without a restart. **Test connection** checks the keys with Razorpay. The same card shows the webhook URL and the 8 events with Copy buttons.
 
-**a. In the Razorpay Dashboard** (start in *Test mode*, switch to *Live* when ready):
-1. *Account & Settings → API Keys*: generate a key. Note the Key ID (`rzp_test_…` or `rzp_live_…`) and Key Secret.
-2. *Subscriptions*: make sure the product is enabled on the account (needed for auto-renew).
-3. *Account & Settings → Webhooks → Add new webhook*:
-   - URL: `https://portal.enforix.in/webhooks/razorpay`
-   - Secret: make up a long random string, for example from `openssl rand -hex 24`.
-   - Active events: `payment_link.paid`, `subscription.activated`, `subscription.charged`, `subscription.pending`, `subscription.halted`, `subscription.cancelled`, `subscription.completed`, `refund.processed`.
+In the Razorpay Dashboard (start in Test mode): create the API key, turn on Subscriptions, and add the webhook `https://portal.enforix.in/webhooks/razorpay` with a secret you make up (for example `openssl rand -hex 24`) and the 8 events shown in Central.
 
-**b. On the server**, put the keys in a file only root and the ENFORIX service can read. Type the values into the editor yourself; never paste them in chat or Git.
+Optional override: if `ENFX_RAZORPAY_FILE=/etc/enforix/razorpay.json` (root:enforix 0640, `{"key_id","key_secret","webhook_secret"}`) is in /etc/enforix/enforix.env, that file wins over Central and Central says so. To hand control to Central, remove it:
 
 ```bash
-sudo install -m 0640 -o root -g enforix /dev/null /etc/enforix/razorpay.json
-sudo nano /etc/enforix/razorpay.json
-#   {"key_id":"rzp_test_XXXX","key_secret":"XXXX","webhook_secret":"XXXX"}
-sudo ls -l /etc/enforix/razorpay.json          # -rw-r----- root enforix
-sudo grep -q "^ENFX_RAZORPAY_FILE=" /etc/enforix/enforix.env || echo 'ENFX_RAZORPAY_FILE=/etc/enforix/razorpay.json' | sudo tee -a /etc/enforix/enforix.env
+sudo sed -i '/^ENFX_RAZORPAY_FILE=/d' /etc/enforix/enforix.env
+sudo shred -u /etc/enforix/razorpay.json
 sudo systemctl restart enforix-licence
 sleep 3; systemctl is-active enforix-licence
-sudo journalctl -u enforix-licence -n 20 --no-pager | grep -i razorpay
 ```
-
-Expected: `active`, then a log line saying Razorpay is enabled in `test` (or `live`) mode. In Central, **Settings & system** shows "Razorpay payments" and **Orders** shows the mode and the webhook address.
-
-Test-mode payments create SBX- (sandbox) invoices that never use real GST numbers. To go live, replace the three values in the same file with the live key and the live webhook's secret, then `sudo systemctl restart enforix-licence`.

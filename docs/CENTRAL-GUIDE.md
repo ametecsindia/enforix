@@ -18,7 +18,7 @@ https://central.enforix.in, Ametecs staff only. Roles: **support** (read-only), 
 | Releases & updates | The MSI the portal serves and the published update manifest, with signature (key 9a4352d89348ce33) and file checks; ENFORIX versions on active PCs; owner upload of a new MSI (the version inside the MSI must match the version typed) (an upload older than the current portal download is staged but not made the portal download), Delete for installers that are neither the portal download nor the published update (audited as release.deleted); publishing steps (signing stays on the server CLI). |
 | Reports & exports | FY invoice totals, new customers / PCs, trial conversion; CSV downloads (customers, subscriptions, PCs, trials, orders, invoices, tickets, audit). Exports are audited and neutralise spreadsheet formulas. |
 | Audit log | Search by who / action / item, date range, paging. Append-only. |
-| Settings & system | Trial length and PCs, SMTP, **GST rate** (prices are under Plans & pricing), system health (version, signing key, DB, e-mail, GSTIN, sandbox flag, MSI). |
+| Settings & system | **Payments (Razorpay)** (owner only): Key ID, Key Secret, Webhook Secret (stored encrypted, never shown again, live at once), Test connection, webhook URL and events with Copy; a server keys file (ENFX_RAZORPAY_FILE) overrides it. Trial length and PCs, SMTP, **GST rate** (prices are under Plans & pricing), system health (version, signing key, DB, e-mail, GSTIN, sandbox flag, MSI). |
 | Staff accounts | Add, change role (at least one owner stays; not your own), new one-time password, reset authenticator, MFA on/off, disable / enable. |
 
 Every change goes through the Licence Manager or is written to the audit log with the staff member's e-mail.
