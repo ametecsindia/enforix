@@ -25,7 +25,7 @@ tester on a real PC is still needed (docs/windows-test/).
 | R16 | Licence: signed, bound to PC, grace 15 days, expiry reported, no downgrade | pkg/licence, pkg/agent | TestVerifyAndClassify, TestLicenceImportRules | CI (eval licence) |
 | R17 | Licence server: seat limits under concurrency, release/transfer, offline, unpaid | server/licensing | TestConcurrentSeatAllocation, TestLifecycle, TestOfflineAndUnpaid | n/a (server) |
 | R18 | 3-day trial, one per PC (hashed hardware ID) and per customer | server/licensing, pkg/hwid | TestTrial, TestDerive, TestParseSMBIOS | NO |
-| R19 | Licence Manager receives machine details only; employee/asset data stays local | pkg/agent (activation request) | none yet (code review: request struct has no asset fields) | NO |
+| R19 | Licence Manager receives machine details only; employee/asset data stays local | pkg/agent (activation request) | TestActivationRequestHasMachineDetailsOnly | NO |
 | R20 | ENFORIX administrator separate from Windows; others read-only; lockout; recovery key then e-mail code | pkg/agent/admin.go | TestAdminAccount | CI (installer admin, wrong password refused) |
 | R21 | Uninstall only when ENFORIX admin authorises (15 min, single use) or with recovery key | pkg/agent/uninstall.go, MSI EnfxAuthUninstall | TestUninstallAllowed, TestAdminAccount | CI |
 | R22 | Installation certificate PDF, never containing password or recovery key | pkg/agent/certificate.go | by construction: `report.Installation` has no password or recovery-key field (only `RecoveryKeyCreated bool`) | NO |
@@ -35,5 +35,5 @@ tester on a real PC is still needed (docs/windows-test/).
 | R26 | Support diagnostics contain no personal data | pkg/diag, pkg/agent/diagnostics.go | TestScrubAndBundle | CI |
 | R27 | No surveillance features (screenshots, keylogging, webcam, browsing history, etc.) | absence; reviewed in SECURITY-REVIEW.md | code review only | n/a |
 
-Gaps with no automated test yet: R19, MSI custom actions (only Windows can run them), WebView2 host, named-pipe
+Gaps with no automated test yet: MSI custom actions (only Windows can run them), WebView2 host, named-pipe
 caller identification, Windows event log writes. These are covered by the manual Windows checklist.
