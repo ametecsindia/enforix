@@ -319,7 +319,7 @@ PAGES.settings = async () => {
     ${isAdmin() ? '<div class="row" style="margin-top:12px"><button class="p" id="saveorg">Save</button></div>' : ''}<p class="muted">Reports show your logo and company name at the top, with "Powered by ENFORIX" at the bottom.</p><p class="muted">Endpoint identity: <span class="mono">${esc(s.endpoint_id)}</span> · key stored in ${S.status.device_key === "tpm" ? "TPM (non-exportable)" : "Windows DPAPI (software)"}</p></div>
   <div class="card"><h3>ENFORIX administrator</h3>${S.admin.configured ? `<p>Account <b>${esc(S.admin.user)}</b> · recovery e-mail ${esc(S.admin.email)}${S.admin.has_recovery_key ? '' : ' · <span class="tag">no recovery key yet</span>'}</p>` : '<p>No ENFORIX administrator yet. A Windows administrator creates it in the setup wizard.</p>'}
     <ul class="clean"><li><b>ENFORIX administrator:</b> signs in with its own user name and password (separate from Windows) to change policies, exceptions, licence and settings.</li><li><b>Everyone else</b>, including Windows administrators: read-only. Members of the Windows group "ENFORIX Auditors" can also read evidence and reports.</li></ul>
-    ${isAdmin() && S.admin.configured ? '<div class="row"><button id="chpw">Change password</button><button id="chmail">Change recovery e-mail</button><button id="newkey">New recovery key</button><button id="cert">Installation certificate</button></div>'
+    ${isAdmin() && S.admin.configured ? '<div class="row"><button id="chpw">Change password</button><button id="chmail">Change recovery e-mail</button><button id="newkey">New recovery key</button><button id="cert">Installation certificate</button><button id="uninst">Uninstall ENFORIX…</button></div>'
       : S.admin.configured ? '<button class="p" id="signin2">Sign in as ENFORIX administrator</button>' : ''}
     <p class="muted">No universal master password exists. Forgotten password: printable recovery key (offline) first, then a code e-mailed to the recovery address.</p>
     <h3 style="margin-top:18px">Emergency recovery</h3><p>Removes all ENFORIX restrictions immediately (your other policies are untouched) until you resume. Use when a business-critical application is blocked.</p>
@@ -401,6 +401,8 @@ function bind(page) {
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
     const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await fileToB64(lf) }); toast('Saved'); route(); });
+  on('uninst', async () => { if (!confirm('Allow ENFORIX to be uninstalled from this PC for the next 15 minutes?')) return; await api('uninstall.authorize');
+    toast('Uninstall allowed for 15 minutes: open Windows Settings > Apps > ENFORIX > Uninstall'); });
   on('logodel', async () => { await api('org.set_logo', { logo: '' }); toast('Logo removed'); route(); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('signin2', async () => signIn());

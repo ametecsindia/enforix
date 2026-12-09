@@ -27,7 +27,7 @@
     <Property Id="ADMINEMAIL" Secure="yes" />
     <Property Id="ADMINPASSWORD" Secure="yes" />
     <Property Id="ADMINPASSWORD2" Secure="yes" />
-    <Property Id="MsiHiddenProperties" Value="ADMINPASSWORD;ADMINPASSWORD2" />
+    <Property Id="MsiHiddenProperties" Value="ADMINPASSWORD;ADMINPASSWORD2;UNINSTALLKEY" />
 
     <Property Id="WINBUILD">
       <RegistrySearch Id="WinBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentBuildNumber" Type="raw" Win64="yes" />
@@ -87,10 +87,14 @@
     <CustomAction Id="EnfxSetup" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="check"
                   ExeCommand="-setup -activation-code &quot;[ACTIVATIONCODE]&quot; -licence-file &quot;[LICENCEFILE]&quot; -msi &quot;[OriginalDatabase]&quot; -admin-user &quot;[ADMINUSER]&quot; -admin-email &quot;[ADMINEMAIL]&quot; -admin-password &quot;[ADMINPASSWORD]&quot;" />
     <!-- Leave enforcement before the service goes away, so uninstalling never leaves a PC locked down. -->
+    <!-- Only the ENFORIX administrator may uninstall: authorised in the app, or UNINSTALLKEY=<recovery key>. -->
+    <CustomAction Id="EnfxAuthUninstall" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="-check-uninstall -recovery-key &quot;[UNINSTALLKEY]&quot;" />
     <CustomAction Id="EnfxTeardown" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand="-teardown -remove-data=[REMOVEDATA]" />
     <CustomAction Id="EnfxLaunch" FileKey="DesktopExe" ExeCommand="" Return="asyncNoWait" Impersonate="yes" />
     <InstallExecuteSequence>
+      <Custom Action="EnfxAuthUninstall" Sequence="1540">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="EnfxTeardown" Sequence="1550">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="EnfxSetup" Sequence="5801">NOT REMOVE="ALL"</Custom>
     </InstallExecuteSequence>

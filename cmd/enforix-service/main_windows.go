@@ -131,8 +131,20 @@ func main() {
 	admUser := flag.String("admin-user", "", "with -setup: ENFORIX administrator user name")
 	admEmail := flag.String("admin-email", "", "with -setup: ENFORIX administrator recovery e-mail")
 	admPass := flag.String("admin-password", "", "with -setup: ENFORIX administrator password (hashed immediately)")
+	checkUninstall := flag.Bool("check-uninstall", false, "installer action: refuse uninstall unless the ENFORIX administrator authorised it")
+	uninstallKey := flag.String("recovery-key", "", "with -check-uninstall: the PC's ENFORIX recovery key")
 	msi := flag.String("msi", "", "with -setup: path of the MSI; a licence file next to it is used at first start")
 	flag.Parse()
+	if *checkUninstall {
+		if err := agent.UninstallAllowed(dataDir(), *uninstallKey, time.Now()); err != nil {
+			if el, e := eventlog.Open(ServiceName); e == nil {
+				el.Warning(20, err.Error())
+			}
+			fmt.Fprintln(os.Stderr, "ENFORIX:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *doSetup || *doTeardown {
 		var err error
 		if *doSetup {

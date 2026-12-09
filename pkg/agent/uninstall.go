@@ -1,0 +1,54 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"time"
+
+	"enforix.in/enforix/pkg/ipc"
+	"enforix.in/enforix/pkg/store"
+)
+
+// Uninstalling is an ENFORIX-administrator action: the administrator
+// authorises it in the app (valid 15 minutes), or the MSI is given the PC's
+// recovery key. A Windows administrator can still stop or delete the files
+// by hand; this gate stops casual removal through Settings > Apps.
+
+const uninstallWindow = 15 * time.Minute
+
+func (a *Agent) registerUninstall(d *ipc.Dispatcher) {
+	d.Register("uninstall.authorize", ipc.RoleAdmin, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		until := a.now().Add(uninstallWindow)
+		a.Store.Set("uninstall.until", until.UTC().Format(time.RFC3339))
+		a.logAdmin(c, "uninstall.authorised", "ok", map[string]any{"until": until})
+		return map[string]any{"until": until}, nil
+	})
+}
+
+// UninstallAllowed runs in the MSI's uninstall custom action (as SYSTEM).
+func UninstallAllowed(dataDir, recoveryKey string, now time.Time) error {
+	st, err := store.Open(filepath.Join(dataDir, "enforix.db"))
+	if err != nil {
+		return nil // no ENFORIX data: nothing to protect
+	}
+	defer st.Close()
+	s, _ := st.Get("admin")
+	var acc AdminAccount
+	if s == "" || json.Unmarshal([]byte(s), &acc) != nil || acc.Hash == "" {
+		return nil // no ENFORIX administrator yet: Windows administrators decide
+	}
+	if v, _ := st.Get("uninstall.until"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil && now.Before(t) {
+			st.Set("uninstall.until", "")
+			st.Append(store.Event{Kind: "admin", Type: "uninstall.started", Actor: "installer", Outcome: "ok", Detail: map[string]any{"by": "administrator authorisation"}})
+			return nil
+		}
+	}
+	if recoveryKey != "" && acc.RecoveryKey != "" && checkSecret(acc.RecoveryKey, normKey(recoveryKey)) {
+		st.Append(store.Event{Kind: "admin", Type: "uninstall.started", Actor: "installer", Outcome: "ok", Detail: map[string]any{"by": "recovery key"}})
+		return nil
+	}
+	st.Append(store.Event{Kind: "security", Type: "uninstall.refused", Actor: "installer", Outcome: "blocked"})
+	return errors.New("uninstall refused: the ENFORIX administrator must authorise it first (ENFORIX > Settings > Uninstall ENFORIX), or pass UNINSTALLKEY=<recovery key> to msiexec")
+}

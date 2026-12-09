@@ -37,6 +37,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
   assess                                   run the Windows security assessment now
   licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
   recovery enter -reason R | exit
+  uninstall-authorize         allow uninstalling ENFORIX for 15 minutes (ENFORIX administrator)
   admin    status | create | password | recovery-key | reset-key | reset-email
            ENFORIX administrator account (separate from Windows accounts)
 `
@@ -125,6 +126,9 @@ func main() {
 		licenceCmd(args)
 	case "admin":
 		adminCmd(arg(args, 0))
+	case "uninstall-authorize":
+		show(do("uninstall.authorize", nil))
+		fmt.Println("Uninstall is allowed for 15 minutes: Windows Settings > Apps > ENFORIX > Uninstall, or msiexec /x.")
 	case "recovery":
 		if arg(args, 0) == "exit" {
 			show(do("recovery.exit", nil))
