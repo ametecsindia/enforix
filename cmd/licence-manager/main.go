@@ -15,6 +15,7 @@
 //	ENFX_PAYMENT_WEBHOOK_SECRET_FILE  HMAC key shared with the payment gateway webhook
 //	ENFX_PAYMENT_SANDBOX   1 = enable the sandbox test checkout (no real money; never on production)
 //	ENFX_SUPPLIER_GSTIN    Ametecs GSTIN printed on invoices
+//	ENFX_UPDATES_DIR       signed update manifest + MSIs (default /srv/enforix/updates/v1/stable), shown in Central
 //	ENFX_PORTAL_DEV        1 = insecure cookies and on-screen verification codes (local testing only)
 //
 // First Central owner:  licence-manager staff-add -email you@ametecsindia.com -name "Your Name" -role owner
@@ -101,21 +102,7 @@ func main() {
 		defer c()
 		hs.Shutdown(sc)
 	}()
-	if ca := os.Getenv("ENFX_CENTRAL_LISTEN"); ca != "" {
-		must(central.Migrate(ctx, db), "migrate central")
-		c := &central.Central{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: os.Getenv("ENFX_CENTRAL_INSECURE") != "1"}
-		cs := &http.Server{Addr: ca, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
-		go func() {
-			<-ctx.Done()
-			cs.Close()
-		}()
-		go func() {
-			log.Info("ENFORIX Central listening", "addr", ca)
-			if err := cs.ListenAndServe(); err != http.ErrServerClosed {
-				must(err, "central")
-			}
-		}()
-	}
+	var p *portal.Portal // Central uses the portal's orders, invoices and tickets
 	if pa := os.Getenv("ENFX_PORTAL_LISTEN"); pa != "" {
 		must(portal.Migrate(ctx, db), "migrate portal")
 		dev := os.Getenv("ENFX_PORTAL_DEV") == "1"
@@ -125,7 +112,7 @@ func main() {
 			must(err, "webhook secret")
 			whs = []byte(strings.TrimSpace(string(b)))
 		}
-		p := &portal.Portal{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: !dev, DevShowCodes: dev,
+		p = &portal.Portal{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: !dev, DevShowCodes: dev,
 			MSIPath: os.Getenv("ENFX_PORTAL_MSI"), WebhookSecret: whs, SandboxPayments: os.Getenv("ENFX_PAYMENT_SANDBOX") == "1", SupplierGSTIN: os.Getenv("ENFX_SUPPLIER_GSTIN")}
 		ps := &http.Server{Addr: pa, Handler: p.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute}
 		go func() {
@@ -136,6 +123,22 @@ func main() {
 			log.Info("ENFORIX Customer Portal listening", "addr", pa, "sandbox_payments", p.SandboxPayments)
 			if err := ps.ListenAndServe(); err != http.ErrServerClosed {
 				must(err, "portal")
+			}
+		}()
+	}
+	if ca := os.Getenv("ENFX_CENTRAL_LISTEN"); ca != "" {
+		must(central.Migrate(ctx, db), "migrate central")
+		c := &central.Central{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: os.Getenv("ENFX_CENTRAL_INSECURE") != "1",
+			Portal: p, Version: Version, KeyID: sign.KeyID(key.Public()), UpdatesDir: os.Getenv("ENFX_UPDATES_DIR"), MSIPath: os.Getenv("ENFX_PORTAL_MSI"), Sandbox: p != nil && p.SandboxPayments}
+		cs := &http.Server{Addr: ca, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+		go func() {
+			<-ctx.Done()
+			cs.Close()
+		}()
+		go func() {
+			log.Info("ENFORIX Central listening", "addr", ca)
+			if err := cs.ListenAndServe(); err != http.ErrServerClosed {
+				must(err, "central")
 			}
 		}()
 	}

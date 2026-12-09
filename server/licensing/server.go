@@ -107,6 +107,11 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/v1/admin/settings/smtp", s.admin(s.handleSMTPSettings))
 	m.HandleFunc("POST /api/v1/admin-reset", s.rate(s.handleAdminReset))
 	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/codes", s.admin(s.handleNewCode))
+	m.HandleFunc("PUT /api/v1/admin/customers/{id}", s.admin(s.handleUpdateCustomer))
+	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/extend", s.admin(s.handleExtendSub))
+	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/seats", s.admin(s.handleSeats))
+	m.HandleFunc("POST /api/v1/admin/activations/{id}/extend", s.admin(s.handleExtendActivation))
+	m.HandleFunc("POST /api/v1/admin/trials/{hwid}/reset", s.admin(s.handleTrialReset))
 	return secureHeaders(m)
 }
 
@@ -254,6 +259,7 @@ func (s *Server) audit(ctx context.Context, tx pgx.Tx, actor, action, entity, id
 
 type subRow struct {
 	ID, CustomerID, CustomerName, State string
+	CustomerStatus                      string
 	Seats, GraceDays                    int
 	TermStart, TermEnd                  time.Time
 	Trial                               bool
@@ -282,9 +288,9 @@ func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validU
 
 func lockSub(ctx context.Context, tx pgx.Tx, id string) (subRow, error) {
 	var r subRow
-	err := tx.QueryRow(ctx, `SELECT s.id, s.customer_id, c.name, s.state, s.seats, s.grace_days, s.term_start, s.term_end, s.trial
+	err := tx.QueryRow(ctx, `SELECT s.id, s.customer_id, c.name, c.status, s.state, s.seats, s.grace_days, s.term_start, s.term_end, s.trial
 		FROM subscriptions s JOIN customers c ON c.id = s.customer_id WHERE s.id=$1 FOR UPDATE OF s`, id).
-		Scan(&r.ID, &r.CustomerID, &r.CustomerName, &r.State, &r.Seats, &r.GraceDays, &r.TermStart, &r.TermEnd, &r.Trial)
+		Scan(&r.ID, &r.CustomerID, &r.CustomerName, &r.CustomerStatus, &r.State, &r.Seats, &r.GraceDays, &r.TermStart, &r.TermEnd, &r.Trial)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, fail(404, "not_found", "subscription not found")
 	}
@@ -345,6 +351,9 @@ func (s *Server) Activate(ctx context.Context, env *sign.Envelope, offline bool)
 	}
 	if sub.State != string(licence.SubPaid) {
 		return nil, fail(402, "not_paid", "subscription is not paid")
+	}
+	if sub.CustomerStatus != "active" {
+		return nil, fail(403, "customer_inactive", "this organisation's account is "+sub.CustomerStatus+"; contact ENFORIX support")
 	}
 	if !s.Now().Before(sub.TermEnd) {
 		return nil, fail(403, "expired", "subscription term has ended; renew to activate new devices")
@@ -549,6 +558,10 @@ func (s *Server) Refresh(ctx context.Context, env *sign.Envelope, offline bool) 
 	}
 	if sub.State == string(licence.SubRevoked) {
 		return nil, fail(410, "revoked", "subscription revoked")
+	}
+	if sub.CustomerStatus != "active" {
+		// ponytail: PC keeps its current signed licence until it expires; it just gets no renewal
+		return nil, fail(403, "customer_inactive", "this organisation's account is "+sub.CustomerStatus+"; contact ENFORIX support")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE activations SET last_refresh_at=now(), last_request_ts=$2, app_version=COALESCE(NULLIF($3,''),app_version) WHERE id=$1`, req.LicenceID, req.CreatedAt, req.AppVersion); err != nil {
 		return nil, err

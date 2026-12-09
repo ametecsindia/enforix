@@ -22,11 +22,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"enforix.in/enforix/pkg/passwd"
 	"enforix.in/enforix/server/licensing"
+	"enforix.in/enforix/server/portal"
 )
 
 const (
@@ -53,6 +53,13 @@ type Central struct {
 	AdminToken string
 	Secure     bool // Secure cookies (true behind HTTPS)
 	Now        func() time.Time
+	// Portal (orders, invoices, tickets) shares the database; nil hides payments.
+	Portal *portal.Portal
+	// For the System and Releases pages.
+	Version, KeyID string
+	UpdatesDir     string // e.g. /srv/enforix/updates/v1/stable (manifest.json + MSIs)
+	MSIPath        string // MSI the portal serves for downloads
+	Sandbox        bool   // ENFX_PAYMENT_SANDBOX is on (warn: never on production)
 }
 
 const schema = `
@@ -197,10 +204,11 @@ func (c *Central) api(r *http.Request, s *sess, method, path string, body any) (
 }
 
 func (c *Central) audit(ctx context.Context, actor, action, id string, detail any) {
-	pgx.BeginFunc(ctx, c.DB, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO audit_log(actor,action,entity,entity_id,detail) VALUES($1,$2,'staff',$3,$4)`, "central:"+actor, action, id, detail)
-		return err
-	})
+	c.auditAs(ctx, actor, action, "staff", id, detail)
+}
+
+func (c *Central) auditAs(ctx context.Context, actor, action, entity, id string, detail any) {
+	c.DB.Exec(ctx, `INSERT INTO audit_log(actor,action,entity,entity_id,detail) VALUES($1,$2,$3,$4,$5)`, "central:"+actor, action, entity, id, detail)
 }
 
 func (c *Central) Handler() http.Handler {
@@ -229,6 +237,7 @@ func (c *Central) Handler() http.Handler {
 	m.HandleFunc("POST /staff/{id}/disable", c.guard(Owner, c.disableStaff))
 	m.HandleFunc("POST /staff/{id}/mfa", c.guard(Owner, c.setStaffMFA))
 	m.HandleFunc("POST /staff/mfa-all", c.guard(Owner, c.setAllMFA))
+	c.routes(m)
 	return securityHeaders(m)
 }
 

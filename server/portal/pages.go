@@ -19,7 +19,6 @@ import (
 	"enforix.in/enforix/pkg/licence"
 	"enforix.in/enforix/pkg/passwd"
 	"enforix.in/enforix/pkg/sign"
-	"enforix.in/enforix/server/central"
 	"enforix.in/enforix/server/licensing"
 )
 
@@ -50,7 +49,7 @@ var nav = [][2]string{{"/", "Overview"}, {"/download", "Download & free trial"},
 
 func (p *Portal) page(w http.ResponseWriter, u *user, title, body string) {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Customer Portal</title><style>` + central.CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX</b><small>Customer Portal</small></div></div>`)
+	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Customer Portal</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX</b><small>Customer Portal</small></div></div>`)
 	for _, n := range nav {
 		b.WriteString(`<a href="` + n[0] + `">` + n[1] + `</a>`)
 	}
@@ -61,7 +60,7 @@ func (p *Portal) page(w http.ResponseWriter, u *user, title, body string) {
 
 func (p *Portal) bare(w http.ResponseWriter, title, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX</title><style>` + central.CSS + `</style><div class="solo" style="max-width:520px"><div class="card"><div class="row" style="margin-bottom:14px"><img src="` + shieldURI + `" style="height:44px" alt=""><div><b style="color:#102A43;font-size:18px">ENFORIX Customer Portal</b><br><small class="muted">Enforce. Protect. Comply.</small></div></div>` + body + `</div>` + footer + `</div></html>`))
+	w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX</title><style>` + CSS + `</style><div class="solo" style="max-width:520px"><div class="card"><div class="row" style="margin-bottom:14px"><img src="` + shieldURI + `" style="height:44px" alt=""><div><b style="color:#102A43;font-size:18px">ENFORIX Customer Portal</b><br><small class="muted">Enforce. Protect. Comply.</small></div></div>` + body + `</div>` + footer + `</div></html>`))
 }
 
 // ---- sign-up / sign-in -------------------------------------------------------
@@ -160,7 +159,7 @@ func (p *Portal) signin(w http.ResponseWriter, r *http.Request) {
 	var id, hash string
 	var fails int
 	var locked *time.Time
-	err := p.DB.QueryRow(r.Context(), `SELECT id, pw_hash, fails, locked_until FROM portal_users WHERE email=$1`, email).Scan(&id, &hash, &fails, &locked)
+	err := p.DB.QueryRow(r.Context(), `SELECT id, pw_hash, fails, locked_until FROM portal_users WHERE email=$1 AND NOT disabled`, email).Scan(&id, &hash, &fails, &locked)
 	if err == nil && locked != nil && locked.After(p.now()) {
 		p.bare(w, "Sign in", signinForm("Too many failed attempts. Try again in a few minutes."))
 		return
@@ -510,3 +509,19 @@ func (p *Portal) replyTicket(w http.ResponseWriter, r *http.Request, u *user) {
 	p.DB.Exec(r.Context(), `UPDATE tickets SET status='open', updated_at=now() WHERE id=$1`, id)
 	http.Redirect(w, r, "/support/"+id, http.StatusSeeOther)
 }
+
+// CSS is the shared ENFORIX console style (Portal and Central).
+const CSS = `*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Segoe UI",Inter,Arial,sans-serif;color:#1f2d3d;background:#f4f7fa}
+a{color:#0f8f7c}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#102A43;color:#cfe0ee;padding:18px 14px}
+aside .b{display:flex;gap:10px;align-items:center;margin-bottom:24px}aside .b img{height:38px;background:#fff;border-radius:8px;padding:3px}
+aside .b b{color:#fff;font-size:17px;display:block}aside .b small{color:#24C7AD}aside a{display:block;color:#cfe0ee;text-decoration:none;padding:7px 10px;border-radius:7px}
+aside a:hover,aside a.on{background:rgba(36,199,173,.16);color:#fff}aside .me{position:absolute;bottom:14px;left:14px;right:14px;font-size:12px;color:#8aa0b6}
+main{margin-left:220px;padding:24px 32px}h1{color:#102A43;font-size:22px;margin:0 0 16px}h2{color:#102A43;font-size:16px;margin:0 0 10px}
+.card{background:#fff;border:1px solid #e3e9ef;border-radius:12px;padding:18px;margin-bottom:16px}.g{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.kpi b{display:block;font-size:26px;color:#102A43}.kpi span{color:#6b7c8f}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #eef2f6;vertical-align:top}
+th{color:#6b7c8f;font-weight:600;font-size:12px;text-transform:uppercase}input,select{padding:7px 9px;border:1px solid #cfd9e2;border-radius:7px;font:inherit}
+button{padding:7px 14px;border-radius:7px;border:1px solid #cfd9e2;background:#fff;font:inherit;cursor:pointer}button.p{background:#24C7AD;border-color:#24C7AD;color:#06302a;font-weight:600}
+button.d{color:#b91c1c}form.i{display:inline}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}label{display:block;font-size:12px;color:#6b7c8f;margin-top:8px}
+.note{background:#e8f8f5;border-left:4px solid #24C7AD;padding:10px 12px;border-radius:6px;margin-bottom:14px}.note.e{background:#fdecec;border-color:#b91c1c}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;background:#eef2f6;font-size:12px}.mono{font-family:Consolas,monospace}
+.solo{max-width:420px;margin:8vh auto}.solo .card{padding:28px}.muted{color:#6b7c8f}`

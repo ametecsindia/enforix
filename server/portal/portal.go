@@ -106,7 +106,14 @@ CREATE TABLE IF NOT EXISTS ticket_messages (
   author     text NOT NULL,
   body       text NOT NULL CHECK (length(body) BETWEEN 1 AND 10000),
   created_at timestamptz NOT NULL DEFAULT now()
-);`
+);
+-- Central: staff can disable a portal user; orders can be cancelled and paid manually.
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS disabled boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_mode text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS recorded_by text;
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_state_check;
+ALTER TABLE orders ADD CONSTRAINT orders_state_check CHECK (state IN ('created','paid','failed','cancelled'));
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS assigned_to text;`
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	_, err := db.Exec(ctx, schema)
@@ -148,7 +155,7 @@ func (p *Portal) session(r *http.Request) *user {
 	var u user
 	var created, seen time.Time
 	err = p.DB.QueryRow(r.Context(), `SELECT u.id, u.customer_id, u.email, u.name, c.name, u.verified, s.csrf, s.created_at, s.seen_at
-		FROM portal_sessions s JOIN portal_users u ON u.id=s.user_id JOIN customers c ON c.id=u.customer_id WHERE s.token_hash=$1 AND c.status='active'`, hashToken(ck.Value)).
+		FROM portal_sessions s JOIN portal_users u ON u.id=s.user_id JOIN customers c ON c.id=u.customer_id WHERE s.token_hash=$1 AND c.status='active' AND NOT u.disabled`, hashToken(ck.Value)).
 		Scan(&u.ID, &u.CustomerID, &u.Email, &u.Name, &u.Company, &u.Verified, &u.CSRF, &created, &seen)
 	now := p.now()
 	if err != nil || now.Sub(seen) > time.Hour || now.Sub(created) > 24*time.Hour {
@@ -196,7 +203,11 @@ func (p *Portal) api(ctx context.Context, actor, method, path string, body any) 
 	}
 	req := httptest.NewRequest(method, path, bytes.NewReader(b)).WithContext(ctx)
 	req.Header.Set("Authorization", "Bearer "+p.AdminToken)
-	req.Header.Set("X-Enfx-Actor", "portal:"+actor)
+	if staff, ok := strings.CutPrefix(actor, "central:"); ok {
+		req.Header.Set("X-Enfx-Actor", staff) // Central staff recording a payment
+	} else {
+		req.Header.Set("X-Enfx-Actor", "portal:"+actor)
+	}
 	rec := httptest.NewRecorder()
 	p.API.ServeHTTP(rec, req)
 	var out map[string]any

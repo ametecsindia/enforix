@@ -1,0 +1,185 @@
+package central
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"enforix.in/enforix/pkg/sign"
+	"enforix.in/enforix/pkg/update"
+	"enforix.in/enforix/server/licensing"
+	"enforix.in/enforix/server/portal"
+)
+
+func TestCentralAdminPages(t *testing.T) {
+	dsn := os.Getenv("ENFX_TEST_PG")
+	if dsn == "" {
+		t.Skip("ENFX_TEST_PG not set")
+	}
+	ctx := context.Background()
+	db, _ := pgxpool.New(ctx, dsn)
+	defer db.Close()
+	db.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`)
+	licensing.Migrate(ctx, db)
+	Migrate(ctx, db)
+	if err := portal.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	tok := "admintoken-admintoken-admintoken-1"
+	lic := licensing.New(db, priv, tok)
+	p := &portal.Portal{DB: db, Lic: lic, API: lic.Handler(), AdminToken: tok, SupplierGSTIN: "36AAACA1234A1Z5"}
+	dir := t.TempDir()
+	c := &Central{DB: db, Lic: lic, API: lic.Handler(), AdminToken: tok, Portal: p, Version: "test", KeyID: "a1259dcde6d3a61e", UpdatesDir: dir, MSIPath: filepath.Join(dir, "none.msi")}
+	ts := httptest.NewServer(c.Handler())
+	defer ts.Close()
+
+	csrfRe := regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+	signIn := func(email string, role Role) func(path string, form url.Values) (int, string) {
+		pw, _ := AddStaff(ctx, db, email, "X", role)
+		jar, _ := cookiejar.New(nil)
+		cl := &http.Client{Jar: jar}
+		var csrf string
+		do := func(path string, form url.Values) (int, string) {
+			var res *http.Response
+			var err error
+			if form == nil {
+				res, err = cl.Get(ts.URL + path)
+			} else {
+				form.Set("csrf", csrf)
+				res, err = cl.PostForm(ts.URL+path, form)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if m := csrfRe.FindStringSubmatch(string(b)); m != nil {
+				csrf = m[1]
+			}
+			return res.StatusCode, string(b)
+		}
+		do("/login", url.Values{"email": {email}, "password": {pw}})
+		do("/", nil)
+		do("/password", url.Values{"old": {pw}, "new1": {"Long-enough-pass-1"}, "new2": {"Long-enough-pass-1"}})
+		return do
+	}
+	do := signIn("owner@ametecsindia.com", Owner)
+	must := func(path string, form url.Values, want string) string {
+		t.Helper()
+		code, b := do(path, form)
+		if code != 200 || !strings.Contains(b, want) {
+			i := strings.Index(b, "<main>")
+			t.Fatalf("%s: %d, want %q in %s", path, code, want, b[max(i, 0):min(len(b), max(i, 0)+600)])
+		}
+		return b
+	}
+	// every page opens
+	for path, want := range map[string]string{"/": "Orders awaiting payment", "/licences": "Licences", "/pcs": "PCs", "/trials": "Free trials", "/orders": "no online payment gateway",
+		"/tickets": "Support tickets", "/offline": "Release receipt", "/releases": "No update is published", "/reports": "GST invoices this financial year", "/audit": "Audit log",
+		"/settings": "Prices", "/staff": "Add staff member"} {
+		must(path, nil, want)
+	}
+
+	// customer in Telangana -> CGST+SGST order at a negotiated price, manual payment, invoice
+	must("/customers", url.Values{"name": {"=HYPERLINK(\"x\") Bank Ltd"}, "state_code": {"36"}, "email": {"it@bank.example"}}, "Customer")
+	var cid string
+	db.QueryRow(ctx, `SELECT id FROM customers`).Scan(&cid)
+	must("/customers/"+cid+"/orders", url.Values{"seats": {"10"}, "years": {"1"}, "unit": {"1000"}}, "created. Record the payment")
+	var oid string
+	var total int64
+	db.QueryRow(ctx, `SELECT id, total_paise FROM orders`).Scan(&oid, &total)
+	if total != 1180000 { // 10 x ₹1000 + 18% GST
+		t.Fatalf("order total %d", total)
+	}
+	if _, b := do("/orders/"+oid+"/pay", url.Values{"mode": {"neft"}, "reference": {"x"}}); !strings.Contains(b, "reference") {
+		t.Fatal("short payment reference accepted")
+	}
+	must("/orders/"+oid+"/pay", url.Values{"mode": {"neft"}, "reference": {"UTR123456789"}}, "Payment recorded")
+	var subID, invID, invNo string
+	db.QueryRow(ctx, `SELECT subscription_id FROM orders WHERE id=$1`, oid).Scan(&subID)
+	db.QueryRow(ctx, `SELECT id, snapshot->>'number' FROM invoices WHERE order_id=$1 AND NOT sandbox`, oid).Scan(&invID, &invNo)
+	if subID == "" || !strings.HasPrefix(invNo, "ENFX/") {
+		t.Fatalf("paid order: sub %q invoice %q", subID, invNo)
+	}
+	if _, b := do("/orders/"+oid+"/pay", url.Values{"mode": {"neft"}, "reference": {"UTR999999999"}}); !strings.Contains(b, "not awaiting payment") {
+		t.Fatal("order paid twice")
+	}
+	if code, b := do("/invoices/"+invID+"/pdf", nil); code != 200 || !strings.HasPrefix(b, "%PDF") {
+		t.Fatal("invoice PDF")
+	}
+	// a second order is cancelled
+	must("/customers/"+cid+"/orders", url.Values{"seats": {"1"}, "years": {"1"}}, "created")
+	var oid2 string
+	db.QueryRow(ctx, `SELECT id FROM orders WHERE state='created'`).Scan(&oid2)
+	must("/orders/"+oid2+"/cancel", url.Values{}, "Order cancelled")
+
+	// licence actions on the paid subscription
+	must("/subscriptions/"+subID+"/extend", url.Values{"days": {"15"}, "reason": {"late delivery"}, "back": {cid}}, "End date extended")
+	must("/subscriptions/"+subID+"/seats", url.Values{"seats": {"12"}, "reason": {"two more PCs"}, "back": {cid}}, "Number of PCs changed")
+	must("/subscriptions/"+subID+"/code", url.Values{"revoke_old": {"1"}, "sub": {subID}, "back": {cid}}, "ENFX-")
+	must("/customers/"+cid+"/edit", url.Values{"name": {"Bank Ltd"}, "state_code": {"36"}, "status": {"suspended"}}, "reason required")
+	must("/customers/"+cid+"/edit", url.Values{"name": {"Bank Ltd"}, "state_code": {"36"}, "status": {"suspended"}, "reason": {"audit hold"}}, "Customer updated")
+	must("/licences?kind=paid", nil, subID)
+
+	// support ticket from the customer, answered by staff
+	db.Exec(ctx, `INSERT INTO tickets(id,customer_id,subject) VALUES('tkt_1',$1,'Cannot activate')`, cid)
+	db.Exec(ctx, `INSERT INTO ticket_messages(ticket_id,author,body) VALUES('tkt_1','customer:it@bank.example','Error 409')`)
+	must("/tickets", nil, "Cannot activate")
+	must("/tickets/tkt_1", url.Values{"body": {"Release an old PC first."}, "status": {"answered"}, "assign": {"1"}}, "Release an old PC first.")
+	var st, as string
+	db.QueryRow(ctx, `SELECT status, assigned_to FROM tickets WHERE id='tkt_1'`).Scan(&st, &as)
+	if st != "answered" || as != "owner@ametecsindia.com" {
+		t.Fatalf("ticket %s %s", st, as)
+	}
+
+	// CSV export neutralises formulas typed by customers
+	var csv string
+	db.Exec(ctx, `UPDATE customers SET name='=cmd|calc Ltd'`)
+	if _, csv = do("/export/customers", nil); !strings.Contains(csv, "'=cmd|calc Ltd") {
+		t.Fatalf("formula not neutralised: %s", csv)
+	}
+	if _, b := do("/export/nothing", nil); !strings.Contains(b, "404") {
+		t.Fatal("unknown export")
+	}
+	must("/audit?q=order.payment_recorded", nil, oid)
+
+	// pricing validation and save
+	must("/settings/pricing", url.Values{"price": {"0"}, "gst": {"18"}, "supplier_state": {"36"}}, "between ₹1")
+	must("/settings/pricing", url.Values{"price": {"1200"}, "gst": {"18"}, "supplier_state": {"36"}}, "Prices saved")
+
+	// a manifest signed with any key other than the production update key is flagged
+	env, _ := sign.SignJSON(sign.TypeUpdateManifest, update.Manifest{Product: "enforix", Version: "9.9.9", File: "x.msi", SHA256: strings.Repeat("0", 64), Size: 1}, priv, false)
+	raw, _ := json.Marshal(env)
+	os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o644)
+	must("/releases", nil, "NOT accepted by ENFORIX PCs")
+
+	// staff: last owner stays, roles change, support is read-only for new pages
+	sdo := signIn("support@ametecsindia.com", Support)
+	var ownerID, supID string
+	db.QueryRow(ctx, `SELECT id FROM staff WHERE email='owner@ametecsindia.com'`).Scan(&ownerID)
+	db.QueryRow(ctx, `SELECT id FROM staff WHERE email='support@ametecsindia.com'`).Scan(&supID)
+	must("/staff/"+ownerID+"/role", url.Values{"role": {"admin"}}, "your own role")
+	if _, b := sdo("/orders/"+oid2+"/pay", url.Values{"mode": {"neft"}, "reference": {"UTR1"}}); !strings.Contains(b, "cannot open") {
+		t.Fatal("support recorded a payment")
+	}
+	if _, b := sdo("/export/audit", nil); !strings.Contains(b, "cannot open") {
+		t.Fatal("support exported data")
+	}
+	must("/staff", nil, "Reset authenticator")
+	must("/staff/"+supID+"/role", url.Values{"role": {"admin"}}, "Role changed")
+	must("/staff/"+supID+"/reset", url.Values{"what": {"password"}}, "New one-time password")
+}

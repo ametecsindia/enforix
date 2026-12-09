@@ -98,6 +98,15 @@ func (p *Portal) buyWith(w http.ResponseWriter, r *http.Request, u *user, msg st
 <p class="muted">The GST split (CGST+SGST or IGST) follows the state code on your account.</p></div></div>`)
 }
 
+// gateway names who takes the money: the sandbox checkout, or Ametecs
+// staff recording a bank transfer in Central (no live gateway yet).
+func (p *Portal) gateway() string {
+	if p.SandboxPayments {
+		return "sandbox"
+	}
+	return "manual"
+}
+
 func (p *Portal) buy(w http.ResponseWriter, r *http.Request, u *user) {
 	seats, _ := strconv.Atoi(r.FormValue("seats"))
 	years, _ := strconv.Atoi(r.FormValue("years"))
@@ -108,7 +117,7 @@ func (p *Portal) buy(w http.ResponseWriter, r *http.Request, u *user) {
 	q := calcQuote(p.pricing(r.Context()), p.buyerState(r.Context(), u.CustomerID), seats, years)
 	id := "ord_" + randToken(9)
 	_, err := p.DB.Exec(r.Context(), `INSERT INTO orders(id,customer_id,seats,years,taxable_paise,cgst_paise,sgst_paise,igst_paise,total_paise,state,gateway)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'created','sandbox')`, id, u.CustomerID, seats, years, q.Taxable, q.CGST, q.SGST, q.IGST, q.Total)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'created',$10)`, id, u.CustomerID, seats, years, q.Taxable, q.CGST, q.SGST, q.IGST, q.Total, p.gateway())
 	if err != nil {
 		p.buyWith(w, r, u, "Could not create the order.")
 		return
@@ -215,11 +224,10 @@ func (p *Portal) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var cid, gw, state string
+	var state string
 	var total int64
-	var seats, years int
 	var prevPay *string
-	if p.DB.QueryRow(ctx, `SELECT customer_id,gateway,state,total_paise,seats,years,payment_id FROM orders WHERE id=$1`, ev.OrderID).Scan(&cid, &gw, &state, &total, &seats, &years, &prevPay) != nil {
+	if p.DB.QueryRow(ctx, `SELECT state,total_paise,payment_id FROM orders WHERE id=$1`, ev.OrderID).Scan(&state, &total, &prevPay) != nil {
 		http.Error(w, "unknown order", 404)
 		return
 	}
@@ -240,29 +248,96 @@ func (p *Portal) webhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "amount mismatch", 400)
 		return
 	}
-	// claim the order first so two deliveries cannot both create subscriptions
-	tag, err := p.DB.Exec(ctx, `UPDATE orders SET state='paid', payment_id=$2, paid_at=$3 WHERE id=$1 AND state IN ('created','failed')`, ev.OrderID, ev.PaymentID, p.now())
-	if err != nil || tag.RowsAffected() != 1 {
-		http.Error(w, "order changed; retry", 409)
-		return
-	}
-	approved := "payment:" + ev.PaymentID
-	snap, _ := json.Marshal(map[string]any{"order_id": ev.OrderID, "total_paise": total, "gateway": gw})
-	out, err := p.api(ctx, "webhook", "POST", "/api/v1/admin/subscriptions", map[string]any{
-		"customer_id": cid, "seats": seats, "years": years, "state": "paid", "approved_by": approved, "price_snapshot": json.RawMessage(snap)})
-	if err != nil {
-		p.DB.Exec(ctx, `UPDATE orders SET state='created', payment_id=NULL, paid_at=NULL WHERE id=$1`, ev.OrderID)
-		http.Error(w, "fulfilment failed: "+err.Error(), 500) // gateway retries
-		return
-	}
-	sub := fmt.Sprint(out["id"])
-	p.DB.Exec(ctx, `UPDATE orders SET subscription_id=$2 WHERE id=$1`, ev.OrderID, sub)
-	if err := p.issueInvoice(ctx, ev.OrderID, gw == "sandbox"); err != nil {
-		http.Error(w, "invoice failed: "+err.Error(), 500)
+	if code, err := p.fulfil(ctx, ev.OrderID, ev.PaymentID, "payment:"+ev.PaymentID, "webhook", ""); err != nil {
+		http.Error(w, err.Error(), code) // gateway retries
 		return
 	}
 	w.Write([]byte("ok"))
 }
+
+// fulfil marks an unpaid order paid, creates its paid subscription through
+// the Licence Manager API and issues the invoice. The order is claimed first
+// so two deliveries cannot both create subscriptions.
+func (p *Portal) fulfil(ctx context.Context, orderID, paymentID, approvedBy, actor, mode string) (int, error) {
+	tag, err := p.DB.Exec(ctx, `UPDATE orders SET state='paid', payment_id=$2, paid_at=$3, payment_mode=NULLIF($4,''), recorded_by=$5 WHERE id=$1 AND state IN ('created','failed')`, orderID, paymentID, p.now(), mode, actor)
+	if err != nil || tag.RowsAffected() != 1 {
+		if err != nil && strings.Contains(err.Error(), "payment_id") {
+			return 409, fmt.Errorf("that payment reference is already recorded on another order")
+		}
+		return 409, fmt.Errorf("order changed or is not awaiting payment; reload and retry")
+	}
+	var cid, gw string
+	var seats, years int
+	var total int64
+	p.DB.QueryRow(ctx, `SELECT customer_id,gateway,seats,years,total_paise FROM orders WHERE id=$1`, orderID).Scan(&cid, &gw, &seats, &years, &total)
+	snap, _ := json.Marshal(map[string]any{"order_id": orderID, "total_paise": total, "gateway": gw})
+	out, err := p.api(ctx, actor, "POST", "/api/v1/admin/subscriptions", map[string]any{
+		"customer_id": cid, "seats": seats, "years": years, "state": "paid", "approved_by": approvedBy, "price_snapshot": json.RawMessage(snap)})
+	if err != nil {
+		p.DB.Exec(ctx, `UPDATE orders SET state='created', payment_id=NULL, paid_at=NULL, payment_mode=NULL, recorded_by=NULL WHERE id=$1`, orderID)
+		return 500, fmt.Errorf("fulfilment failed: %v", err)
+	}
+	p.DB.Exec(ctx, `UPDATE orders SET subscription_id=$2 WHERE id=$1`, orderID, fmt.Sprint(out["id"]))
+	if err := p.issueInvoice(ctx, orderID, gw == "sandbox"); err != nil {
+		return 500, fmt.Errorf("invoice failed: %v", err)
+	}
+	return 200, nil
+}
+
+// RecordPayment is Central's manual payment entry (bank transfer, cheque,
+// UPI outside a gateway): same path as a verified gateway payment.
+func (p *Portal) RecordPayment(ctx context.Context, orderID, reference, mode, staffEmail string) error {
+	reference = strings.TrimSpace(reference)
+	if len(reference) < 3 || len(reference) > 100 {
+		return fmt.Errorf("enter the bank / UTR / cheque reference (3-100 characters)")
+	}
+	_, err := p.fulfil(ctx, orderID, "manual:"+reference, "staff:"+staffEmail+" ("+mode+" "+reference+")", "central:"+staffEmail, mode)
+	return err
+}
+
+// CreateOrder makes an order on a customer's behalf (offline sale). unit is
+// the price per PC per year in paise; 0 uses the list price.
+func (p *Portal) CreateOrder(ctx context.Context, customerID string, seats, years int, unit int64) (string, error) {
+	if seats < 1 || seats > 100000 || years < 1 || years > 3 {
+		return "", fmt.Errorf("choose 1-100000 PCs and a 1-3 year term")
+	}
+	pr := p.pricing(ctx)
+	if unit > 0 {
+		pr.PricePerPCPaise = unit
+	}
+	q := calcQuote(pr, p.buyerState(ctx, customerID), seats, years)
+	id := "ord_" + randToken(9)
+	_, err := p.DB.Exec(ctx, `INSERT INTO orders(id,customer_id,seats,years,taxable_paise,cgst_paise,sgst_paise,igst_paise,total_paise,state,gateway)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'created','manual')`, id, customerID, seats, years, q.Taxable, q.CGST, q.SGST, q.IGST, q.Total)
+	return id, err
+}
+
+// CancelOrder withdraws an unpaid order.
+func (p *Portal) CancelOrder(ctx context.Context, orderID string) error {
+	tag, err := p.DB.Exec(ctx, `UPDATE orders SET state='cancelled' WHERE id=$1 AND state IN ('created','failed')`, orderID)
+	if err == nil && tag.RowsAffected() != 1 {
+		err = fmt.Errorf("only unpaid orders can be cancelled")
+	}
+	return err
+}
+
+// InvoiceFile renders any invoice for staff (no tenant filter: Central only).
+func (p *Portal) InvoiceFile(ctx context.Context, id string) (name string, pdf []byte, err error) {
+	var raw []byte
+	var at time.Time
+	var sbx bool
+	if err = p.DB.QueryRow(ctx, `SELECT snapshot, issued_at, sandbox FROM invoices WHERE id=$1`, id).Scan(&raw, &at, &sbx); err != nil {
+		return
+	}
+	var s invSnap
+	json.Unmarshal(raw, &s)
+	var buf bytes.Buffer
+	err = InvoicePDF(&s, at, sbx, &buf)
+	return strings.ReplaceAll(s.Number, "/", "-") + ".pdf", buf.Bytes(), err
+}
+
+// Rupees formats paise as Indian-grouped rupees (shared with Central).
+func Rupees(paise int64) string { return rupees(paise) }
 
 func fiscalYear(t time.Time) string {
 	t = t.In(ist)

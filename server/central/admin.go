@@ -1,0 +1,989 @@
+package central
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/csv"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"enforix.in/enforix/pkg/licence"
+	"enforix.in/enforix/pkg/passwd"
+	"enforix.in/enforix/pkg/sign"
+	"enforix.in/enforix/pkg/update"
+	"enforix.in/enforix/server/portal"
+)
+
+// Central part 2: licences, PCs, trials, orders and invoices, support
+// tickets, offline activation, releases, reports, audit search, staff
+// management and system health.
+
+func (c *Central) routes(m *http.ServeMux) {
+	m.HandleFunc("POST /customers/{id}/edit", c.guard(Admin, c.editCustomer))
+	m.HandleFunc("POST /customers/{id}/orders", c.guard(Admin, c.createOrder))
+	m.HandleFunc("POST /subscriptions/{id}/extend", c.guard(Admin, c.extendSub))
+	m.HandleFunc("POST /subscriptions/{id}/seats", c.guard(Admin, c.setSeats))
+	m.HandleFunc("POST /subscriptions/{id}/code", c.guard(Admin, c.newCode))
+	m.HandleFunc("POST /activations/{id}/extend", c.guard(Admin, c.extendPC))
+	m.HandleFunc("POST /portal-users/{id}", c.guard(Admin, c.portalUser))
+	m.HandleFunc("GET /licences", c.guard(Support, c.licences))
+	m.HandleFunc("GET /pcs", c.guard(Support, c.pcs))
+	m.HandleFunc("GET /trials", c.guard(Support, c.trials))
+	m.HandleFunc("POST /trials/{hw}/reset", c.guard(Owner, c.resetTrial))
+	m.HandleFunc("GET /orders", c.guard(Support, c.orders))
+	m.HandleFunc("POST /orders/{id}/pay", c.guard(Admin, c.recordPayment))
+	m.HandleFunc("POST /orders/{id}/cancel", c.guard(Admin, c.cancelOrder))
+	m.HandleFunc("GET /invoices/{id}/pdf", c.guard(Support, c.invoicePDF))
+	m.HandleFunc("GET /tickets", c.guard(Support, c.tickets))
+	m.HandleFunc("GET /tickets/{id}", c.guard(Support, c.ticket))
+	m.HandleFunc("POST /tickets/{id}", c.guard(Support, c.replyTicket))
+	m.HandleFunc("GET /offline", c.guard(Admin, c.offlinePage))
+	m.HandleFunc("POST /offline", c.guard(Admin, c.offline))
+	m.HandleFunc("GET /releases", c.guard(Support, c.releases))
+	m.HandleFunc("GET /reports", c.guard(Support, c.reports))
+	m.HandleFunc("GET /export/{what}", c.guard(Admin, c.export))
+	m.HandleFunc("POST /settings/pricing", c.guard(Admin, c.savePricing))
+	m.HandleFunc("POST /staff/{id}/role", c.guard(Owner, c.setRole))
+	m.HandleFunc("POST /staff/{id}/enable", c.guard(Owner, c.enableStaff))
+	m.HandleFunc("POST /staff/{id}/reset", c.guard(Owner, c.resetStaff))
+}
+
+func flash(err error, ok string) string {
+	if err != nil {
+		return `<div class="note e">` + e(err) + `</div>`
+	}
+	return `<div class="note">` + e(ok) + `</div>`
+}
+
+func (c *Central) toCustomer(w http.ResponseWriter, r *http.Request, s *sess, err error, ok string) {
+	r.SetPathValue("id", r.FormValue("back"))
+	c.customerWith(w, r, s, flash(err, ok))
+}
+
+func back(id string) string { return `<input type="hidden" name="back" value="` + e(id) + `">` }
+
+func atoi(v string) int { n, _ := strconv.Atoi(strings.TrimSpace(v)); return n }
+
+// ---- customer page extras --------------------------------------------------------
+
+func (c *Central) editCustomer(w http.ResponseWriter, r *http.Request, s *sess) {
+	id := r.PathValue("id")
+	in := map[string]any{"name": strings.TrimSpace(r.FormValue("name")), "gstin": opt(strings.ToUpper(r.FormValue("gstin"))), "state_code": opt(r.FormValue("state_code")),
+		"email": opt(r.FormValue("email")), "phone": opt(r.FormValue("phone")), "status": r.FormValue("status"), "reason": r.FormValue("reason")}
+	_, err := c.api(r, s, "PUT", "/api/v1/admin/customers/"+id, in)
+	r.Form.Set("back", id)
+	c.toCustomer(w, r, s, err, "Customer updated.")
+}
+
+func (c *Central) extendSub(w http.ResponseWriter, r *http.Request, s *sess) {
+	_, err := c.api(r, s, "POST", "/api/v1/admin/subscriptions/"+r.PathValue("id")+"/extend", map[string]any{"days": atoi(r.FormValue("days")), "reason": r.FormValue("reason")})
+	c.toCustomer(w, r, s, err, "End date extended. Online PCs pick it up at their next check-in; offline PCs need a renewal file.")
+}
+
+func (c *Central) setSeats(w http.ResponseWriter, r *http.Request, s *sess) {
+	_, err := c.api(r, s, "POST", "/api/v1/admin/subscriptions/"+r.PathValue("id")+"/seats", map[string]any{"seats": atoi(r.FormValue("seats")), "reason": r.FormValue("reason")})
+	c.toCustomer(w, r, s, err, "Number of PCs changed.")
+}
+
+func (c *Central) newCode(w http.ResponseWriter, r *http.Request, s *sess) {
+	out, err := c.api(r, s, "POST", "/api/v1/admin/subscriptions/"+r.PathValue("id")+"/codes", map[string]any{"revoke_old": r.FormValue("revoke_old") == "1"})
+	if err != nil {
+		c.toCustomer(w, r, s, err, "")
+		return
+	}
+	r.SetPathValue("id", r.FormValue("back"))
+	c.customerWith(w, r, s, codeFlash("New activation code for "+r.FormValue("sub"), fmt.Sprint(out["activation_code"])))
+}
+
+func (c *Central) extendPC(w http.ResponseWriter, r *http.Request, s *sess) {
+	_, err := c.api(r, s, "POST", "/api/v1/admin/activations/"+r.PathValue("id")+"/extend", map[string]any{"days": atoi(r.FormValue("days")), "reason": r.FormValue("reason")})
+	c.toCustomer(w, r, s, err, "PC trial extended. The PC picks it up at its next check-in.")
+}
+
+func (c *Central) portalUser(w http.ResponseWriter, r *http.Request, s *sess) {
+	id, ctx := r.PathValue("id"), r.Context()
+	var q string
+	switch r.FormValue("do") {
+	case "unlock":
+		q = `UPDATE portal_users SET fails=0, locked_until=NULL WHERE id=$1`
+	case "verify":
+		q = `UPDATE portal_users SET verified=true, verify_hash=NULL WHERE id=$1`
+	case "disable":
+		q = `UPDATE portal_users SET disabled=true WHERE id=$1`
+		c.DB.Exec(ctx, `DELETE FROM portal_sessions WHERE user_id=$1`, id)
+	case "enable":
+		q = `UPDATE portal_users SET disabled=false WHERE id=$1`
+	default:
+		c.toCustomer(w, r, s, fmt.Errorf("unknown action"), "")
+		return
+	}
+	_, err := c.DB.Exec(ctx, q, id)
+	if err == nil {
+		c.auditAs(ctx, s.Email, "portal_user."+r.FormValue("do"), "portal_user", id, nil)
+	}
+	c.toCustomer(w, r, s, err, "Portal user updated.")
+}
+
+// customerExtras: edit form, portal users, orders and tickets of one customer.
+func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string {
+	admin := rank[s.Role] >= rank[Admin]
+	var name, status string
+	var gstin, email, state, phone *string
+	c.DB.QueryRow(ctx, `SELECT name, gstin, email, state_code, phone, status FROM customers WHERE id=$1`, id).Scan(&name, &gstin, &email, &state, &phone, &status)
+	v := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return e(*p)
+	}
+	b := ""
+	if admin {
+		sel := ""
+		for _, st := range []string{"active", "suspended", "closed"} {
+			x := ""
+			if st == status {
+				x = " selected"
+			}
+			sel += `<option` + x + `>` + st + `</option>`
+		}
+		b += `<details class="card"><summary><b>Edit customer details / suspend</b></summary><form method="post" action="/customers/` + e(id) + `/edit">` + csrf(s) + `<div class="g">
+<div><label>Legal name</label><input name="name" value="` + e(name) + `" required style="width:100%"></div><div><label>GSTIN</label><input name="gstin" value="` + v(gstin) + `" maxlength="15" style="width:100%"></div>
+<div><label>State code</label><input name="state_code" value="` + v(state) + `" maxlength="2" style="width:100%"></div><div><label>Billing e-mail</label><input name="email" value="` + v(email) + `" style="width:100%"></div>
+<div><label>Phone (+91…)</label><input name="phone" value="` + v(phone) + `" style="width:100%"></div><div><label>Status</label><select name="status" style="width:100%">` + sel + `</select></div>
+<div><label>Reason (required when the status changes)</label><input name="reason" style="width:100%"></div></div>
+<p class="muted">Suspended or closed: no new activations, no licence renewals and no portal sign-in. PCs keep their current signed licence until it ends.</p><button class="p">Save</button></form></details>`
+	}
+
+	b += `<div class="card"><h2>Customer portal users</h2><table><tr><th>Name</th><th>E-mail</th><th>Status</th><th>Since</th><th></th></tr>`
+	rows, _ := c.DB.Query(ctx, `SELECT id, name, email, verified, disabled, locked_until, created_at FROM portal_users WHERE customer_id=$1 ORDER BY created_at`, id)
+	for rows != nil && rows.Next() {
+		var uid, n, em string
+		var ver, dis bool
+		var lock *time.Time
+		var at time.Time
+		rows.Scan(&uid, &n, &em, &ver, &dis, &lock, &at)
+		st := []string{}
+		if dis {
+			st = append(st, "disabled")
+		}
+		if !ver {
+			st = append(st, "e-mail not verified")
+		}
+		if lock != nil && lock.After(c.now()) {
+			st = append(st, "locked")
+		}
+		if len(st) == 0 {
+			st = append(st, "active")
+		}
+		act := ""
+		if admin {
+			btn := func(do, label string) string {
+				return `<form class="i" method="post" action="/portal-users/` + e(uid) + `">` + csrf(s) + back(id) + `<input type="hidden" name="do" value="` + do + `"><button>` + label + `</button></form> `
+			}
+			if lock != nil && lock.After(c.now()) {
+				act += btn("unlock", "Unlock")
+			}
+			if !ver {
+				act += btn("verify", "Mark verified")
+			}
+			if dis {
+				act += btn("enable", "Enable")
+			} else {
+				act += btn("disable", "Disable")
+			}
+		}
+		b += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + e(strings.Join(st, ", ")) + `</td><td>` + when(&at) + `</td><td>` + act + `</td></tr>`
+	}
+	if rows != nil {
+		rows.Close()
+	}
+	b += `</table></div>`
+
+	if c.Portal != nil {
+		b += `<div class="card"><h2>Orders</h2>` + c.orderTable(ctx, s, "WHERE o.customer_id=$1", id, id) + `</div>`
+		if admin {
+			pr := c.pricing(ctx)
+			b += `<div class="card"><h2>New order (offline sale)</h2><p class="muted">Creates an unpaid order with GST worked out from this customer's state code. Record the payment on the order when the money arrives: that creates the licences and a numbered GST invoice.</p><form method="post" action="/customers/` + e(id) + `/orders">` + csrf(s) + `<div class="row">
+<label>PCs <input name="seats" type="number" min="1" max="100000" value="10" required></label><label>Years <select name="years"><option>1</option><option>2</option><option>3</option></select></label>
+<label>Price per PC per year, ₹ (list ₹` + portal.Rupees(pr.Unit) + `) <input name="unit" type="number" min="0" step="0.01" placeholder="list price"></label><button class="p">Create order</button></div></form></div>`
+		}
+	}
+	if c.Portal != nil {
+		b += `<div class="card"><h2>Support tickets</h2>` + c.ticketTable(ctx, "WHERE t.customer_id=$1", id) + `</div>`
+	}
+	return b
+}
+
+// ---- licences, PCs, trials ---------------------------------------------------------
+
+func derived(state string, trial bool, end time.Time, grace int, now time.Time) string {
+	switch {
+	case state != "paid":
+		return state
+	case trial:
+		return "trial pool"
+	case now.After(end.AddDate(0, 0, grace)):
+		return "expired"
+	case now.After(end):
+		return "in grace period"
+	case end.Sub(now) < 30*24*time.Hour:
+		return "expiring soon"
+	}
+	return "active"
+}
+
+func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
+	q, kind, days := strings.TrimSpace(r.FormValue("q")), r.FormValue("kind"), atoi(r.FormValue("expiring"))
+	rows, err := c.DB.Query(r.Context(), `SELECT s.id, c.id, c.name, s.seats, s.state, s.trial, s.complimentary, s.term_end, s.grace_days,
+		(SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active')
+		FROM subscriptions s JOIN customers c ON c.id=s.customer_id
+		WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR s.id=$1 OR c.id=$1)
+		  AND ($2='' OR ($2='paid' AND NOT s.trial AND NOT s.complimentary) OR ($2='trial' AND s.trial) OR ($2='complimentary' AND s.complimentary) OR ($2='unpaid' AND s.state IN ('created','payment_pending')))
+		  AND ($3::int=0 OR (s.state='paid' AND NOT s.trial AND s.term_end < now() + $3::int * interval '1 day'))
+		ORDER BY s.term_end LIMIT 500`, q, kind, days)
+	sel := func(name, cur string, opts ...string) string {
+		o := `<select name="` + name + `">`
+		for i := 0; i < len(opts); i += 2 {
+			x := ""
+			if opts[i] == cur {
+				x = " selected"
+			}
+			o += `<option value="` + opts[i] + `"` + x + `>` + opts[i+1] + `</option>`
+		}
+		return o + `</select>`
+	}
+	b := `<div class="card"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name, customer or subscription ID" style="flex:1">` +
+		sel("kind", kind, "", "All types", "paid", "Paid", "trial", "Free trial", "complimentary", "Complimentary", "unpaid", "Awaiting payment") +
+		sel("expiring", strconv.Itoa(days), "0", "Any end date", "30", "Ending within 30 days", "60", "Ending within 60 days", "90", "Ending within 90 days") + `<button>Filter</button></form></div>
+<div class="card"><table><tr><th>Customer</th><th>Subscription</th><th>Type</th><th>State</th><th>PCs used / bought</th><th>Ends (IST)</th></tr>`
+	now := c.now()
+	if err == nil {
+		for rows.Next() {
+			var sid, cid, cn, st string
+			var seats, grace, used int
+			var trial, comp bool
+			var end time.Time
+			rows.Scan(&sid, &cid, &cn, &seats, &st, &trial, &comp, &end, &grace, &used)
+			typ := "Annual"
+			if trial {
+				typ = "Free trial"
+			} else if comp {
+				typ = "Complimentary"
+			}
+			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td><span class="tag">` + e(derived(st, trial, end, grace, now)) + `</span></td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&end) + `</td></tr>`
+		}
+		rows.Close()
+	}
+	c.page(w, s, "Licences", b+`</table><p class="muted">Grant, renew, extend, change PCs or revoke from the customer's page. <a href="/export/subscriptions">Download all as CSV</a></p></div>`)
+}
+
+func (c *Central) pcs(w http.ResponseWriter, r *http.Request, s *sess) {
+	q, st := strings.TrimSpace(r.FormValue("q")), r.FormValue("state")
+	rows, err := c.DB.Query(r.Context(), `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, s.trial, c.id, c.name, a.activated_at, a.last_refresh_at, coalesce(a.valid_until, s.term_end)
+		FROM activations a JOIN subscriptions s ON s.id=a.subscription_id JOIN customers c ON c.id=s.customer_id
+		WHERE ($1='' OR a.device_name ILIKE '%'||$1||'%' OR a.id=$1 OR c.name ILIKE '%'||$1||'%' OR a.app_version=$1 OR a.hardware_id=$1)
+		  AND ($2='' OR a.state=$2 OR ($2='stale' AND a.state='active' AND coalesce(a.last_refresh_at, a.activated_at) < now()-interval '14 days'))
+		ORDER BY a.activated_at DESC LIMIT 500`, q, st)
+	opts := ""
+	for _, o := range [][2]string{{"", "All states"}, {"active", "Active"}, {"stale", "Active, no check-in for 14+ days"}, {"released", "Released"}, {"transferred", "Transferred"}, {"revoked", "Revoked"}} {
+		x := ""
+		if o[0] == st {
+			x = " selected"
+		}
+		opts += `<option value="` + o[0] + `"` + x + `>` + o[1] + `</option>`
+	}
+	b := `<div class="card"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="PC name, licence ID, customer, ENFORIX version or hardware ID" style="flex:1"><select name="state">` + opts + `</select><button>Search</button></form></div>
+<div class="card"><table><tr><th>PC</th><th>Customer</th><th>ENFORIX / Windows</th><th>State</th><th>Activated</th><th>Last check-in</th><th>Licence ends</th></tr>`
+	if err == nil {
+		for rows.Next() {
+			var id, dn, av, ov, state, cid, cn string
+			var off, trial bool
+			var at, end time.Time
+			var lr *time.Time
+			rows.Scan(&id, &dn, &av, &ov, &state, &off, &trial, &cid, &cn, &at, &lr, &end)
+			tags := ""
+			if off {
+				tags += ` <span class="tag">offline</span>`
+			}
+			if trial {
+				tags += ` <span class="tag">trial</span>`
+			}
+			b += `<tr><td>` + e(dn) + tags + `<br><small class="mono muted">` + e(id) + `</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td><span class="tag">` + e(state) + `</span></td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(&end) + `</td></tr>`
+		}
+		rows.Close()
+	}
+	c.page(w, s, "PCs (activations)", b+`</table><p class="muted">Revoke, transfer or extend a PC from its customer's page. Only machine details are held here; employee and asset details stay on the PC.</p></div>`)
+}
+
+func (c *Central) trials(w http.ResponseWriter, r *http.Request, s *sess) {
+	c.trialsWith(w, r, s, "")
+}
+
+func (c *Central) trialsWith(w http.ResponseWriter, r *http.Request, s *sess, msg string) {
+	q := strings.TrimSpace(r.FormValue("q"))
+	rows, err := c.DB.Query(r.Context(), `SELECT t.hardware_id, c.id, c.name, t.started_at, t.ends_at,
+		(SELECT a.device_name FROM activations a WHERE a.hardware_id=t.hardware_id ORDER BY a.activated_at DESC LIMIT 1)
+		FROM trials t JOIN customers c ON c.id=t.customer_id
+		WHERE $1='' OR c.name ILIKE '%'||$1||'%' OR t.hardware_id=$1 ORDER BY t.started_at DESC LIMIT 500`, q)
+	b := msg + `<div class="card"><p class="muted">Each PC (by hashed hardware ID) gets one free trial, ever. Reinstalling does not reset it. An owner can reset a PC's trial, for example after a motherboard replacement.</p><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name or hardware ID" style="flex:1"><button>Search</button></form></div>
+<div class="card"><table><tr><th>PC</th><th>Customer</th><th>Started</th><th>Ends</th><th>State</th><th></th></tr>`
+	now := c.now()
+	if err == nil {
+		for rows.Next() {
+			var hw, cid, cn string
+			var dn *string
+			var st, end time.Time
+			rows.Scan(&hw, &cid, &cn, &st, &end, &dn)
+			state := "running"
+			if now.After(end) {
+				state = "used"
+			}
+			act := ""
+			if s.Role == Owner {
+				act = `<form class="i" method="post" action="/trials/` + e(hw) + `/reset">` + csrf(s) + `<input name="reason" placeholder="Reason" required style="width:130px"> <button class="d">Reset trial</button></form>`
+			}
+			name := "-"
+			if dn != nil {
+				name = *dn
+			}
+			b += `<tr><td>` + e(name) + `<br><small class="mono muted">` + e(hw[:16]) + `…</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + when(&st) + `</td><td>` + when(&end) + `</td><td><span class="tag">` + state + `</span></td><td>` + act + `</td></tr>`
+		}
+		rows.Close()
+	}
+	c.page(w, s, "Free trials", b+`</table></div>`)
+}
+
+func (c *Central) resetTrial(w http.ResponseWriter, r *http.Request, s *sess) {
+	_, err := c.api(r, s, "POST", "/api/v1/admin/trials/"+url.PathEscape(r.PathValue("hw"))+"/reset", map[string]any{"reason": r.FormValue("reason")})
+	c.trialsWith(w, r, s, flash(err, "Trial reset. That PC can start a new trial from a fresh activation."))
+}
+
+// ---- orders & invoices ----------------------------------------------------------------
+
+type priceCfg struct {
+	Unit     int64  `json:"price_per_pc_paise"`
+	GSTbp    int64  `json:"gst_bp"`
+	Supplier string `json:"supplier_state"`
+}
+
+func (c *Central) pricing(ctx context.Context) priceCfg {
+	p := priceCfg{150000, 1800, "36"}
+	c.DB.QueryRow(ctx, `SELECT value FROM settings WHERE key='pricing'`).Scan(&p)
+	return p
+}
+
+// orderTable lists orders (filter is a WHERE on o / c with $1).
+func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo string) string {
+	rows, err := c.DB.Query(ctx, `SELECT o.id, c.id, c.name, o.seats, o.years, o.total_paise, o.state, o.gateway, coalesce(o.payment_id,''), o.created_at, o.paid_at,
+		coalesce((SELECT i.id FROM invoices i WHERE i.order_id=o.id),''), coalesce((SELECT i.snapshot->>'number' FROM invoices i WHERE i.order_id=o.id),'')
+		FROM orders o JOIN customers c ON c.id=o.customer_id `+where+` ORDER BY o.created_at DESC LIMIT 300`, arg)
+	if err != nil {
+		return `<div class="note e">` + e(err) + `</div>`
+	}
+	defer rows.Close()
+	admin := rank[s.Role] >= rank[Admin]
+	b := `<table><tr><th>Order</th><th>Customer</th><th>PCs × years</th><th>Total</th><th>State</th><th>Invoice</th><th></th></tr>`
+	for rows.Next() {
+		var id, cid, cn, st, gw, pay, invID, invNo string
+		var seats, years int
+		var total int64
+		var at time.Time
+		var paid *time.Time
+		rows.Scan(&id, &cid, &cn, &seats, &years, &total, &st, &gw, &pay, &at, &paid, &invID, &invNo)
+		inv, act := "-", ""
+		if invID != "" {
+			inv = `<a href="/invoices/` + e(invID) + `/pdf">` + e(invNo) + `</a>`
+		}
+		if admin && (st == "created" || st == "failed") {
+			act = `<form class="i" method="post" action="/orders/` + e(id) + `/pay">` + csrf(s) + back(backTo) + `<select name="mode"><option value="neft">NEFT/RTGS/IMPS</option><option value="upi">UPI</option><option value="cheque">Cheque</option><option value="other">Other</option></select> <input name="reference" placeholder="UTR / cheque no." required style="width:130px"> <button class="p">Record payment</button></form>
+<form class="i" method="post" action="/orders/` + e(id) + `/cancel">` + csrf(s) + back(backTo) + `<button class="d">Cancel</button></form>`
+		}
+		detail := when(&at)
+		if paid != nil {
+			detail = "paid " + when(paid) + `<br><small class="mono">` + e(pay) + `</small>`
+		}
+		if gw == "sandbox" {
+			st += " (sandbox)"
+		}
+		b += `<tr><td class="mono">` + e(id) + `<br><small class="muted">` + detail + `</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + e(seats) + ` × ` + e(years) + `</td><td>₹` + portal.Rupees(total) + `</td><td><span class="tag">` + e(st) + `</span></td><td>` + inv + `</td><td>` + act + `</td></tr>`
+	}
+	return b + `</table>`
+}
+
+func (c *Central) orders(w http.ResponseWriter, r *http.Request, s *sess) { c.ordersWith(w, r, s, "") }
+
+func (c *Central) ordersWith(w http.ResponseWriter, r *http.Request, s *sess, msg string) {
+	if c.Portal == nil {
+		c.page(w, s, "Orders & invoices", `<div class="note e">The Customer Portal is not enabled on this server (ENFX_PORTAL_LISTEN), so there are no orders.</div>`)
+		return
+	}
+	st := r.FormValue("state")
+	opts := ""
+	for _, o := range [][2]string{{"", "All orders"}, {"created", "Awaiting payment"}, {"paid", "Paid"}, {"failed", "Failed"}, {"cancelled", "Cancelled"}} {
+		x := ""
+		if o[0] == st {
+			x = " selected"
+		}
+		opts += `<option value="` + o[0] + `"` + x + `>` + o[1] + `</option>`
+	}
+	b := msg + `<div class="card"><form class="row" method="get"><select name="state">` + opts + `</select><button>Filter</button> <a href="/export/orders">Orders CSV</a> · <a href="/export/invoices">Invoices CSV</a></form>
+<p class="muted">There is no online payment gateway. When a customer pays by bank transfer, UPI or cheque, record the payment on their order: that creates their licences and a numbered GST invoice. Create orders for offline sales from the customer's page.</p></div>`
+	if c.Sandbox {
+		b += `<div class="note e">Sandbox payments are switched ON on this server (ENFX_PAYMENT_SANDBOX=1): customers can get licences without paying. Switch it off on production.</div>`
+	}
+	c.page(w, s, "Orders & invoices", b+`<div class="card">`+c.orderTable(r.Context(), s, "WHERE $1='' OR o.state=$1", st, "")+`</div>`)
+}
+
+// after an order action, go back to the customer if we came from there.
+func (c *Central) afterOrder(w http.ResponseWriter, r *http.Request, s *sess, err error, ok string) {
+	if r.FormValue("back") != "" {
+		c.toCustomer(w, r, s, err, ok)
+		return
+	}
+	c.ordersWith(w, r, s, flash(err, ok))
+}
+
+func (c *Central) recordPayment(w http.ResponseWriter, r *http.Request, s *sess) {
+	if c.Portal == nil {
+		http.NotFound(w, r)
+		return
+	}
+	err := c.Portal.RecordPayment(r.Context(), r.PathValue("id"), r.FormValue("reference"), r.FormValue("mode"), s.Email)
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "order.payment_recorded", "order", r.PathValue("id"), map[string]string{"mode": r.FormValue("mode"), "reference": r.FormValue("reference")})
+	}
+	c.afterOrder(w, r, s, err, "Payment recorded. The licences are active and the GST invoice is issued; the customer sees the activation code under Orders in the portal.")
+}
+
+func (c *Central) cancelOrder(w http.ResponseWriter, r *http.Request, s *sess) {
+	if c.Portal == nil {
+		http.NotFound(w, r)
+		return
+	}
+	err := c.Portal.CancelOrder(r.Context(), r.PathValue("id"))
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "order.cancelled", "order", r.PathValue("id"), nil)
+	}
+	c.afterOrder(w, r, s, err, "Order cancelled.")
+}
+
+func (c *Central) createOrder(w http.ResponseWriter, r *http.Request, s *sess) {
+	id := r.PathValue("id")
+	r.Form.Set("back", id)
+	if c.Portal == nil {
+		c.toCustomer(w, r, s, fmt.Errorf("the Customer Portal is not enabled on this server"), "")
+		return
+	}
+	var unit int64
+	if u := strings.TrimSpace(r.FormValue("unit")); u != "" {
+		f, err := strconv.ParseFloat(u, 64)
+		if err != nil || f < 0 || f > 1e7 {
+			c.toCustomer(w, r, s, fmt.Errorf("price must be a number of rupees"), "")
+			return
+		}
+		unit = int64(f*100 + 0.5)
+	}
+	oid, err := c.Portal.CreateOrder(r.Context(), id, atoi(r.FormValue("seats")), atoi(r.FormValue("years")), unit)
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": id, "seats": r.FormValue("seats"), "years": r.FormValue("years"), "unit_paise": unit})
+	}
+	c.toCustomer(w, r, s, err, "Order "+oid+" created. Record the payment on it when the money arrives.")
+}
+
+func (c *Central) invoicePDF(w http.ResponseWriter, r *http.Request, s *sess) {
+	if c.Portal == nil {
+		http.NotFound(w, r)
+		return
+	}
+	name, pdf, err := c.Portal.InvoiceFile(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Write(pdf)
+}
+
+// ---- support tickets -----------------------------------------------------------------
+
+func (c *Central) ticketTable(ctx context.Context, where, arg string) string {
+	rows, err := c.DB.Query(ctx, `SELECT t.id, t.subject, t.status, coalesce(t.assigned_to,''), c.id, c.name, t.updated_at
+		FROM tickets t JOIN customers c ON c.id=t.customer_id `+where+` ORDER BY (t.status='open') DESC, t.updated_at DESC LIMIT 300`, arg)
+	if err != nil {
+		return `<div class="note e">` + e(err) + `</div>`
+	}
+	defer rows.Close()
+	b := `<table><tr><th>Ticket</th><th>Customer</th><th>Status</th><th>Assigned to</th><th>Updated</th></tr>`
+	for rows.Next() {
+		var id, subj, st, as, cid, cn string
+		var at time.Time
+		rows.Scan(&id, &subj, &st, &as, &cid, &cn, &at)
+		b += `<tr><td><a href="/tickets/` + e(id) + `">` + e(subj) + `</a></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td><span class="tag">` + e(st) + `</span></td><td>` + e(as) + `</td><td>` + when(&at) + `</td></tr>`
+	}
+	return b + `</table>`
+}
+
+func (c *Central) tickets(w http.ResponseWriter, r *http.Request, s *sess) {
+	st := r.FormValue("status")
+	if st == "" {
+		st = "open"
+	}
+	opts := ""
+	for _, o := range [][2]string{{"open", "Waiting for us"}, {"answered", "Waiting for customer"}, {"closed", "Closed"}, {"all", "All"}} {
+		x := ""
+		if o[0] == st {
+			x = " selected"
+		}
+		opts += `<option value="` + o[0] + `"` + x + `>` + o[1] + `</option>`
+	}
+	b := `<div class="card"><form class="row" method="get"><select name="status">` + opts + `</select><button>Filter</button></form></div><div class="card">` +
+		c.ticketTable(r.Context(), "WHERE $1='all' OR t.status=$1", st) + `</div>`
+	c.page(w, s, "Support tickets", b)
+}
+
+func (c *Central) ticket(w http.ResponseWriter, r *http.Request, s *sess) { c.ticketWith(w, r, s, "") }
+
+func (c *Central) ticketWith(w http.ResponseWriter, r *http.Request, s *sess, msg string) {
+	id := r.PathValue("id")
+	var subj, st, as, cid, cn string
+	if c.DB.QueryRow(r.Context(), `SELECT t.subject, t.status, coalesce(t.assigned_to,''), c.id, c.name FROM tickets t JOIN customers c ON c.id=t.customer_id WHERE t.id=$1`, id).Scan(&subj, &st, &as, &cid, &cn) != nil {
+		c.page(w, s, "Ticket", `<div class="note e">Ticket not found.</div>`)
+		return
+	}
+	opts := ""
+	for _, o := range []string{"answered", "open", "closed"} {
+		opts += `<option>` + o + `</option>`
+	}
+	if as == "" {
+		as = "nobody"
+	}
+	b := msg + `<div class="card"><b><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></b> · <span class="tag">` + e(st) + `</span> · assigned to ` + e(as) + `</div>` + portal.TicketThread(r.Context(), c.DB, id) +
+		`<div class="card"><form method="post">` + csrf(s) + `<label>Reply to the customer (leave empty to change status only)</label><textarea name="body" rows="5" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea>
+<div class="row" style="margin-top:10px"><label>Status after this <select name="status">` + opts + `</select></label><label><input type="checkbox" name="assign" value="1"> Assign to me</label><button class="p">Save</button></div></form>
+<p class="muted">Replies appear in the customer's portal. If e-mail is configured, the customer also gets an e-mail saying there is a reply (the text itself stays in the portal).</p></div>`
+	c.page(w, s, subj, b)
+}
+
+func (c *Central) replyTicket(w http.ResponseWriter, r *http.Request, s *sess) {
+	id, ctx := r.PathValue("id"), r.Context()
+	body := strings.TrimSpace(r.FormValue("body"))
+	st := r.FormValue("status")
+	if st != "open" && st != "answered" && st != "closed" {
+		st = "answered"
+	}
+	var subj, cust string
+	if c.DB.QueryRow(ctx, `SELECT subject, coalesce((SELECT author FROM ticket_messages WHERE ticket_id=$1 AND author LIKE 'customer:%' ORDER BY id LIMIT 1),'') FROM tickets WHERE id=$1`, id).Scan(&subj, &cust) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if len(body) > 10000 {
+		c.ticketWith(w, r, s, flash(fmt.Errorf("reply is too long (10,000 characters at most)"), ""))
+		return
+	}
+	if body != "" {
+		c.DB.Exec(ctx, `INSERT INTO ticket_messages(ticket_id,author,body) VALUES($1,$2,$3)`, id, "staff:"+s.Email, body)
+	}
+	assign := ""
+	if r.FormValue("assign") == "1" {
+		assign = s.Email
+	}
+	c.DB.Exec(ctx, `UPDATE tickets SET status=$2, updated_at=now(), assigned_to=coalesce(NULLIF($3,''), assigned_to) WHERE id=$1`, id, st, assign)
+	c.auditAs(ctx, s.Email, "ticket."+st, "ticket", id, map[string]bool{"replied": body != ""})
+	ok := "Saved."
+	if to := strings.TrimPrefix(cust, "customer:"); body != "" && to != "" && c.Lic != nil && c.Lic.SMTPPassword != "" {
+		if err := c.Lic.SendMail(ctx, to, "ENFORIX support replied: "+subj, "ENFORIX support has replied to your ticket \""+subj+"\".\n\nSign in at https://portal.enforix.in/support to read it.\n\nENFORIX by Ametecs"); err != nil {
+			ok = "Reply saved, but the e-mail to the customer failed: " + err.Error()
+		} else {
+			ok = "Reply saved and the customer was e-mailed."
+		}
+	}
+	c.ticketWith(w, r, s, flash(nil, ok))
+}
+
+// ---- offline activation ---------------------------------------------------------------
+
+func (c *Central) offlinePage(w http.ResponseWriter, r *http.Request, s *sess) {
+	c.page(w, s, "Offline activation", c.offlineForm(s, ""))
+}
+
+func (c *Central) offlineForm(s *sess, msg string) string {
+	return msg + `<div class="card"><p>For PCs with no internet. On the PC, ENFORIX saves a request file (<b>Licence Management → Offline activation</b>). Upload it here and give the customer the licence file that downloads.</p>
+<ul class="muted"><li><b>Activation request</b>: activates the PC with the code inside (uses a PC licence).</li><li><b>Renewal request</b>: re-issues the licence after a renewal or extension.</li><li><b>Release receipt</b>: frees the PC licence after ENFORIX was removed offline.</li></ul>
+<form method="post" enctype="multipart/form-data">` + csrf(s) + `<label>Request or receipt file (.json)</label><input type="file" name="req" accept=".json" required><div style="margin-top:12px"><button class="p">Process file</button></div></form></div>`
+}
+
+func (c *Central) offline(w http.ResponseWriter, r *http.Request, s *sess) {
+	bad := func(m string) {
+		c.page(w, s, "Offline activation", c.offlineForm(s, `<div class="note e">`+e(m)+`</div>`))
+	}
+	f, _, err := r.FormFile("req")
+	if err != nil {
+		bad("Choose the request file.")
+		return
+	}
+	raw, _ := io.ReadAll(io.LimitReader(f, 64<<10))
+	var env sign.Envelope
+	if json.Unmarshal(raw, &env) != nil {
+		bad("That is not an ENFORIX request file.")
+		return
+	}
+	path := map[string]string{sign.TypeActivationReq: "offline-request", licence.TypeRefreshReq: "offline-renewal", sign.TypeReleaseReceipt: "offline-release"}[env.Type]
+	if path == "" {
+		bad("That file is not an activation request, renewal request or release receipt.")
+		return
+	}
+	var body any
+	json.Unmarshal(raw, &body)
+	out, err := c.api(r, s, "POST", "/api/v1/licences/"+path, body)
+	if err != nil {
+		bad(err.Error())
+		return
+	}
+	if path == "offline-release" {
+		c.page(w, s, "Offline activation", c.offlineForm(s, `<div class="note">Release receipt accepted: that PC licence is free again.</div>`))
+		return
+	}
+	b, _ := json.MarshalIndent(out["licence"], "", "  ")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="enforix-licence.json"`)
+	w.Write(b)
+}
+
+// ---- releases & updates ---------------------------------------------------------------
+
+// productionUpdateKey is the public half of the update-manifest signing key
+// 9a4352d89348ce33 (same as cmd/enforix-service/update_keys.pem).
+const productionUpdateKey = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAPGU3PG8O0+vHs1o3Pxa2AE7xhlffgXWMxDw+ZMsty24=
+-----END PUBLIC KEY-----`
+
+func fileSHA(path string) (string, int64, time.Time, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, time.Time{}, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	st, _ := f.Stat()
+	return hex.EncodeToString(h.Sum(nil)), n, st.ModTime(), err
+}
+
+func (c *Central) releases(w http.ResponseWriter, r *http.Request, s *sess) {
+	b := `<div class="g">`
+	// what the portal hands out
+	b += `<div class="card"><h2>Portal download (new installs)</h2>`
+	if c.MSIPath == "" {
+		b += `<p class="muted">ENFX_PORTAL_MSI is not set.</p>`
+	} else if sum, n, mt, err := fileSHA(c.MSIPath); err != nil {
+		b += `<div class="note e">` + e(c.MSIPath) + `: ` + e(err) + `</div>`
+	} else {
+		b += `<label>File</label><span class="mono">` + e(c.MSIPath) + `</span><label>Size</label>` + e(n/1024) + ` KB<label>Changed</label>` + when(&mt) + `<label>SHA-256</label><small class="mono" style="word-break:break-all">` + e(sum) + `</small>`
+	}
+	b += `</div>`
+	// what installed PCs see
+	b += `<div class="card"><h2>Automatic update (installed PCs)</h2>`
+	dir := c.UpdatesDir
+	if dir == "" {
+		dir = "/srv/enforix/updates/v1/stable"
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	var env sign.Envelope
+	switch {
+	case err != nil:
+		b += `<p>No update is published (` + e(filepath.Join(dir, "manifest.json")) + ` not found). PCs stay on their current version.</p>`
+	case json.Unmarshal(raw, &env) != nil:
+		b += `<div class="note e">manifest.json is not valid JSON.</div>`
+	default:
+		pubs, _ := sign.ParsePublicPEMs([]byte(productionUpdateKey))
+		m, err := update.Open(&env, sign.NewKeyring(pubs...))
+		if err != nil {
+			b += `<div class="note e">The published manifest is NOT accepted by ENFORIX PCs: ` + e(err) + ` (signed with key ` + e(env.KeyID) + `; PCs trust 9a4352d89348ce33).</div>`
+			break
+		}
+		b += `<label>Version</label><b>` + e(m.Version) + `</b>`
+		if m.Security {
+			b += ` <span class="tag">security fixes</span>`
+		}
+		b += `<label>Released</label>` + when(&m.ReleasedAt) + `<label>File</label>` + e(m.File) + ` (` + e(m.Size/1024) + ` KB)<label>Notes</label>` + e(m.Notes)
+		if sum, _, _, err := fileSHA(filepath.Join(dir, m.File)); err != nil {
+			b += `<div class="note e">The MSI named in the manifest is missing from ` + e(dir) + `: PCs will fail to download it.</div>`
+		} else if sum != m.SHA256 {
+			b += `<div class="note e">The MSI on the server does not match the manifest's SHA-256: PCs will refuse it.</div>`
+		} else {
+			b += `<div class="note">Signature valid (key 9a4352d89348ce33) and the MSI matches.</div>`
+		}
+	}
+	b += `</div></div>`
+	var counts string
+	rows, _ := c.DB.Query(r.Context(), `SELECT app_version, count(*) FROM activations WHERE state='active' GROUP BY 1 ORDER BY 2 DESC LIMIT 20`)
+	for rows != nil && rows.Next() {
+		var v string
+		var n int
+		rows.Scan(&v, &n)
+		if v == "" {
+			v = "unknown"
+		}
+		counts += `<tr><td>` + e(v) + `</td><td>` + e(n) + `</td></tr>`
+	}
+	if rows != nil {
+		rows.Close()
+	}
+	b += `<div class="card"><h2>ENFORIX versions on active PCs</h2><table><tr><th>Version</th><th>PCs</th></tr>` + counts + `</table></div>
+<div class="card"><h2>Publishing a new version</h2><p class="muted">Updates are signed with the update key, which stays in /root/enforix-keys on the server and is never loaded by this web console. On the server, as an administrator:</p>
+<pre class="mono" style="white-space:pre-wrap;background:#f4f7fa;padding:10px;border-radius:8px">V=0.1.3; MSI=ENFORIX-$V-x64.msi
+sudo install -m 0644 ~/$MSI ` + e(dir) + `/$MSI
+sudo /opt/enforix/bin/enfx-keytool manifest -key /root/enforix-keys/update.key -msi ` + e(dir) + `/$MSI -version $V \
+  -url https://updates.enforix.in/v1/stable/$MSI -notes "What changed" -out /tmp/manifest.json
+sudo install -m 0644 /tmp/manifest.json ` + e(dir) + `/manifest.json
+sudo install -m 0644 ` + e(dir) + `/$MSI /srv/enforix/msi/ENFORIX-current-x64.msi   # new portal downloads</pre><p class="muted">Then reload this page: it checks the signature and the file.</p></div>`
+	c.page(w, s, "Releases & updates", b)
+}
+
+// ---- reports & exports -----------------------------------------------------------------
+
+var exports = map[string]struct{ title, sql string }{
+	"customers": {"Customers", `SELECT c.id, c.name, c.gstin, c.state_code, c.email, c.phone, c.status, c.created_at,
+		(SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=c.id AND a.state='active') AS active_pcs FROM customers c ORDER BY c.created_at`},
+	"subscriptions": {"Subscriptions (licences)", `SELECT s.id, s.customer_id, c.name AS customer, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, s.grace_days, s.approved_by,
+		(SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') AS active_pcs FROM subscriptions s JOIN customers c ON c.id=s.customer_id ORDER BY s.created_at`},
+	"activations": {"PCs (activations)", `SELECT a.id, c.name AS customer, a.subscription_id, a.device_name, a.app_version, a.os_version, a.state, a.offline, a.activated_at, a.last_refresh_at, a.valid_until, a.ended_at, a.end_reason
+		FROM activations a JOIN subscriptions s ON s.id=a.subscription_id JOIN customers c ON c.id=s.customer_id ORDER BY a.activated_at`},
+	"trials": {"Free trials", `SELECT t.hardware_id, c.name AS customer, t.started_at, t.ends_at FROM trials t JOIN customers c ON c.id=t.customer_id ORDER BY t.started_at`},
+	"orders": {"Orders", `SELECT o.id, c.name AS customer, o.seats, o.years, o.taxable_paise/100.0 AS taxable_inr, o.cgst_paise/100.0 AS cgst_inr, o.sgst_paise/100.0 AS sgst_inr, o.igst_paise/100.0 AS igst_inr, o.total_paise/100.0 AS total_inr,
+		o.state, o.gateway, o.payment_mode, o.payment_id, o.recorded_by, o.created_at, o.paid_at FROM orders o JOIN customers c ON c.id=o.customer_id ORDER BY o.created_at`},
+	"invoices": {"GST invoices", `SELECT i.snapshot->>'number' AS number, i.issued_at, c.name AS customer, i.snapshot->'buyer'->>'gstin' AS buyer_gstin, i.snapshot->'buyer'->>'state_code' AS place_of_supply,
+		(i.snapshot->>'taxable_paise')::bigint/100.0 AS taxable_inr, (i.snapshot->>'cgst_paise')::bigint/100.0 AS cgst_inr, (i.snapshot->>'sgst_paise')::bigint/100.0 AS sgst_inr,
+		(i.snapshot->>'igst_paise')::bigint/100.0 AS igst_inr, (i.snapshot->>'total_paise')::bigint/100.0 AS total_inr, i.sandbox, i.order_id FROM invoices i JOIN customers c ON c.id=i.customer_id ORDER BY i.issued_at`},
+	"tickets": {"Support tickets", `SELECT t.id, c.name AS customer, t.subject, t.status, t.assigned_to, t.created_at, t.updated_at FROM tickets t JOIN customers c ON c.id=t.customer_id ORDER BY t.created_at`},
+	"audit":   {"Audit log", `SELECT id, ts, actor, action, entity, entity_id, detail FROM audit_log ORDER BY id`},
+}
+
+var exportOrder = []string{"customers", "subscriptions", "activations", "trials", "orders", "invoices", "tickets", "audit"}
+
+// csvSafe stops spreadsheet formula injection from customer-typed text.
+func csvSafe(v any) string {
+	var s string
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case time.Time:
+		s = x.In(ist).Format("2006-01-02 15:04:05")
+	case []byte:
+		s = string(x)
+	case map[string]any:
+		b, _ := json.Marshal(x)
+		s = string(b)
+	default:
+		s = fmt.Sprint(x)
+	}
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		s = "'" + s
+	}
+	return s
+}
+
+func (c *Central) export(w http.ResponseWriter, r *http.Request, s *sess) {
+	what := strings.TrimSuffix(r.PathValue("what"), ".csv")
+	x, ok := exports[what]
+	if !ok || (c.Portal == nil && (what == "orders" || what == "invoices" || what == "tickets")) {
+		http.NotFound(w, r)
+		return
+	}
+	rows, err := c.DB.Query(r.Context(), x.sql)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+	c.auditAs(r.Context(), s.Email, "export."+what, "export", what, nil)
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="enforix-`+what+`-`+c.now().In(ist).Format("2006-01-02")+`.csv"`)
+	cw := csv.NewWriter(w)
+	var head []string
+	for _, f := range rows.FieldDescriptions() {
+		head = append(head, f.Name)
+	}
+	cw.Write(head)
+	for rows.Next() {
+		vals, _ := rows.Values()
+		rec := make([]string, len(vals))
+		for i, v := range vals {
+			rec[i] = csvSafe(v)
+		}
+		cw.Write(rec)
+	}
+	cw.Flush()
+}
+
+func (c *Central) reports(w http.ResponseWriter, r *http.Request, s *sess) {
+	ctx := r.Context()
+	fyStart := c.now().In(ist)
+	y := fyStart.Year()
+	if fyStart.Month() < time.April {
+		y--
+	}
+	from := time.Date(y, time.April, 1, 0, 0, 0, 0, ist)
+	var invN int
+	var taxable, gst, total int64
+	if c.Portal != nil {
+		c.DB.QueryRow(ctx, `SELECT count(*), coalesce(sum((snapshot->>'taxable_paise')::bigint),0), coalesce(sum((snapshot->>'cgst_paise')::bigint+(snapshot->>'sgst_paise')::bigint+(snapshot->>'igst_paise')::bigint),0), coalesce(sum((snapshot->>'total_paise')::bigint),0)
+			FROM invoices WHERE NOT sandbox AND issued_at >= $1`, from).Scan(&invN, &taxable, &gst, &total)
+	}
+	var newCust, newPCs, trialsStarted, trialConverted int
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM customers WHERE created_at >= now()-interval '30 days'`).Scan(&newCust)
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM activations WHERE activated_at >= now()-interval '30 days'`).Scan(&newPCs)
+	c.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE EXISTS (SELECT 1 FROM subscriptions s WHERE s.customer_id=t.customer_id AND s.state='paid' AND NOT s.trial AND NOT s.complimentary)) FROM trials t`).Scan(&trialsStarted, &trialConverted)
+	kpi := func(v, l string) string { return `<div class="card kpi"><b>` + v + `</b><span>` + l + `</span></div>` }
+	b := `<div class="g">` + kpi(e(invN), "GST invoices this financial year (from "+from.Format("02 Jan 2006")+")") + kpi("₹"+portal.Rupees(taxable), "Taxable value invoiced this FY") +
+		kpi("₹"+portal.Rupees(gst), "GST invoiced this FY") + kpi("₹"+portal.Rupees(total), "Total invoiced this FY") + kpi(e(newCust), "New customers, last 30 days") +
+		kpi(e(newPCs), "PCs activated, last 30 days") + kpi(fmt.Sprintf("%d of %d", trialConverted, trialsStarted), "Trial PCs whose organisation later bought") + `</div>`
+	b += `<div class="card"><h2>Download (CSV, opens in Excel)</h2><table>`
+	for _, k := range exportOrder {
+		if c.Portal == nil && (k == "orders" || k == "invoices" || k == "tickets") {
+			continue
+		}
+		link := `<a href="/export/` + k + `">Download</a>`
+		if rank[s.Role] < rank[Admin] {
+			link = `<span class="muted">admin or owner only</span>`
+		}
+		b += `<tr><td>` + exports[k].title + `</td><td>` + link + `</td></tr>`
+	}
+	b += `</table><p class="muted">Times are IST. Amounts are in rupees. Every download is written to the audit log.</p></div>`
+	c.page(w, s, "Reports & exports", b)
+}
+
+// ---- settings: pricing ---------------------------------------------------------------
+
+func (c *Central) savePricing(w http.ResponseWriter, r *http.Request, s *sess) {
+	rupees, err1 := strconv.ParseFloat(strings.TrimSpace(r.FormValue("price")), 64)
+	gst, err2 := strconv.ParseFloat(strings.TrimSpace(r.FormValue("gst")), 64)
+	st := strings.TrimSpace(r.FormValue("supplier_state"))
+	var err error
+	switch {
+	case err1 != nil || rupees < 1 || rupees > 1e6:
+		err = fmt.Errorf("price per PC must be between ₹1 and ₹10,00,000")
+	case err2 != nil || gst < 0 || gst > 28:
+		err = fmt.Errorf("GST must be between 0 and 28 percent")
+	case len(st) != 2 || atoi(st) < 1 || atoi(st) > 38:
+		err = fmt.Errorf("supplier state code must be two digits (Telangana is 36)")
+	default:
+		p := priceCfg{int64(rupees*100 + 0.5), int64(gst*100 + 0.5), st}
+		_, err = c.DB.Exec(r.Context(), `INSERT INTO settings(key,value,updated_at) VALUES('pricing',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1, updated_at=now()`, p)
+		if err == nil {
+			c.auditAs(r.Context(), s.Email, "settings.pricing", "settings", "pricing", p)
+		}
+	}
+	c.settingsDone(w, r, s, err, "Prices saved. New orders use them; existing orders and invoices keep their amounts.")
+}
+
+func (c *Central) settingsExtras(ctx context.Context, s *sess) string {
+	dis := ""
+	if rank[s.Role] < rank[Admin] {
+		dis = " disabled"
+	}
+	p := c.pricing(ctx)
+	b := `<div class="g"><div class="card"><h2>Prices (portal and staff orders)</h2><form method="post" action="/settings/pricing">` + csrf(s) + `
+<label>Price per PC per year (₹, before GST)</label><input name="price" type="number" step="0.01" min="1" value="` + fmt.Sprintf("%.2f", float64(p.Unit)/100) + `" style="width:100%"` + dis + `>
+<label>GST rate (%)</label><input name="gst" type="number" step="0.01" min="0" max="28" value="` + fmt.Sprintf("%g", float64(p.GSTbp)/100) + `" style="width:100%"` + dis + `>
+<label>Ametecs state code (CGST+SGST when the buyer is in the same state)</label><input name="supplier_state" maxlength="2" value="` + e(p.Supplier) + `" style="width:100%"` + dis + `>
+<div style="margin-top:12px"><button class="p"` + dis + `>Save prices</button></div></form></div>`
+	// system health
+	var dbNow time.Time
+	dbErr := c.DB.QueryRow(ctx, `SELECT now()`).Scan(&dbNow)
+	var dbVer string
+	c.DB.QueryRow(ctx, `SHOW server_version`).Scan(&dbVer)
+	yes := func(ok bool, good, badMsg string) string {
+		if ok {
+			return `<span class="tag">` + good + `</span>`
+		}
+		return `<span class="tag" style="background:#fdecec;color:#b91c1c">` + badMsg + `</span>`
+	}
+	smtpOK := c.Lic != nil && c.Lic.SMTPPassword != ""
+	gstin := c.Portal != nil && c.Portal.SupplierGSTIN != ""
+	_, _, _, msiErr := fileSHA(c.MSIPath)
+	b += `<div class="card"><h2>System</h2><table>
+<tr><td>Licence Manager version</td><td class="mono">` + e(c.Version) + `</td></tr>
+<tr><td>Licence signing key</td><td class="mono">` + e(c.KeyID) + ` ` + yes(c.KeyID == "a1259dcde6d3a61e", "production", "not the production key") + `</td></tr>
+<tr><td>Database</td><td>` + yes(dbErr == nil, "connected, PostgreSQL "+dbVer, "error") + `</td></tr>
+<tr><td>Outgoing e-mail</td><td>` + yes(smtpOK, "configured", "not configured") + `</td></tr>
+<tr><td>Customer Portal</td><td>` + yes(c.Portal != nil, "enabled", "not enabled") + `</td></tr>
+<tr><td>Supplier GSTIN on invoices</td><td>` + yes(gstin, "set", "not set (ENFX_SUPPLIER_GSTIN)") + `</td></tr>
+<tr><td>Sandbox payments</td><td>` + yes(!c.Sandbox, "off", "ON: switch off on production") + `</td></tr>
+<tr><td>Portal download MSI</td><td>` + yes(msiErr == nil, "present", "missing") + `</td></tr>
+</table></div></div>`
+	return b
+}
+
+// ---- staff management -----------------------------------------------------------------
+
+func (c *Central) owners(ctx context.Context) int {
+	var n int
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM staff WHERE role='owner' AND NOT disabled`).Scan(&n)
+	return n
+}
+
+func (c *Central) setRole(w http.ResponseWriter, r *http.Request, s *sess) {
+	id, role := r.PathValue("id"), Role(r.FormValue("role"))
+	var cur string
+	c.DB.QueryRow(r.Context(), `SELECT role FROM staff WHERE id=$1`, id).Scan(&cur)
+	var err error
+	switch {
+	case rank[role] == 0:
+		err = fmt.Errorf("unknown role")
+	case id == s.ID:
+		err = fmt.Errorf("you cannot change your own role; ask another owner")
+	case cur == "owner" && role != Owner && c.owners(r.Context()) <= 1:
+		err = fmt.Errorf("at least one owner must remain")
+	default:
+		c.DB.Exec(r.Context(), `UPDATE staff SET role=$2 WHERE id=$1`, id, string(role))
+		c.DB.Exec(r.Context(), `DELETE FROM staff_sessions WHERE staff_id=$1`, id)
+		c.audit(r.Context(), s.Email, "staff.role_changed", id, map[string]string{"from": cur, "to": string(role)})
+	}
+	c.staffWith(w, r, s, flash(err, "Role changed. They are signed out and see the new role at their next sign-in."))
+}
+
+func (c *Central) enableStaff(w http.ResponseWriter, r *http.Request, s *sess) {
+	c.DB.Exec(r.Context(), `UPDATE staff SET disabled=false, fails=0, locked_until=NULL WHERE id=$1`, r.PathValue("id"))
+	c.audit(r.Context(), s.Email, "staff.enabled", r.PathValue("id"), nil)
+	c.staffWith(w, r, s, flash(nil, "Account enabled."))
+}
+
+// resetStaff: new one-time password (forgotten password) and/or a new
+// authenticator key (lost phone). Both sign the person out everywhere.
+func (c *Central) resetStaff(w http.ResponseWriter, r *http.Request, s *sess) {
+	id, ctx := r.PathValue("id"), r.Context()
+	if id == s.ID {
+		c.staffWith(w, r, s, flash(fmt.Errorf("use Change password for your own account"), ""))
+		return
+	}
+	msg := ""
+	switch r.FormValue("what") {
+	case "password":
+		pw := randToken(12)
+		c.DB.Exec(ctx, `UPDATE staff SET pw_hash=$2, must_change=true, fails=0, locked_until=NULL WHERE id=$1`, id, passwd.Hash(pw))
+		msg = "New one-time password (give it privately; shown once): " + pw
+	case "mfa":
+		c.DB.Exec(ctx, `UPDATE staff SET totp_secret=$2, totp_ok=false WHERE id=$1`, id, NewTOTPSecret())
+		msg = "Authenticator reset. If MFA is on for them, they add ENFORIX Central to their authenticator app again at next sign-in."
+	default:
+		c.staffWith(w, r, s, flash(fmt.Errorf("unknown reset"), ""))
+		return
+	}
+	c.DB.Exec(ctx, `DELETE FROM staff_sessions WHERE staff_id=$1`, id)
+	c.audit(ctx, s.Email, "staff.reset_"+r.FormValue("what"), id, nil)
+	c.staffWith(w, r, s, `<div class="note"><b class="mono">`+e(msg)+`</b></div>`)
+}
+
+// subNext mirrors pkg/licence's allowed subscription transitions for the UI.
+var subNext = map[string][]string{"created": {"payment_pending", "paid", "cancelled"}, "payment_pending": {"paid", "cancelled"}, "paid": {"revoked"}}
