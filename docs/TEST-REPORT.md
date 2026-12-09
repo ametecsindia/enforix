@@ -1,4 +1,13 @@
-# Testing & QA report — Milestone 1
+# Testing & QA report
+
+## Update 2026-12-09 ~06:30 IST
+Same command, same container: **54 tests passed, 0 failed**, race detector on. New since Milestone 1:
+admin account and recovery (e2e), signed updates (e2e + pkg/update), Central sign-in/MFA/licences,
+Customer Portal (sign-up, verification limits, domain claim, trial zip, CGST/SGST and IGST, sandbox
+payment via signed webhook, replay idempotency, invoices, tenant isolation, tickets), all 14 report
+types and the Consolidator rejecting focused reports. Windows test matrix still **NOT RUN**.
+
+## Milestone 1
 
 Executed 2026-12-09 (IST) in a Linux container (Go 1.26 toolchain, PostgreSQL 16.x local), command:
 
