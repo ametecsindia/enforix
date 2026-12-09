@@ -116,12 +116,18 @@
 | 10 | Licensing business logic | `docs/LICENSING.md` |
 | 11 | Key management | `docs/KEY-MANAGEMENT.md` |
 | 12 | Windows enforcement architecture + build/test | `docs/WINDOWS-BUILD-AND-TEST.md` |
-| 22–24 | Server deployment / backup / rollback | `deployment/DEPLOYMENT.md` (draft, not executed) |
+| 22–24 | Server deployment / backup / rollback | `docs/SERVER-DEPLOYMENT.md` (systemd) + `deploy/docker/README.md` (compose); not executed |
 | 25 | Testing & QA report | `docs/TEST-REPORT.md` |
 | — | Milestone 1 report | `docs/MILESTONE-1-REPORT.md` |
 | 27 | Known limitations | `docs/KNOWN-LIMITATIONS.md` |
-| 7 | Regulatory mapping | NOT STARTED (ISO 27001:2022 Annex A refs only in templates) |
-| others | PRD, SRS, DB schema doc, user guides, SBOM, checklists | NOT STARTED |
+| 7 | Regulatory mapping | `docs/REGULATORY-MAPPING.md` (RBI MD-ITGRCA 2023, RBI CSF 2016, CERT-In 2022, DPDP Rules 2025) |
+| — | DB schema | `docs/DB-SCHEMA.md` (generated from migrations) |
+| — | User guides | `docs/ADMIN-GUIDE.md`, `docs/USER-GUIDE-EMPLOYEE.md`, `docs/CUSTOMER-PORTAL-GUIDE.md`, `docs/TROUBLESHOOTING.md` |
+| — | SBOM | `docs/SBOM.md`, `docs/sbom.cdx.json` |
+| — | Checklists | `docs/HARDENING-CHECKLIST.md`, `docs/RELEASE-CHECKLIST.md`, `docs/windows-test/` |
+| — | Capacity / cost | `docs/CAPACITY-MODEL.md` |
+| — | Requirements traceability (SRS) | `docs/SRS-TRACEABILITY.md` |
+| — | PRD | not written separately: the Blueprint PDF (v1.0) is the product requirement; scope decisions are in this file |
 
 ## Next actions (priority order)
 
