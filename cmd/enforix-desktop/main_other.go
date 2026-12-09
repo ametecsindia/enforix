@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"flag"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -35,6 +36,7 @@ func main() {
 	role := flag.Int("role", int(ipc.RoleAdmin), "0 employee, 1 auditor, 2 admin")
 	user := flag.String("user", `DEMO-PC\admin`, "")
 	hw := flag.String("hwid", "", "hashed hardware ID to send (testing trials)")
+	external := flag.Bool("external", false, "serve the Windows layout (external scripts, key header)")
 	flag.Parse()
 
 	issuer, err := os.ReadFile(*keys)
@@ -59,9 +61,29 @@ func main() {
 	}
 	go a.Run(context.Background()) // same background loop as the Windows service
 	caller := ipc.Caller{User: *user, SID: "S-1-5-21-0-0-0-1001", Role: ipc.Role(*role)}
+	page := ui.Page(bridge)
+	if *external {
+		var scripts map[string]string
+		page, scripts = ui.External("dev", ui.HTTPBridge)
+		for p, js := range scripts {
+			js := js
+			http.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/javascript")
+				w.Write([]byte(js))
+			})
+		}
+		for _, p := range []string{"/log", "/rendered", "/csp"} {
+			p := p
+			http.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				log.Printf("%s %s", p, b)
+				w.Write([]byte("{}"))
+			})
+		}
+	}
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(ui.Page(bridge)))
+		w.Write([]byte(page))
 	})
 	http.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) {
 		var req ipc.Request

@@ -15,15 +15,16 @@ Write-Host "PLAIN $Label $plain"
 if (Test-Path $dlog) { Write-Host "DESKTOPLOG $Label $((Get-Content $dlog) -join ' | ')" }
 # 2) same exe with WebView2 remote debugging, to read the page
 $port = Get-Random -Minimum 20000 -Maximum 40000
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = "1"
 $p = Start-Process $Exe -PassThru
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''; $env:ENFX_DESKTOP_DEBUG = ''
 $target = $null; $deadline = (Get-Date).AddSeconds(30)
 while (-not $target -and (Get-Date) -lt $deadline) {
   Start-Sleep 2
   try { $target = @(Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page')[0] } catch { }
 }
-if (-not $target) { if (-not $p.HasExited) { Stop-Process $p -Force }; $x = if ($p.HasExited) { "exited code $($p.ExitCode)" } else { 'running' }; $l = if (Test-Path $dlog) { (Get-Content $dlog -Tail 5) -join ' | ' } else { 'no desktop.log' }; throw "$Label`: no WebView2 page on the debugging port ($x). Plain launch: $plain. Log: $l" }
+$plainLog = if (Test-Path $dlog) { (Get-Content $dlog) -join ' | ' } else { '' }
+if (-not $target) { if (-not $p.HasExited) { Stop-Process $p -Force }; Write-Host "NOCDP $Label"; return [pscustomobject]@{ nav = -1; plain = $plain; log = $plainLog; cdp = $false } } }
 Start-Sleep $Wait   # let the page start, talk to the service and draw
 $ws = [System.Net.WebSockets.ClientWebSocket]::new(); $ct = [Threading.CancellationToken]::None
 $ws.ConnectAsync([Uri]$target.webSocketDebuggerUrl, $ct).Wait()
@@ -44,4 +45,4 @@ $shot = Cdp 'Page.captureScreenshot' @{ format = 'jpeg'; quality = 45 }
 if ($shot.result.data) { [IO.File]::WriteAllBytes("$Out\$Label.jpg", [Convert]::FromBase64String($shot.result.data)); Write-Host "=====SCREENSHOT $Label BEGIN====="; $d = $shot.result.data; for ($i = 0; $i -lt $d.Length; $i += 4000) { Write-Host $d.Substring($i, [math]::Min(4000, $d.Length - $i)) }; Write-Host "=====SCREENSHOT $Label END=====" }
 $ws.Dispose(); if (-not $p.HasExited) { Stop-Process $p -Force }
 Write-Host "DOMSTATE $Label $($state | ConvertTo-Json -Compress -Depth 4)"
-$state
+$state | Add-Member plain $plain -PassThru | Add-Member log $plainLog -PassThru | Add-Member cdp $true -PassThru

@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -39,14 +38,7 @@ import (
 // per-launch random key and the exact Host, so other local processes or web
 // pages cannot use it; the service still authorises each call from this
 // process's Windows token.
-const bridge = `(function(){var K=document.querySelector('meta[name=enfx-key]').content;
-function post(p,b){return fetch(p,{method:'POST',headers:{'X-ENFX-Key':K,'Content-Type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json()})}
-window.enfx=function(cmd,args){return post('/api',{cmd:cmd,args:args==null?null:args,token:window.__tok||''}).catch(function(e){return {ok:false,error:'ENFORIX window: '+e.message}})};
-function val(r){if(r&&r.error)throw new Error(r.error);return r.value}
-window.saveFile=function(n,b){return post('/save',{name:n,b64:b}).then(val)};
-window.diagnostics=function(){return post('/diagnostics',{}).then(val)};
-window.elevate=function(){return post('/elevate',{}).then(val)};
-window.rendered=function(n){post('/rendered',{nav:n}).catch(function(){})};})();`
+var bridge = ui.HTTPBridge
 
 func msgBox(text string) {
 	t, _ := windows.UTF16PtrFromString(text)
@@ -84,7 +76,7 @@ func main() {
 		os.Exit(1)
 	}
 	host := ln.Addr().String()
-	page := strings.Replace(ui.Page(bridge), "<head>", `<head><meta name="enfx-key" content="`+k+`">`, 1)
+	page, scripts := ui.External(k, bridge)
 	var quit = make(chan struct{}, 1)
 	last := time.Now()
 	mux := http.NewServeMux()
@@ -111,9 +103,41 @@ func main() {
 			}
 			return
 		}
+		log.Printf("page requested by %s", r.UserAgent())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(page))
+	})
+	for path, js := range scripts {
+		js := js
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			if !ok(w, r, false) {
+				return
+			}
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Write([]byte(js))
+		})
+	}
+	// Page-side evidence in desktop.log: first script ran, script errors, render.
+	mux.HandleFunc("/log", func(w http.ResponseWriter, r *http.Request) {
+		if !ok(w, r, true) {
+			return
+		}
+		var x struct{ Kind, Msg string }
+		json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&x)
+		log.Printf("page %s: %s", x.Kind, x.Msg)
+		reply(w, "", nil)
+	})
+	// CSP violation reports (sent by the browser engine itself, no script needed).
+	mux.HandleFunc("/csp", func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != host || r.Method != http.MethodPost {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 8<<10))
+		log.Printf("page CSP violation: %s", b)
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) {
 		if !ok(w, r, true) {
@@ -185,6 +209,7 @@ func main() {
 		}
 		var x struct{ Nav int }
 		json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&x)
+		log.Printf("page rendered: %d menu items", x.Nav)
 		if f := os.Getenv("ENFX_DESKTOP_LOG"); f != "" {
 			os.WriteFile(f, []byte(fmt.Sprintf("rendered nav=%d\n", x.Nav)), 0600)
 		}
@@ -213,6 +238,7 @@ func main() {
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		DataPath:      filepath.Join(local, "ENFORIX", "WebView2"),
 		AutoFocus:     true,
+		Debug:         os.Getenv("ENFX_DESKTOP_DEBUG") == "1", // CI only: DevTools + remote debugging
 		WindowOptions: webview2.WindowOptions{Title: "ENFORIX", Width: 1320, Height: 860, IconId: 1},
 	})
 	if w == nil {

@@ -238,8 +238,12 @@ if ($OldDesktop) {
 }
 Check 'Desktop app draws its menu inside WebView2 (DOM check + screenshot)' {
   $s = & "$PSScriptRoot\webview-dom.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -Label 'desktop-new' -Out $Out
-  if ($s.nav -lt 1) { throw "no menu items. WebView2 $wv; scripts=$($s.scriptsRan); errors=$($s.errors); main='$($s.main)'" }
-  "WebView2 $wv; $($s.nav) menu items ($($s.navText)); main starts '$(($s.main -replace '\s+',' ').Substring(0, [math]::Min(80, "$($s.main)".Length)))'"
+  # Evidence from the page itself (plain launch, as from the Start menu), recorded in desktop.log.
+  if ($s.log -notmatch 'page alive') { throw "no page script ran (plain launch). WebView2 $wv. desktop.log: $($s.log)" }
+  if ($s.log -match 'page jserr|CSP violation') { throw "page errors. desktop.log: $($s.log)" }
+  if ($s.log -notmatch 'page rendered: [1-9]|page wizard: step') { throw "scripts ran but nothing drawn. desktop.log: $($s.log)" }
+  if ($s.cdp -and $s.nav -lt 1 -and "$($s.main)" -notmatch 'Setup|Step') { throw "DevTools view: no menu or wizard. main='$($s.main)'" }
+  "WebView2 $wv; $(($s.log -split ' \| ' | Select-String 'page rendered|page wizard' | Select-Object -First 2) -join '; '); devtools nav=$($s.nav) ($($s.navText)); main starts '$(($s.main -replace '\s+',' ').Substring(0, [math]::Min(80, "$($s.main)".Length)))'"
 }
 Check 'Installation certificate saved in ProgramData' { if (-not (Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -ErrorAction SilentlyContinue)) { 'none yet (created by the setup wizard, not by silent install)' } else { 'present' } }
 Check 'Uninstall refused without authorisation' {

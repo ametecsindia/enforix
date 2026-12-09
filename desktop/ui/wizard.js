@@ -95,6 +95,7 @@
     const [title, render] = STEPS[W.i]; const box = document.getElementById('wbody');
     document.getElementById('wsteps').innerHTML = STEPS.map((_, k) => `<span class="${k <= W.i ? 'on' : ''}"></span>`).join('');
     document.getElementById('wtitle').textContent = `Step ${W.i + 1} of ${STEPS.length} · ${title}`;
+    if (window.enfxLog) window.enfxLog('wizard', `step ${W.i + 1} of ${STEPS.length}: ${title}`);
     box.innerHTML = '<div class="empty"><span class="spin"></span> Working…</div>';
     try { box.innerHTML = await render(); } catch (e) { box.innerHTML = `<div class="note e">${esc(e.message)}</div>`; }
     document.getElementById('wback').disabled = W.i === 0;
