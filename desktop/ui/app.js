@@ -60,6 +60,7 @@ const PAGES = {};
 async function route() {
   const page = location.hash.slice(1) || 'overview';
   renderNav();
+  if (window.rendered && !window.__renderedSent) { window.__renderedSent = true; window.rendered(document.querySelectorAll('nav a').length); }
   const fn = PAGES[page] || PAGES.overview;
   $('main').innerHTML = `<div class="wrap"><div class="empty"><span class="spin"></span> Loading…</div></div>`;
   try { $('main').innerHTML = await fn(); bind(page); }

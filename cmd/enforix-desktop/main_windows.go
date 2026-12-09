@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -43,7 +44,8 @@ window.enfx=function(cmd,args){return post('/api',{cmd:cmd,args:args==null?null:
 function val(r){if(r&&r.error)throw new Error(r.error);return r.value}
 window.saveFile=function(n,b){return post('/save',{name:n,b64:b}).then(val)};
 window.diagnostics=function(){return post('/diagnostics',{}).then(val)};
-window.elevate=function(){return post('/elevate',{}).then(val)};})();`
+window.elevate=function(){return post('/elevate',{}).then(val)};
+window.rendered=function(n){post('/rendered',{nav:n}).catch(function(){})};})();`
 
 func msgBox(text string) {
 	t, _ := windows.UTF16PtrFromString(text)
@@ -157,6 +159,19 @@ func main() {
 		if err == nil {
 			quit <- struct{}{}
 		}
+	})
+	// Render check for CI (ENFX_DESKTOP_LOG): proves the page's scripts ran, the
+	// service answered and the menu was drawn inside the real WebView2.
+	mux.HandleFunc("/rendered", func(w http.ResponseWriter, r *http.Request) {
+		if !ok(w, r, true) {
+			return
+		}
+		var x struct{ Nav int }
+		json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&x)
+		if f := os.Getenv("ENFX_DESKTOP_LOG"); f != "" {
+			os.WriteFile(f, []byte(fmt.Sprintf("rendered nav=%d\n", x.Nav)), 0600)
+		}
+		reply(w, "", nil)
 	})
 	go http.Serve(ln, mux)
 	url := "http://" + host + "/?k=" + k

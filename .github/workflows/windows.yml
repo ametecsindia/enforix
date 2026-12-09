@@ -74,6 +74,15 @@ jobs:
         run: go test -count=1 -p 1 ./...
       - uses: actions/download-artifact@v4
         with: { name: enforix-windows, path: artifact }
+      - name: Latest Edge WebView2 Evergreen runtime (match customer PCs)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $k = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          "before: $((Get-ItemProperty $k -ErrorAction SilentlyContinue).pv)"
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\wv2.exe"
+          Start-Process "$env:RUNNER_TEMP\wv2.exe" -ArgumentList '/silent', '/install' -Wait
+          "after: $((Get-ItemProperty $k -ErrorAction SilentlyContinue).pv)"
       - name: Install / use / uninstall smoke test
         shell: pwsh
         run: >

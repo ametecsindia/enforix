@@ -226,16 +226,19 @@ if ($Consolidator) {
 }
 
 # ------------------------------------------------------------ desktop app (WebView2)
-$soft['Desktop app starts (WebView2) and renders'] = $true
-Check 'Desktop app starts (WebView2) and renders' {
-  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; Start-Sleep 15; $p.Refresh()
-  if ($p.HasExited) { throw "exited with code $($p.ExitCode)" }
+Check 'Desktop app renders its menu inside WebView2 (page scripts ran, service answered)' {
+  $wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
+  $log = "$Out\desktop-render.txt"; Remove-Item $log -ErrorAction SilentlyContinue; $env:ENFX_DESKTOP_LOG = $log
+  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:ENFX_DESKTOP_LOG = ''
+  $deadline = (Get-Date).AddSeconds(60); while (-not (Test-Path $log) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep 2; $p.Refresh() }
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("$Out\desktop-app.png")
-  $title = $p.MainWindowTitle; Stop-Process $p -Force
-  if ($title -ne 'ENFORIX') { throw "running, but window title '$title' (no interactive desktop?) - see desktop-app.png" }
-  "window '$title', screenshot $($b.Width)x$($b.Height)"
+  $exited = $p.HasExited; if (-not $exited) { Stop-Process $p -Force }
+  if ($exited) { throw "exited with code $($p.ExitCode) (WebView2 $wv)" }
+  if (-not (Test-Path $log)) { throw "no menu drawn within 60 s (WebView2 $wv) - see desktop-app.png" }
+  $t = (Get-Content $log -Raw).Trim(); if ($t -notmatch 'nav=([1-9]\d*)') { throw "$t (WebView2 $wv)" }
+  "$t, WebView2 runtime $wv"
 }
 Check 'Installation certificate saved in ProgramData' { if (-not (Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -ErrorAction SilentlyContinue)) { 'none yet (created by the setup wizard, not by silent install)' } else { 'present' } }
 Check 'Uninstall refused without authorisation' {
