@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"enforix.in/enforix/desktop/ui"
+	"enforix.in/enforix/pkg/diag"
 	"enforix.in/enforix/pkg/ipc"
 )
 
@@ -25,7 +26,7 @@ import (
 const bridge = `window.__p={};window.__n=0;
 window.enfx=(cmd,args)=>new Promise(r=>{const id=++window.__n;window.__p[id]=r;window.__enfxAsync(id,cmd,JSON.stringify(args??null),window.__tok||'')});
 window.__enfxDone=(id,res)=>{const f=window.__p[id];delete window.__p[id];if(f)f(res)};
-window.saveFile=(n,b)=>window.__saveFile(n,b);window.elevate=()=>window.__elevate();`
+window.saveFile=(n,b)=>window.__saveFile(n,b);window.elevate=()=>window.__elevate();window.diagnostics=()=>window.__diagnostics();`
 
 func msgBox(text string) {
 	t, _ := windows.UTF16PtrFromString(text)
@@ -76,6 +77,16 @@ func main() {
 		}
 		p := filepath.Join(dir, base)
 		return p, os.WriteFile(p, data, 0600)
+	})
+	// Support bundle on the user's Desktop (works even when the service is down).
+	w.Bind("__diagnostics", func() (string, error) {
+		dir, err := windows.KnownFolderPath(windows.FOLDERID_Desktop, 0)
+		if err != nil {
+			home, _ := os.UserHomeDir()
+			dir = filepath.Join(home, "Desktop")
+		}
+		p := filepath.Join(dir, diag.FileName())
+		return p, os.WriteFile(p, diag.Bundle("desktop", nil), 0600)
 	})
 	w.Bind("__elevate", func() error {
 		exe, _ := os.Executable()

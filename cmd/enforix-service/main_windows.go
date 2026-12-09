@@ -70,7 +70,7 @@ func start(ctx context.Context, elog func(string)) error {
 		CollectPosture: posture.Collect, HardwareID: hwid.Get, SaveToDesktop: saveToDesktop,
 		UpdateKeysPEM: updateKeys, UpdateURL: updateURL, RunInstaller: runInstaller})
 	if err != nil {
-		return err
+		return fmt.Errorf("start ENFORIX agent (data folder %s): %w", dir, err)
 	}
 	var auditors *windows.SID
 	if sid, _, _, err := windows.LookupSID("", "ENFORIX Auditors"); err == nil {
@@ -79,7 +79,7 @@ func start(ctx context.Context, elog func(string)) error {
 	stop := make(chan struct{})
 	go func() {
 		if err := ipc.Serve(a.Disp, auditors, stop); err != nil {
-			elog("IPC stopped: " + err.Error())
+			elog("IPC stopped: " + err.Error() + ". The ENFORIX app and enforixctl cannot reach the service until it restarts; enforcement continues.")
 		}
 	}()
 	a.Run(ctx)
@@ -94,13 +94,23 @@ func (s *service) Execute(args []string, r <-chan svc.ChangeRequest, st chan<- s
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- start(ctx, func(m string) { s.elog.Warning(1, m) }) }()
+	if s.elog != nil {
+		s.elog.Info(10, "ENFORIX service "+Version+" starting")
+	}
+	warn := func(m string) {
+		if s.elog != nil {
+			s.elog.Warning(1, m)
+		}
+	}
+	go func() { done <- start(ctx, warn) }()
 	st <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for {
 		select {
 		case err := <-done:
 			if err != nil {
-				s.elog.Error(1, "ENFORIX service failed: "+err.Error())
+				if s.elog != nil {
+					s.elog.Error(1, "ENFORIX service failed: "+err.Error())
+				}
 				return true, 1 // non-zero exit => SCM recovery actions restart the service
 			}
 			return false, 0

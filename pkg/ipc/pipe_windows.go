@@ -11,19 +11,23 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-var procImpersonate = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
+var (
+	procImpersonate = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
+	procWaitPipe    = windows.NewLazySystemDLL("kernel32.dll").NewProc("WaitNamedPipeW")
+)
 
 // Pipe DACL: SYSTEM and Administrators full control; Authenticated Users may
 // read/write (connect). Remote clients are rejected. What each caller may do
 // is decided per command from their token, not by the pipe ACL.
 const pipeSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)"
 
-const maxMsg = 4 << 20
+const maxMsg = 32 << 20 // reports carry PDF + evidence + client logo
 
 // Serve accepts connections until stop is closed. auditors may be nil.
 func Serve(d *Dispatcher, auditors *windows.SID, stop <-chan struct{}) error {
@@ -131,14 +135,33 @@ func identify(h windows.Handle, admins, auditors *windows.SID) (Caller, error) {
 
 type Conn struct{ f *os.File }
 
+// Dial connects to the service. The service creates one pipe instance at a
+// time, so concurrent calls from the UI briefly see "busy" or "not found"
+// between instances: wait and retry for up to 10 seconds before giving up.
 func Dial() (*Conn, error) {
 	name, _ := windows.UTF16PtrFromString(PipeName)
-	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
-		windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
-	if err != nil {
-		return nil, fmt.Errorf("ENFORIX service is not reachable: %w", err)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
+			windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
+		if err == nil {
+			return &Conn{os.NewFile(uintptr(h), "pipe")}, nil
+		}
+		if time.Now().After(deadline) || (errors.Is(err, windows.ERROR_FILE_NOT_FOUND) && time.Now().After(deadline.Add(-7*time.Second))) {
+			switch {
+			case errors.Is(err, windows.ERROR_FILE_NOT_FOUND):
+				return nil, errors.New("the ENFORIX Security Service is not running (start it in Windows Services, or repair ENFORIX from Settings > Apps)")
+			case errors.Is(err, windows.ERROR_ACCESS_DENIED):
+				return nil, errors.New("access to the ENFORIX service was denied for this Windows account")
+			}
+			return nil, fmt.Errorf("ENFORIX service is not reachable: %w", err)
+		}
+		if errors.Is(err, windows.ERROR_PIPE_BUSY) {
+			procWaitPipe.Call(uintptr(unsafe.Pointer(name)), 2000)
+		} else {
+			time.Sleep(200 * time.Millisecond)
+		}
 	}
-	return &Conn{os.NewFile(uintptr(h), "pipe")}, nil
 }
 
 func (c *Conn) Close() error { return c.f.Close() }

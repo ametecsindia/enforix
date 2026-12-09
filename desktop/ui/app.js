@@ -325,7 +325,8 @@ PAGES.settings = async () => {
     <h3 style="margin-top:18px">Emergency recovery</h3><p>Removes all ENFORIX restrictions immediately (your other policies are untouched) until you resume. Use when a business-critical application is blocked.</p>
     ${isAdmin() ? (S.status.recovery_mode ? '<button class="p" id="recexit">Resume enforcement</button>' : '<div class="row"><input id="recreason" placeholder="Reason (required)" style="flex:1"><button class="d" id="recenter">Enter recovery</button></div>') : ''}</div></div></div>`;
 };
-PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p></div>
+PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p>
+    <h4>Diagnostics</h4><p class="muted">A zip with ENFORIX service and Windows status only: no user names, PC name, employee details, documents or browsing data. Attach it to your support ticket.</p><button class="p" id="diaghelp">Save diagnostics</button></div>
   <div class="card"><h3>Something important is blocked?</h3><ol class="clean"><li>An administrator can add a temporary exception (Temporary Exceptions).</li><li>Or roll back to the previous policy (Security Policies).</li><li>In an emergency, use Settings → Emergency recovery.</li></ol></div></div></div>`;
 PAGES.about = async () => head('About ENFORIX', '') + `<div class="wrap"><div class="card" style="text-align:center"><img src="${window.ENFX_LOGO}" style="height:150px"><h2 style="color:var(--navy);margin:8px 0 2px">Enforce. Protect. Comply.</h2>
   <p class="muted">Version ${esc(S.status.version)} · © Ametecs India Private Limited · enforix.in</p><p>Installation ID: <b class="mono" style="font-size:14px">${esc(S.status.installation_id)}</b></p>
@@ -386,6 +387,7 @@ function bind(page) {
     if (el.dataset.temp) { const v = $('#emin').value; if (v === 'custom') { const t = $('#eexp').value; if (!t) throw new Error('Choose the custom expiry'); args.expires_at = new Date(t).toISOString(); } else args.minutes = +v; }
     showApplyResult(await api('exception.add', args));
   });
+  on('diaghelp', saveDiagnostics);
   on('export', async () => { const b = await api('policy.export'); const p = await saveFiles([[`ENFORIX-policy-${new Date().toISOString().slice(0, 10)}.enfxpolicy`, b]]); toast('Saved ' + p[0]); });
   on('import', async () => { const f = $('#impfile').files[0]; if (!f) throw new Error('Choose a .enfxpolicy file'); await previewAndApply({ package: await fileToB64(f), keep_exceptions: true }, 'imported policy'); });
   on('genreport', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing and signing…'; const r = await api('report.generate', { kind: ($('#repkind') || {}).value || '' });
@@ -493,7 +495,9 @@ async function start() {
   catch (e) {
     document.body.innerHTML = `<main style="display:grid;place-items:center"><div class="card" style="max-width:620px;text-align:center"><img src="${window.ENFX_LOGO}" style="height:120px">
       <h2 style="color:var(--navy)">ENFORIX service is not running</h2><p>${esc(e.message)}</p>
-      <div class="note" style="text-align:left">Install or start the <b>ENFORIX Security Service</b> (run <span class="mono">install.ps1</span> from the ENFORIX package as administrator), then reopen this window. The desktop application only displays and changes what the service actually enforces.</div></div></main>`;
+      <div class="note" style="text-align:left">Start the <b>ENFORIX Security Service</b> (Windows Services, or restart the PC). If it will not start, repair ENFORIX from Settings &gt; Apps &gt; ENFORIX &gt; Modify, or run the ENFORIX MSI again as administrator. The desktop application only displays and changes what the service actually enforces.</div>
+      <p><button class="p" id="diagbtn">Save diagnostics for support</button></p><p class="muted">Creates a zip file with service and Windows status only: no user names, PC name, employee details or documents.</p></div></main>`;
+    $('#diagbtn').onclick = saveDiagnostics;
     return;
   }
   const s = await api('setup.state');
@@ -501,6 +505,14 @@ async function start() {
   if (wizard && isAdmin()) return window.ENFX_WIZARD(s);
   main();
   if (wizard && S.admin.configured) { window.__afterSignIn = async () => window.ENFX_WIZARD(await api('setup.state')); signIn('Setup is not finished on this PC. Sign in to continue the setup wizard.'); }
+}
+async function saveDiagnostics() {
+  try {
+    if (window.diagnostics) { toast('Saved ' + await window.diagnostics() + ' — attach it to your support ticket.'); return; }
+    const d = await api('diagnostics');
+    const p = await saveFiles([[`ENFORIX-diagnostics-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.json`, btoa(unescape(encodeURIComponent(JSON.stringify(d, null, 2))))]]);
+    toast('Saved ' + p[0]);
+  } catch (e) { toast('Could not save diagnostics: ' + e.message, true); }
 }
 function main() { window.onhashchange = route; route(); }
 window.ENFX = { api, esc, IST, badge, toast, modal, S, previewAndApply, saveFiles, route, refreshStatus, start, main, fileToB64, head, showRecoveryKey, signIn, certificate };

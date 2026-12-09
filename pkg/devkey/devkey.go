@@ -48,7 +48,7 @@ func LoadOrCreate(path string) (crypto.Signer, error) {
 	if err == nil {
 		raw, err := unprotect(b)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("device key %s cannot be decrypted (copied from another PC, or Windows was reinstalled?): %w", path, err)
 		}
 		return sign.ParsePrivatePEM(raw)
 	}

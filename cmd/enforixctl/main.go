@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/diag"
 	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/sign"
@@ -37,6 +38,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
   assess                                   run the Windows security assessment now
   licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
   recovery enter -reason R | exit
+  diagnostics [-out DIR]                   support zip (no personal data); default: current folder
   uninstall-authorize         allow uninstalling ENFORIX for 15 minutes (ENFORIX administrator)
   admin    status | create | password | recovery-key | reset-key | reset-email
            ENFORIX administrator account (separate from Windows accounts)
@@ -51,6 +53,16 @@ func main() {
 	switch os.Args[1] {
 	case "status":
 		show(do("status", nil))
+	case "diagnostics":
+		fs := flag.NewFlagSet("diagnostics", flag.ExitOnError)
+		out := fs.String("out", ".", "folder for the zip")
+		fs.Parse(args)
+		p := filepath.Join(*out, diag.FileName())
+		if err := os.WriteFile(p, diag.Bundle("enforixctl", nil), 0600); err != nil {
+			fmt.Fprintln(os.Stderr, "ENFORIX:", err)
+			os.Exit(1)
+		}
+		fmt.Println("saved", p)
 	case "assess":
 		show(do("posture.run", nil))
 	case "asset":

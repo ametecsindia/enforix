@@ -305,6 +305,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		json.Unmarshal(raw, &x)
 		return a.GenerateReport(context.Background(), c.User, x.Kind)
 	})
+	d.Register("diagnostics", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.Diagnostics(), nil })
 	d.Register("report.kinds", E, func(ipc.Caller, json.RawMessage) (any, error) { return evidence.Kinds, nil })
 	d.Register("posture.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		if a.cfg.CollectPosture == nil {
