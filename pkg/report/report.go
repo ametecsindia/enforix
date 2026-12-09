@@ -335,7 +335,13 @@ func EndpointPDF(r *evidence.Report, keyID, docHash string, w io.Writer) error {
 	if len(r.Controls) > 0 {
 		d.H("Summary")
 		d.Summary(r.Summary())
-		d.Para("PASS is only reported where the control was observed working or read from current Windows state. A configured but untested restriction is NOT VERIFIED. Controls this build cannot enforce are UNSUPPORTED.")
+		d.Para("What the results mean. PASS: checked and working as the policy requires (only reported where the control was observed working or read from current Windows state). " +
+			"FAIL: checked and not working as required; action is needed (see the detail). " +
+			"REVIEW: needs a person to look at it; usually the rule is in Audit mode (activity is recorded but not blocked yet) or Windows does not allow ENFORIX to check it automatically. " +
+			"NOT VERIFIED: configured but not yet tested (for example no such device has been plugged in). UNSUPPORTED: this build cannot enforce the control.")
+		if r.PolicyMode == "audit" {
+			d.Para("This PC is in Audit mode: ENFORIX records what it would block but does not block anything, so policy controls show REVIEW. They are enforced, and can become PASS, after an ENFORIX administrator switches to Enforce mode (Security Policies).")
+		}
 		d.H("Control results")
 		d.Controls(r.Controls)
 	}

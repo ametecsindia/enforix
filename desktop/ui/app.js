@@ -29,6 +29,86 @@ function modal(html) {
 const b64ToBytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
 const fileToB64 = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(f); });
 
+// ---------------------------------------------------------------- plain-language help (tester feedback 0.1.1)
+// What each result word means, shown wherever results are listed.
+const STATUS_HELP = {
+  PASS: 'Checked by ENFORIX and working as the policy requires.',
+  FAIL: 'Checked and NOT working as required. Action is needed (see the detail).',
+  REVIEW: 'Needs a person to look at it. Usually the rule is in Audit mode (recorded, not blocked yet), or Windows does not let ENFORIX check it automatically.',
+  'NOT VERIFIED': 'Set up, but ENFORIX could not test it yet (for example no such device has been plugged in).',
+};
+const statusLegend = () => `<div class="note"><b>What the results mean</b><ul class="clean" style="margin:6px 0 0">${Object.entries(STATUS_HELP).map(([k, v]) => `<li>${badge(k)} ${esc(v)}</li>`).join('')}</ul></div>`;
+const MODE_HELP = `<b>Audit mode</b> means ENFORIX only <b>records</b> what it would block (for example a pen drive being plugged in, or a blocked website being opened). Nothing is stopped, so work is not disrupted while you check that the rules suit your office. Results show REVIEW.<br>
+  <b>Enforce mode</b> means the rules are <b>applied</b>: blocked devices, websites and applications are stopped on this PC. To switch, an ENFORIX administrator opens <b>Security Policies</b>, picks the template and clicks <b>Review and enforce</b>. To go back, click <b>Preview in audit mode</b> on the same page.`;
+// Plain names and explanations for the Windows security checks.
+const POSTURE_HELP = {
+  'SYS-OS-001': ['Windows version still supported', 'Microsoft still sends security fixes for this Windows version.', 'Upgrade to a supported Windows 10/11 version.'],
+  'SYS-OS-002': ['Windows edition', 'Pro, Enterprise or Education is needed for device control. Home edition cannot enforce device rules.', 'Upgrade Windows Home to Pro.'],
+  'SYS-PATCH-001': ['Security updates installed', 'Windows monthly security updates were installed recently.', 'Open Windows Update and install all updates.'],
+  'SYS-PATCH-002': ['Windows Update allowed to run', 'The Windows Update service is not switched off.', 'Set the Windows Update service back to Manual or Automatic.'],
+  'SYS-AV-001': ['Antivirus running', 'An antivirus (for example Microsoft Defender) is installed and its real-time protection is on.', 'Turn on real-time protection in Windows Security.'],
+  'SYS-AV-002': ['Antivirus up to date', 'The antivirus has recent virus definitions.', 'Update the antivirus.'],
+  'SYS-FW-001': ['Windows Firewall on', 'The firewall is on for office, home and public networks.', 'Turn the firewall on in Windows Security.'],
+  'SYS-ENC-001': ['Disk encryption (BitLocker)', 'The C: drive is encrypted, so data cannot be read if the laptop is lost or stolen.', 'Turn on BitLocker (Settings > Privacy & security > Device encryption / BitLocker). Keep the recovery key safe.'],
+  'SYS-HW-001': ['Secure Boot', 'A firmware setting that stops harmful software loading before Windows starts.', 'Turn on Secure Boot in the PC\'s BIOS/UEFI setup (ask your hardware vendor or IT).'],
+  'SYS-HW-002': ['TPM security chip', 'A chip that protects encryption keys and sign-in. Windows 11 needs TPM 2.0.', 'Enable TPM in the BIOS/UEFI setup.'],
+  'SYS-ACC-001': ['Strong Windows passwords', 'Windows requires passwords of at least 12 characters with a mix of letters, numbers and symbols.', 'Set the local password policy (or your domain policy) to minimum length 12 with complexity.'],
+  'SYS-ACC-002': ['Lock after wrong passwords', 'Windows locks the account after repeated wrong passwords, which stops guessing attacks.', 'Set an account lockout threshold (for example 10 attempts).'],
+  'SYS-ACC-003': ['Automatic screen lock', 'The screen locks by itself when the PC is left unattended.', 'Set "Interactive logon: machine inactivity limit" to 900 seconds or less.'],
+  'SYS-ACC-004': ['Administrator accounts', 'Lists who has full administrator rights on this PC. A person should confirm each one is needed.', 'Remove administrator rights from accounts that do not need them.'],
+  'SYS-ACC-005': ['Guest account off', 'The built-in Guest account, which needs no password, is disabled.', 'Disable the Guest account.'],
+  'SYS-RDP-001': ['Remote Desktop protected', 'Remote Desktop is off, or requires secure sign-in (NLA).', 'Turn Remote Desktop off, or turn on Network Level Authentication.'],
+  'SYS-LOG-001': ['Clock synchronisation service', 'The Windows Time service is running, so log times are correct.', 'Start the Windows Time service.'],
+  'SYS-LOG-002': ['Windows event logs', 'Windows keeps security event logs that auditors may ask for.', 'Increase the Security log size (for example 196 MB or more).'],
+  'SYS-LOG-003': ['Clock matches Indian standard time servers', 'CERT-In (2022) asks organisations to sync clocks with NIC or NPL time servers so logs can be matched.', 'Set the time server to time.nplindia.org or samay1.nic.in (w32tm /config /manualpeerlist:samay1.nic.in /syncfromflags:manual /update).'],
+  'WEB-BYPASS-001': ['No unmanaged web browsers', 'Only Chrome and Edge are installed. Website rules apply to these two browsers; other browsers could bypass them.', 'Uninstall other browsers (Firefox, Opera, Brave …) or block them in Application Control.'],
+};
+const postureRows = (rs) => `<table><tr><th>What was checked</th><th>Result</th><th>What it means</th><th>What to do</th></tr>${rs.map((r) => { const h = POSTURE_HELP[r.id] || [r.title, '', r.recommendation || ''];
+  return `<tr><td><b>${esc(h[0])}</b><small class="mono">${esc(r.id)}</small></td><td>${badge(r.status)}<small>${esc(r.detail)}</small></td><td><small>${esc(h[1])}</small></td><td><small>${r.status === 'PASS' ? 'Nothing' : esc(h[2] || r.recommendation || '')}</small></td></tr>`; }).join('')}</table>`;
+// What each device type is, in plain words.
+const DEVICE_HELP = {
+  usb_storage: 'USB storage: pen drives, external hard disks and SSDs. Data can be copied out on them.',
+  sd_card: 'Memory card readers (SD/microSD). Data can be copied out on cards.',
+  cd_dvd: 'CD/DVD drive. Data can be written to discs.',
+  mobile_mtp: 'Mobile phone connected by cable for file transfer (photos/files).',
+  bluetooth_adapter: 'Bluetooth radio. Used for wireless headsets and mice, but also for sending files to phones.',
+  usb_network: 'USB network device, for example a USB internet dongle or phone USB tethering. Can bypass the office network.',
+  printer: 'Printer. Documents can leave the office on paper.',
+  scanner: 'Scanner or imaging device.',
+  webcam: 'Camera (webcam).',
+};
+// Device found by Windows -> ENFORIX device type, or null for built-in/virtual devices ENFORIX does not control.
+const VIRTUAL_DEV = /^(SWD\\|ROOT\\|\{|HTREE\\|ACPI\\)|WAN Miniport|Hyper-V|Virtual|VirtualBox|VMware|Kernel Debug|Wi-Fi Direct|Teredo|ISATAP/i;
+function deviceCategory(d) {
+  const id = d.instance_id || '', cls = d.class || '';
+  if (VIRTUAL_DEV.test(id) || VIRTUAL_DEV.test(d.name || '')) return null;
+  if (/^USBSTOR/i.test(id) || (cls === 'DiskDrive' && /^USB/i.test(id))) return 'usb_storage';
+  if (/^SD\\|^SDBUS/i.test(id)) return 'sd_card';
+  if (cls === 'CDROM') return 'cd_dvd';
+  if (cls === 'WPD') return 'mobile_mtp';
+  if (cls === 'Bluetooth' && /^USB\\|^PCI\\/i.test(id)) return 'bluetooth_adapter';
+  if (cls === 'Net') return /^USB\\/i.test(id) ? 'usb_network' : null; // built-in Wi-Fi/Ethernet are not peripherals
+  if (cls === 'Printer' || cls === 'PrintQueue') return 'printer';
+  if (cls === 'Image') return 'scanner';
+  // Cameras are controlled for all apps under Media Control, not per device.
+  return null;
+}
+// Domain typed by a person -> plain host name (no https://, www., path or port).
+const normDomain = (v) => String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#:].*$/, '').replace(/^www\./, '').replace(/\.$/, '');
+const validDomain = (d) => /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(d);
+// Shrinks a logo picture in the page so any size can be chosen (the service accepts up to 512 KB).
+async function shrinkLogo(f) {
+  if (f.size <= 500 * 1024) return fileToB64(f);
+  const img = new Image(); // data: URL, because the page's CSP allows only data: images
+  await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('This file is not a picture ENFORIX can read. Use PNG or JPG.')); fileToB64(f).then((b) => { img.src = 'data:' + (f.type || 'image/png') + ';base64,' + b; }, no); });
+  for (const max of [800, 600, 400, 300]) {
+    const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    for (const type of ['image/png', 'image/jpeg']) { const b64 = c.toDataURL(type, 0.9).split(',')[1]; if (b64.length * 3 / 4 <= 500 * 1024) return b64; }
+  }
+  throw new Error('Could not make this logo small enough. Use a smaller picture.');
+}
+
 const S = { status: null, catalog: [], role: 'employee', current: null, verify: null, admin: {} };
 const isAdmin = () => S.role === 'security-administrator';
 const isAuditor = () => S.role !== 'employee';
@@ -110,7 +190,10 @@ function setCategory(p, cat, action) {
   if (action !== 'allow') { const c = S.catalog.find((x) => x.ID === cat); p.rules.push({ id: nextId(p, cat), category: cat, title: c ? c.Title : cat, target: { any: true }, action, priority: 100, audit: true }); }
 }
 function addItem(p, cat, target, action, title) {
-  p.rules = p.rules || []; p.rules.push({ id: nextId(p, cat), category: cat, title: title || `${actionLabel[action]}: ${targetText(target)}`, target, action, priority: 100, audit: true });
+  p.rules = p.rules || [];
+  const same = p.rules.find((r) => r.category === cat && targetText(r.target).toLowerCase() === targetText(target).toLowerCase());
+  if (same) throw new Error(`${targetText(target)} is already in the list (${actionLabel[same.action]}). Remove it first to change it.`);
+  p.rules.push({ id: nextId(p, cat), category: cat, title: title || `${actionLabel[action]}: ${targetText(target)}`, target, action, priority: 100, audit: true });
 }
 
 // Draft -> Validate/Preview -> confirm -> Apply -> Verify result
@@ -161,6 +244,7 @@ PAGES.overview = async () => {
   return head('Overview', 'Current protection status of this computer') + `<div class="wrap">
   <div class="card hero"><div class="shield ${heroCls}">⛨</div><div><h2>${esc(heroTitle)}</h2>
     <p>${st.policy ? `${esc(st.policy.name)} v${esc(st.policy.version)} · applied ${IST(st.policy.applied_at)}` : 'An administrator must choose and apply a policy.'}</p></div></div>
+  ${st.policy && st.policy.mode === 'audit' && !st.recovery_mode ? `<div class="note w" style="margin-top:12px">${MODE_HELP}${isAdmin() ? '<div style="margin-top:8px"><button class="p" data-go="policies">Go to Security Policies to switch to Enforce</button></div>' : ''}</div>` : ''}
   <div class="grid g4" style="margin-top:16px">
     <div class="card kpi"><div class="v">${isAuditor() ? tot('PASS') : (counts.PASS || 0)}</div><div class="l">Verified controls (PASS)</div></div>
     <div class="card kpi"><div class="v">${isAuditor() ? tot('FAIL') : (counts.FAIL || 0)}</div><div class="l">Failed controls</div></div>
@@ -168,7 +252,7 @@ PAGES.overview = async () => {
     <div class="card kpi"><div class="v">${lic && lic.state !== 'not_activated' ? esc(lic.days_remaining) : '—'}</div><div class="l">Licence days remaining · ${esc(lic ? lic.state.replace(/_/g, ' ') : 'unknown')}${lic && lic.licence && lic.licence.trial ? ' · free trial' : ''}</div></div>
   </div>
   ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Control verification <button id="reverify">Verify now</button></h3>
-    ${cs.length ? `<table><tr><th>Control</th><th>Result</th><th>Detail</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}
+    ${cs.length ? `<table><tr><th>Control</th><th>Result</th><th>Detail</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}${cs.length ? statusLegend() : ''}
     ${S.verify ? `<p class="muted">Audit log: ${S.verify.log_records} records, ${S.verify.log_broken_at ? `<b style="color:var(--fail)">integrity broken at record ${S.verify.log_broken_at}</b>` : 'hash chain intact'}.</p>` : ''}</div>`
       : `<div class="note" style="margin-top:16px">This computer is protected by your organisation's ENFORIX security policy. Contact your IT administrator for exceptions. ENFORIX does not take screenshots, record your screen, log keystrokes or track your browsing.</div>`}
   </div>`;
@@ -189,10 +273,10 @@ async function itemList(cats, label) {
 
 PAGES.device = modulePage('device', 'Device Control', 'USB storage, phones, Bluetooth, printers, scanners and network adapters', async () => {
   let devs = []; try { devs = ((await api('inventory.get')).devices) || []; } catch { }
-  const rows = devs.filter((d) => /^(USB|USBSTOR|BTH|SWD\\PRINTENUM|SD)/i.test(d.instance_id) || ['Printer', 'Bluetooth', 'WPD', 'DiskDrive', 'Camera', 'Image'].includes(d.class));
+  const rows = devs.filter((d) => deviceCategory(d));
   return (await itemList(['usb_storage', 'sd_card', 'cd_dvd', 'mobile_mtp', 'bluetooth_adapter', 'usb_network', 'printer', 'scanner'], 'Approved and blocked devices')) +
     `<div class="card" style="margin-top:16px"><h3>Devices present at last assessment <button data-go="system">Run assessment</button></h3>
-    ${rows.length ? `<table><tr><th>Device</th><th>Class</th><th>Instance ID</th><th></th></tr>${rows.map((d) => `<tr><td>${esc(d.name)}</td><td>${esc(d.class)}</td><td class="mono">${esc(d.instance_id)}</td>
+    ${rows.length ? `<table><tr><th>Device</th><th>What it is</th><th>Instance ID</th><th></th></tr>${rows.map((d) => `<tr><td>${esc(d.name)}</td><td><small>${esc(DEVICE_HELP[deviceCategory(d)])}</small></td><td class="mono">${esc(d.instance_id)}</td>
       <td>${isAdmin() ? `<div class="row"><button data-approve="${esc(d.instance_id)}" data-class="${esc(d.class)}">Approve</button><button class="d" data-blockdev="${esc(d.instance_id)}" data-class="${esc(d.class)}">Block</button></div>` : ''}</td></tr>`).join('')}</table>`
       : '<div class="empty">No device inventory yet. Run a security assessment from System Security.</div>'}
     <div class="note">Devices are identified by Windows device instance ID, never by display name. Keyboards, mice and headsets are not affected by storage, printer or tethering rules.</div></div>`;
@@ -229,8 +313,7 @@ PAGES.network = modulePage('network', 'Network Security', 'Firewall assessment, 
 PAGES.system = async () => {
   const last = S.lastPosture;
   return head('System Security', 'Windows security posture: detection and recommendations only', isAuditor() ? '<button class="p" id="runposture">Run assessment</button>' : '') + `<div class="wrap">
-    ${last ? `<div class="card"><h3>Assessment ${IST(last.facts.collected_at)}</h3><table><tr><th>Check</th><th>Result</th><th>Detail</th><th>Recommendation</th></tr>
-      ${last.results.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td><td><small>${esc(c.recommendation || '')}</small></td></tr>`).join('')}</table></div>`
+    ${last ? `<div class="card"><h3>Assessment ${IST(last.facts.collected_at)}</h3>${postureRows(last.results)}${statusLegend()}</div>`
       : '<div class="card empty">Run an assessment to read the current Windows security configuration. It is read-only: ENFORIX never disables antivirus and never enables BitLocker without your approval.</div>'}</div>`;
 };
 PAGES.policies = async () => {
@@ -365,7 +448,7 @@ function bind(page) {
       if (s.value !== 'allow') addItem(p, 'web_category', { web_category: s.dataset.webcat }, s.value, 'Website category: ' + s.dataset.webcat); }, `category ${s.dataset.webcat} → ${s.value}`);
   });
   document.querySelectorAll('[data-delrule]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => { p.rules = p.rules.filter((r) => r.id !== b.dataset.delrule); }, 'remove ' + b.dataset.delrule));
-  const devCat = (cls, id) => /^USBSTOR/i.test(id) || cls === 'DiskDrive' ? 'usb_storage' : cls === 'Printer' ? 'printer' : cls === 'Bluetooth' || /^BTH/i.test(id) ? 'bluetooth_adapter' : cls === 'Net' ? 'usb_network' : cls === 'Image' ? 'scanner' : cls === 'WPD' ? 'mobile_mtp' : 'usb_storage';
+  const devCat = (cls, id) => { const c = deviceCategory({ class: cls, instance_id: id }); if (!c) throw new Error('ENFORIX cannot control this kind of device'); return c; };
   document.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.approve), { instance_id: b.dataset.approve }, 'allow', 'Approved device'), 'approve device'));
   document.querySelectorAll('[data-blockdev]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.blockdev), { instance_id: b.dataset.blockdev }, 'block', 'Blocked device'), 'block device'));
   document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
@@ -373,7 +456,7 @@ function bind(page) {
   document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason })); } catch (e) { toast(e.message, true); } });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
   on('reverify', () => route());
-  on('adddom', () => { const d = $('#dom').value.trim().toLowerCase(); if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)) throw new Error('Enter a domain like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
+  on('adddom', () => { const d = normDomain($('#dom').value); if (!validDomain(d)) throw new Error('Enter a domain like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
   on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
   on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });
   on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback')); });
@@ -403,7 +486,7 @@ function bind(page) {
   on('licrel', async () => { if (!confirm('Release this licence? Protection continues, but this PC will be unlicensed.')) return; const r = await api('licence.release'); await saveFiles([['enforix-release-receipt.json', btoa(JSON.stringify(r.receipt))]]); toast(r.submitted_online ? 'Released' : 'Receipt saved — upload it in the portal'); route(); });
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
-    const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await fileToB64(lf) }); toast('Saved'); route(); });
+    const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); toast('Saved'); route(); });
   on('uninst', async () => { if (!confirm('Allow ENFORIX to be uninstalled from this PC for the next 15 minutes?')) return; await api('uninstall.authorize');
     toast('Uninstall allowed for 15 minutes: open Windows Settings > Apps > ENFORIX > Uninstall'); });
   on('logodel', async () => { await api('org.set_logo', { logo: '' }); toast('Logo removed'); route(); });
@@ -527,5 +610,5 @@ async function saveDiagnostics() {
   } catch (e) { toast('Could not save diagnostics: ' + e.message, true); }
 }
 function main() { window.onhashchange = route; route(); }
-window.ENFX = { api, esc, IST, badge, toast, modal, S, previewAndApply, saveFiles, route, refreshStatus, start, main, fileToB64, head, showRecoveryKey, signIn, certificate };
+window.ENFX = { STATUS_HELP, statusLegend, MODE_HELP, POSTURE_HELP, postureRows, DEVICE_HELP, deviceCategory, normDomain, validDomain, shrinkLogo, api, esc, IST, badge, toast, modal, S, previewAndApply, saveFiles, route, refreshStatus, start, main, fileToB64, head, showRecoveryKey, signIn, certificate };
 document.addEventListener('DOMContentLoaded', start);
