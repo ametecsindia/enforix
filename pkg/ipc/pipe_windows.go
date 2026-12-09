@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -116,11 +117,7 @@ func identify(h windows.Handle, admins, auditors *windows.SID) (Caller, error) {
 		return Caller{}, err
 	}
 	c := Caller{SID: tu.User.Sid.String(), Role: RoleEmployee}
-	if acc, dom, _, err := tu.User.Sid.LookupAccount(""); err == nil {
-		c.User = dom + `\` + acc
-	} else {
-		c.User = c.SID
-	}
+	c.User = accountName(tu.User.Sid)
 	// IsMember honours UAC: an unelevated admin's Administrators SID is
 	// deny-only, so it maps to employee until the UI is run elevated.
 	if ok, _ := tok.IsMember(admins); ok {
@@ -192,4 +189,37 @@ func CallAs(token, cmd string, args any) (*Response, error) {
 	}
 	var r Response
 	return &r, json.Unmarshal(line, &r)
+}
+
+var names sync.Map // SID string -> DOMAIN\user
+
+// accountName resolves a SID once and caches it. On a domain or Azure AD
+// laptop away from the company network LookupAccountSid can block for 30 s
+// or more, and it ran on every IPC request: the desktop app looked blank for
+// minutes (tester report, 0.1.0). Wait at most 2 s; until the lookup
+// finishes, the SID itself is used as the name.
+func accountName(sid *windows.SID) string {
+	key := sid.String()
+	if v, ok := names.Load(key); ok {
+		return v.(string)
+	}
+	cp, err := sid.Copy()
+	if err != nil {
+		return key
+	}
+	done := make(chan string, 1)
+	go func() {
+		n := key
+		if acc, dom, _, err := cp.LookupAccount(""); err == nil {
+			n = dom + `\` + acc
+		}
+		names.Store(key, n)
+		done <- n
+	}()
+	select {
+	case n := <-done:
+		return n
+	case <-time.After(2 * time.Second):
+		return key
+	}
 }

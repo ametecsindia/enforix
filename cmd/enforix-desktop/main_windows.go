@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"unsafe"
 
 	"github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
@@ -39,13 +40,14 @@ func main() {
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		DataPath:      filepath.Join(local, "ENFORIX", "WebView2"),
 		AutoFocus:     true,
-		WindowOptions: webview2.WindowOptions{Title: "ENFORIX", Width: 1320, Height: 860, Center: true, IconId: 1},
+		WindowOptions: webview2.WindowOptions{Title: "ENFORIX", Width: 1320, Height: 860, IconId: 1},
 	})
 	if w == nil {
 		msgBox("ENFORIX needs the Microsoft Edge WebView2 Runtime, which is included with Windows 11. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and try again.")
 		os.Exit(1)
 	}
 	defer w.Destroy()
+	fitToWorkArea(windows.HWND(w.Window()), 1320, 860)
 
 	w.Bind("__enfxAsync", func(id int, cmd string, args string, token string) {
 		go func() {
@@ -103,3 +105,23 @@ func main() {
 }
 
 func jsonInt(i int) string { b, _ := json.Marshal(i); return string(b) }
+
+// fitToWorkArea sizes the window to at most the screen area not covered by
+// the taskbar and centres it there. The library's own centring underflows
+// when the window is larger than the screen (1366x768 laptops, 125-150 %
+// scaling), which put the title bar off-screen (tester report, 0.1.0).
+func fitToWorkArea(h windows.HWND, wantW, wantH int32) {
+	var wa struct{ L, T, R, B int32 }
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	if r, _, _ := user32.NewProc("SystemParametersInfoW").Call(0x30 /* SPI_GETWORKAREA */, 0, uintptr(unsafe.Pointer(&wa)), 0); r == 0 {
+		return
+	}
+	aw, ah := wa.R-wa.L, wa.B-wa.T
+	w, hh := min(wantW, aw-16), min(wantH, ah-16)
+	x, y := wa.L+(aw-w)/2, wa.T+(ah-hh)/2
+	const swpNoZOrder = 0x0004
+	user32.NewProc("SetWindowPos").Call(uintptr(h), 0, uintptr(x), uintptr(y), uintptr(w), uintptr(hh), swpNoZOrder)
+	if aw < 1100 || ah < 700 { // small screen: start maximised so nothing is hidden
+		user32.NewProc("ShowWindow").Call(uintptr(h), 3 /* SW_MAXIMIZE */)
+	}
+}
