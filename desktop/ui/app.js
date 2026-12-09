@@ -383,7 +383,7 @@ PAGES.licence = async () => {
   <div class="card"><h3>Activate or renew</h3>${isAdmin() ? `<label>Activation code (from the customer portal)</label><div class="row"><input id="code" placeholder="ENFX-XXXX-XXXX-XXXX-XXXX-XXXX" style="flex:1"><button class="p" id="activate">Activate online</button></div>
     <h4>No internet on this PC?</h4><div class="row"><button id="offreq">Create offline activation request</button><button id="offren" ${L ? '' : 'disabled'}>Create offline renewal request</button></div>
     <label>Import licence file from the portal</label><div class="row"><input type="file" id="licfile"><button id="licimp">Import</button></div>
-    <h4>Other</h4><div class="row"><button id="licref" ${L && !L.offline ? '' : 'disabled'}>Check for renewal now</button><button class="d" id="licrel" ${L ? '' : 'disabled'}>Release licence (move to another PC)</button></div>` : '<p class="muted">Run as administrator to activate or renew.</p>'}</div></div></div>`;
+    <h4>Other</h4><div class="row"><button id="licref" ${L && !L.offline ? '' : 'disabled'}>Check for renewal now</button><button class="d" id="licrel" ${L ? '' : 'disabled'}>Release licence (move to another PC)</button></div>` : `<p class="muted">Only the ENFORIX administrator can activate or renew the licence.</p>${S.admin.configured ? '<button class="p" id="signin2">Sign in as ENFORIX administrator</button>' : ''}`}</div></div></div>`;
 };
 PAGES.updates = async () => { const u = await api('update.status'); const m = u.available;
   return head('Software Updates', 'Signed updates from updates.enforix.in') + `<div class="wrap"><div class="grid g2">
@@ -478,8 +478,9 @@ function bind(page) {
     const fn = r.report_id + '-' + r.kind; const paths = await saveFiles([[fn + '.pdf', r.pdf], [fn + '.csv', r.csv], [fn + '.enfxevidence', r.evidence]]);
     $('#repout').innerHTML = `<div class="note">Report <b>${esc(r.report_id)}</b> saved:<ul class="clean">${paths.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul>Evidence SHA-256: <span class="mono">${esc(r.sha256)}</span></div>`;
     el.textContent = 'Generate report'; });
-  on('activate', async () => { const l = await api('licence.activate', { code: $('#code').value }); toast('Licence ' + l.state); route(); });
-  on('offreq', async () => { const code = prompt('Activation code'); if (!code) return; const env = await api('licence.offline_request', { code }); const p = await saveFiles([['enforix-activation-request.json', btoa(JSON.stringify(env))]]); toast('Saved ' + p[0] + ' — upload it in the customer portal'); });
+  const actCode = () => { const c = $('#code').value.trim().toUpperCase().replace(/\s+/g, ''); if (!/^ENFX(-[A-Z0-9]{4,})+$/.test(c)) throw new Error('Type the activation code from the customer portal, for example ENFX-ABCD-EFGH-JKLM-NPQR-STUV'); return c; };
+  on('activate', async () => { const l = await api('licence.activate', { code: actCode() }); toast(`Licence ${l.state.replace(/_/g, ' ')}${l.licence ? ` for ${l.licence.customer_name}, valid until ${IST(l.licence.valid_until)}` : ''}`); await refreshStatus(); route(); });
+  on('offreq', async () => { const code = actCode(); const env = await api('licence.offline_request', { code }); const p = await saveFiles([['enforix-activation-request.json', btoa(JSON.stringify(env))]]); toast('Saved ' + p[0] + ' — upload it in the customer portal'); });
   on('offren', async () => { const env = await api('licence.offline_renewal_request'); const p = await saveFiles([['enforix-renewal-request.json', btoa(JSON.stringify(env))]]); toast('Saved ' + p[0]); });
   on('licimp', async () => { const f = $('#licfile').files[0]; if (!f) throw new Error('Choose the licence file'); let j = JSON.parse(await f.text()); if (j.licence) j = j.licence; const l = await api('licence.import', j); toast('Licence ' + l.state); route(); });
   on('licref', async () => { const l = await api('licence.refresh'); toast('Licence ' + l.state); route(); });

@@ -119,6 +119,13 @@ func (a *Agent) saveAdmin(acc *AdminAccount) error {
 }
 
 func (a *Agent) importAdminInit() {
+	if why, err := os.ReadFile(AdminInitFile(a.cfg.DataDir) + ".rejected"); err == nil {
+		if a.admin() == nil {
+			a.Store.Set("admin.installer_problem", string(why))
+			a.logAdmin(ipc.Caller{User: "installer"}, "admin.created", "invalid", map[string]any{"via": "installer", "error": string(why)})
+		}
+		os.Remove(AdminInitFile(a.cfg.DataDir) + ".rejected")
+	}
 	f := AdminInitFile(a.cfg.DataDir)
 	b, err := os.ReadFile(f)
 	if err != nil {
@@ -306,6 +313,8 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 			out["user"] = acc.User
 			out["email"] = maskEmail(acc.Email)
 			out["has_recovery_key"] = acc.RecoveryKey != ""
+		} else if p, _ := a.Store.Get("admin.installer_problem"); p != "" {
+			out["installer_problem"] = p
 		}
 		return out, nil
 	})

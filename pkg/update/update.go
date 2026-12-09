@@ -125,6 +125,9 @@ func Download(ctx context.Context, c *http.Client, url, path string, max int64) 
 }
 
 // FetchManifest gets the signed manifest envelope (JSON) from url.
+// ErrNoManifest: the update server has no release published for this channel.
+var ErrNoManifest = errors.New("no update published")
+
 func FetchManifest(ctx context.Context, c *http.Client, url string) (*sign.Envelope, error) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	res, err := c.Do(req)
@@ -132,6 +135,9 @@ func FetchManifest(ctx context.Context, c *http.Client, url string) (*sign.Envel
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == 404 {
+		return nil, ErrNoManifest
+	}
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("update server: HTTP %d", res.StatusCode)
 	}
