@@ -22,7 +22,9 @@
 
   // [title, render() -> html, next() -> throws to stay on the step]
   const STEPS = [
-    ['Welcome', async () => `<h2>Welcome to ENFORIX</h2><p>Enforce. Protect. Comply. This wizard prepares this PC in about ten minutes. Nothing is enforced until you review a preview and confirm it, and every change can be rolled back.</p><div class="note">You are signed in as <b>${esc(window.ENFX.S.status.caller)}</b> (Security Administrator).</div>`],
+    ['Welcome', async () => `<div style="display:flex;gap:22px;align-items:center;margin-bottom:6px"><img src="${window.ENFX_LOGO}" alt="ENFORIX by AMETECS" style="height:110px"><div><h2 style="margin:0 0 4px">Welcome to ENFORIX</h2><p style="margin:0;color:var(--teal);font-weight:600;letter-spacing:.3px">Enforce. Protect. Comply.</p></div></div>
+      <p>This wizard prepares this PC in about ten minutes. Nothing is enforced until you review a preview and confirm it, and every change can be rolled back.</p>
+      <div class="grid g3" style="margin:14px 0"><div class="card"><b style="color:var(--navy)">Enforce</b><p class="muted" style="margin:4px 0 0">Device, application and web rules applied through Windows and verified by read-back.</p></div><div class="card"><b style="color:var(--navy)">Protect</b><p class="muted" style="margin:4px 0 0">Audit mode first, temporary exceptions and one-click recovery so work never stops.</p></div><div class="card"><b style="color:var(--navy)">Comply</b><p class="muted" style="margin:4px 0 0">Signed evidence and audit reports with your company logo, kept on this PC.</p></div></div><div class="note">You are signed in as <b>${esc(window.ENFX.S.status.caller)}</b> (Security Administrator).</div>`],
     ['Licence agreement', async () => `<h2>Licence agreement</h2><div class="card" style="max-height:260px;overflow:auto;font-size:13px">ENFORIX is licensed per PC per year, paid annually in advance. The licence is bound to this PC's device key. On expiry ENFORIX keeps your existing protection in place; it never removes protection because a licence has expired. Reports produced by ENFORIX are technical evidence of configuration; they are not regulatory certification or approval by any bank, regulator or authority. ENFORIX complements, and does not replace, antivirus software. Full terms: enforix.in/terms.</div>
       <label><input type="checkbox" id="eula" ${W.state.eula_accepted_by ? 'checked' : ''}> I accept the ENFORIX licence agreement on behalf of my organisation</label>`,
       async () => { if (!document.getElementById('eula').checked) throw new Error('Accept the licence agreement to continue'); if (!W.state.eula_accepted_by) await api('setup.accept_terms'); }],
@@ -106,7 +108,7 @@
   window.ENFX_WIZARD = async (state) => {
     W.state = state; SHELL = document.body.innerHTML;
     document.body.innerHTML = `<main style="display:flex;justify-content:center;background:var(--bg)"><div style="width:min(860px,94vw);padding:28px 0">
-      <div class="row" style="justify-content:space-between"><div class="row"><img src="${window.ENFX_LOGO}" style="height:44px"><b style="color:var(--navy);font-size:17px">Setup</b></div><a href="#" id="wskip" class="muted">Skip for now</a></div>
+      <div class="row" style="justify-content:space-between"><div class="row"><img src="${window.ENFX_LOGO}" alt="ENFORIX by AMETECS" style="height:56px"><b style="color:var(--navy);font-size:17px">Setup</b></div><a href="#" id="wskip" class="muted">Skip for now</a></div>
       <div class="steps" id="wsteps"></div><p class="muted" id="wtitle"></p><div class="card" id="wbody" style="min-height:360px"></div>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="wback">Back</button><button class="p" id="wnext">Next</button></div></div></main>`;
     document.getElementById('wskip').onclick = (e) => { e.preventDefault(); done(); };
