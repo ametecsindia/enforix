@@ -633,14 +633,14 @@ func (s *Server) handleCreateCustomer(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, nil, err)
 		return
 	}
-	if in.GSTIN != nil && !ValidGSTIN(*in.GSTIN) {
-		s.respond(w, nil, fail(400, "bad_gstin", "GSTIN format or checksum invalid"))
+	if err := checkCustomer(&in); err != nil {
+		s.respond(w, nil, err)
 		return
 	}
 	id := NewID("cus")
 	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), `INSERT INTO customers(id,name,gstin,state_code,email,phone) VALUES($1,$2,$3,$4,$5,$6)`, id, in.Name, in.GSTIN, in.StateCode, in.Email, in.Phone); err != nil {
-			return fail(400, "invalid", "customer rejected: "+pgMsg(err))
+			return fail(400, "invalid", pgMsg(err))
 		}
 		return s.audit(r.Context(), tx, actor(r), "customer.created", "customer", id, map[string]string{"name": in.Name})
 	})
@@ -697,7 +697,7 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,complimentary,approved_by,price_snapshot)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, in.CustomerID, in.Seats, in.State, in.TermStart, end, grace, in.Trial, in.Complimentary, in.ApprovedBy, nullRaw(in.PriceSnapshot)); err != nil {
-			return fail(400, "invalid", "subscription rejected: "+pgMsg(err))
+			return fail(400, "invalid", pgMsg(err))
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO activation_codes(code_hash,subscription_id) VALUES($1,$2)`, hash, id); err != nil {
 			return err
@@ -712,13 +712,6 @@ func nullRaw(b json.RawMessage) any {
 		return nil
 	}
 	return b
-}
-
-func pgMsg(err error) string {
-	if i := strings.Index(err.Error(), "(SQLSTATE"); i > 0 {
-		return strings.TrimSpace(err.Error()[:i])
-	}
-	return err.Error()
 }
 
 func (s *Server) handleSubState(w http.ResponseWriter, r *http.Request) {

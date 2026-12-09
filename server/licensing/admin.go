@@ -31,8 +31,8 @@ func (s *Server) handleUpdateCustomer(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, nil, err)
 		return
 	}
-	if in.GSTIN != nil && !ValidGSTIN(*in.GSTIN) {
-		s.respond(w, nil, fail(400, "bad_gstin", "GSTIN format or checksum invalid"))
+	if err := checkCustomer(&in.CustomerIn); err != nil {
+		s.respond(w, nil, err)
 		return
 	}
 	id := r.PathValue("id")
@@ -51,7 +51,7 @@ func (s *Server) handleUpdateCustomer(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE customers SET name=$2, gstin=$3, state_code=$4, email=$5, phone=$6, status=$7 WHERE id=$1`,
 			id, in.Name, in.GSTIN, in.StateCode, in.Email, in.Phone, in.Status); err != nil {
-			return fail(400, "invalid", "customer rejected: "+pgMsg(err))
+			return fail(400, "invalid", pgMsg(err))
 		}
 		action := "customer.updated"
 		if in.Status != old {

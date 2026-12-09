@@ -206,7 +206,10 @@ func TestCentralAdminPages(t *testing.T) {
 		}
 		return string(b)
 	}
-	msi := append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, bytes.Repeat([]byte("x"), 5000)...)
+	msi, _ := os.ReadFile("testdata/t-0.1.3.msi")
+	if b := upload("owner@ametecsindia.com", "0.1.2", "ENFORIX-0.1.3-x64.msi", msi); !strings.Contains(b, "this MSI is ENFORIX 0.1.3, but you typed 0.1.2") {
+		t.Fatal("version mismatch accepted")
+	}
 	do("/releases", nil)
 	if b := upload("owner@ametecsindia.com", "0.1.3", "ENFORIX-0.1.3-x64.msi", msi); !strings.Contains(b, "New portal downloads now get this version") {
 		i := strings.Index(b, "<main>")
@@ -224,7 +227,7 @@ func TestCentralAdminPages(t *testing.T) {
 	must("/releases", nil, "enfx-keytool manifest -key /root/enforix-keys/update.key -msi "+dir+"/ENFORIX-0.1.3-x64.msi -version 0.1.3")
 
 	// an older upload never replaces the portal download; delete is guarded
-	old := append(bytes.Clone(msi), 'o')
+	old, _ := os.ReadFile("testdata/t-0.1.2.msi")
 	if b := upload("owner@ametecsindia.com", "0.1.2", "old.msi", old); !strings.Contains(b, "NOT made the portal download") {
 		t.Fatal("older upload replaced the portal download")
 	}

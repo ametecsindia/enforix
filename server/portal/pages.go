@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"enforix.in/enforix/assets/brand"
 	"enforix.in/enforix/pkg/licence"
@@ -121,7 +124,7 @@ func signupForm(msg string, v map[string]string) string {
 	return note(msg, true) + `<h2>Create your organisation account</h2><form method="post" action="/signup">
 <label>Organisation (legal name)</label><input name="company" required value="` + e(v["company"]) + `" style="width:100%">
 <label>GSTIN (optional; needed for a GST invoice with input tax credit)</label><input name="gstin" maxlength="15" value="` + e(v["gstin"]) + `" style="width:100%;text-transform:uppercase">
-<label>State code (2 digits, e.g. 36 Telangana, 27 Maharashtra)</label><input name="state_code" maxlength="2" required value="` + e(v["state_code"]) + `" style="width:100%">
+<label>State (where the organisation is GST-registered or located)</label>` + StateSelect("state_code", v["state_code"], true, "") + `
 <label>Your name</label><input name="name" required value="` + e(v["name"]) + `" style="width:100%">
 <label>Work e-mail</label><input name="email" type="email" required value="` + e(v["email"]) + `" style="width:100%">
 <label>Password (12+ characters)</label><input name="password" type="password" required style="width:100%">
@@ -176,7 +179,7 @@ func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
 	sc := v["state_code"]
 	out, err := p.api(r.Context(), email, "POST", "/api/v1/admin/customers", licensing.CustomerIn{Name: v["company"], GSTIN: gst, StateCode: &sc, Email: &email})
 	if err != nil {
-		p.bare(w, "Sign up", signupForm(err.Error(), v))
+		p.bare(w, "Sign up", signupForm(ErrText(err), v))
 		return
 	}
 	cid := fmt.Sprint(out["id"])
@@ -335,7 +338,7 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/customers/"+u.CustomerID+"/trial", map[string]any{})
 		if err != nil {
-			p.downloadWith(w, r, u, err.Error(), true)
+			p.downloadWith(w, r, u, ErrText(err), true)
 			return
 		}
 		code, file = fmt.Sprint(out["activation_code"]), "enforix-trial.json"
@@ -348,7 +351,7 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/subscriptions/"+sub+"/codes", map[string]any{})
 		if err != nil {
-			p.downloadWith(w, r, u, err.Error(), true)
+			p.downloadWith(w, r, u, ErrText(err), true)
 			return
 		}
 		code, file = fmt.Sprint(out["activation_code"]), "enforix-activation.json"
@@ -436,7 +439,7 @@ func (p *Portal) releasePC(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	_, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/activations/"+id+"/revoke", map[string]string{"reason": "freed by customer in portal"})
 	if err != nil {
-		p.pcsWith(w, r, u, err.Error(), true)
+		p.pcsWith(w, r, u, ErrText(err), true)
 		return
 	}
 	p.pcsWith(w, r, u, "Licence freed. That PC stops receiving licence renewals; protection already applied stays in place until it is uninstalled.", false)
@@ -450,7 +453,7 @@ func (p *Portal) newCode(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/subscriptions/"+id+"/codes", map[string]any{})
 	if err != nil {
-		p.pcsWith(w, r, u, err.Error(), true)
+		p.pcsWith(w, r, u, ErrText(err), true)
 		return
 	}
 	p.pcsWith(w, r, u, "New activation code (copy it now; it is not shown again): "+fmt.Sprint(out["activation_code"]), false)
@@ -490,7 +493,7 @@ func (p *Portal) offline(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/licences/offline-request", json.RawMessage(raw))
 	if err != nil {
-		bad(err.Error())
+		bad(ErrText(err))
 		return
 	}
 	b, _ := json.MarshalIndent(out["licence"], "", "  ")
@@ -591,4 +594,37 @@ th{background:#f7fafc}tr:hover td{background:#fbfdfe}h1{border-left:5px solid #2
 
 func notFound(w http.ResponseWriter) {
 	ErrorPage(w, "ENFORIX Customer Portal", 404, "That page does not exist, or it belongs to another organisation.")
+}
+
+// StateSelect is a <select> of Indian states / UTs (GST code as the value).
+func StateSelect(name, cur string, required bool, extra string) string {
+	b := `<select name="` + name + `" style="width:100%"` + extra
+	if required {
+		b += ` required`
+	}
+	b += `><option value="">Choose state…</option>`
+	for _, s := range licensing.States {
+		sel := ""
+		if s.Code == cur {
+			sel = " selected"
+		}
+		b += `<option value="` + s.Code + `"` + sel + `>` + e(s.Name) + ` (` + s.Code + `)</option>`
+	}
+	return b + `</select>`
+}
+
+// ErrText is the text of err that is safe to show on a page: database
+// errors are logged and replaced by a plain sentence; others pass through.
+func ErrText(err error) string {
+	var pe *pgconn.PgError
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, pgx.ErrNoRows):
+		return "Not found."
+	case errors.As(err, &pe) || strings.Contains(err.Error(), "SQLSTATE") || strings.Contains(err.Error(), "failed to connect"):
+		slog.Error("database error shown as generic message", "err", err)
+		return "Something went wrong while saving. Please try again; if it keeps happening, contact Ametecs support."
+	}
+	return err.Error()
 }

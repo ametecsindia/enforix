@@ -165,7 +165,7 @@ func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess,
 	body += `</table></div>`
 	if rank[s.Role] >= rank[Admin] {
 		body += `<div class="card"><h2>New customer</h2><form method="post" action="/customers">` + csrf(s) + `<div class="g"><div><label>Legal name</label><input name="name" required style="width:100%"></div><div><label>GSTIN (optional)</label><input name="gstin" maxlength="15" style="width:100%;text-transform:uppercase"></div>
-<div><label>State code (2 digits)</label><input name="state_code" maxlength="2" style="width:100%"></div><div><label>Billing e-mail</label><input name="email" type="email" style="width:100%"></div></div><div style="margin-top:12px"><button class="p">Create customer</button></div></form></div>`
+<div><label>State</label>` + portal.StateSelect("state_code", "", false, "") + `</div><div><label>Billing e-mail</label><input name="email" type="email" style="width:100%"></div></div><div style="margin-top:12px"><button class="p">Create customer</button></div></form></div>`
 	}
 	c.page(w, s, "Customers & licences", body)
 }
@@ -182,7 +182,7 @@ func (c *Central) createCustomer(w http.ResponseWriter, r *http.Request, s *sess
 	g := opt(strings.ToUpper(r.FormValue("gstin")))
 	out, err := c.api(r, s, "POST", "/api/v1/admin/customers", licensing.CustomerIn{Name: strings.TrimSpace(r.FormValue("name")), GSTIN: g, StateCode: opt(r.FormValue("state_code")), Email: opt(r.FormValue("email"))})
 	if err != nil {
-		c.customersWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.customersWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	http.Redirect(w, r, "/customers/"+fmt.Sprint(out["id"]), http.StatusSeeOther)
@@ -303,7 +303,7 @@ func (c *Central) createSubscription(w http.ResponseWriter, r *http.Request, s *
 	}
 	out, err := c.api(r, s, "POST", "/api/v1/admin/subscriptions", in)
 	if err != nil {
-		c.customerWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.customerWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.customerWith(w, r, s, codeFlash("Subscription "+fmt.Sprint(out["id"])+" created", fmt.Sprint(out["activation_code"])))
@@ -312,7 +312,7 @@ func (c *Central) createSubscription(w http.ResponseWriter, r *http.Request, s *
 func (c *Central) trialCode(w http.ResponseWriter, r *http.Request, s *sess) {
 	out, err := c.api(r, s, "POST", "/api/v1/admin/customers/"+r.PathValue("id")+"/trial", map[string]any{})
 	if err != nil {
-		c.customerWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.customerWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.customerWith(w, r, s, codeFlash(fmt.Sprintf("Trial: %v days, up to %v PCs", out["days"], out["seats"]), fmt.Sprint(out["activation_code"])))
@@ -321,7 +321,7 @@ func (c *Central) trialCode(w http.ResponseWriter, r *http.Request, s *sess) {
 func (c *Central) back(w http.ResponseWriter, r *http.Request, s *sess, err error, ok string) {
 	r.SetPathValue("id", r.FormValue("back"))
 	if err != nil {
-		c.customerWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.customerWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.customerWith(w, r, s, `<div class="note">`+e(ok)+`</div>`)
@@ -387,7 +387,7 @@ func (c *Central) saveSMTP(w http.ResponseWriter, r *http.Request, s *sess) {
 
 func (c *Central) settingsDone(w http.ResponseWriter, r *http.Request, s *sess, err error, ok string) {
 	if err != nil {
-		c.settingsWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.settingsWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.settingsWith(w, r, s, `<div class="note">`+e(ok)+`</div>`)
@@ -427,7 +427,7 @@ func (c *Central) auditPage(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 		rows.Close()
 	} else {
-		body += `<tr><td colspan="5">` + e(err) + `</td></tr>`
+		body += `<tr><td colspan="5">` + e(portal.ErrText(err)) + `</td></tr>`
 	}
 	body += `</table><div class="row" style="margin-top:10px">`
 	qs := func(p int) string {
@@ -496,7 +496,7 @@ func (c *Central) addStaff(w http.ResponseWriter, r *http.Request, s *sess) {
 	email := strings.TrimSpace(r.FormValue("email"))
 	pw, err := AddStaff(r.Context(), c.DB, email, r.FormValue("name"), Role(r.FormValue("role")))
 	if err != nil {
-		c.staffWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.staffWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.audit(r.Context(), s.Email, "staff.created", email, map[string]string{"role": r.FormValue("role")})

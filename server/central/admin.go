@@ -20,6 +20,7 @@ import (
 	"enforix.in/enforix/pkg/passwd"
 	"enforix.in/enforix/pkg/sign"
 	"enforix.in/enforix/pkg/update"
+	"enforix.in/enforix/server/licensing"
 	"enforix.in/enforix/server/portal"
 )
 
@@ -62,7 +63,7 @@ func (c *Central) routes(m *http.ServeMux) {
 
 func flash(err error, ok string) string {
 	if err != nil {
-		return `<div class="note e">` + e(err) + `</div>`
+		return `<div class="note e">` + e(portal.ErrText(err)) + `</div>`
 	}
 	return `<div class="note">` + e(ok) + `</div>`
 }
@@ -160,7 +161,7 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 		}
 		b += `<details class="card"><summary><b>Edit customer details / suspend</b></summary><form method="post" action="/customers/` + e(id) + `/edit">` + csrf(s) + `<div class="g">
 <div><label>Legal name</label><input name="name" value="` + e(name) + `" required style="width:100%"></div><div><label>GSTIN</label><input name="gstin" value="` + v(gstin) + `" maxlength="15" style="width:100%"></div>
-<div><label>State code</label><input name="state_code" value="` + v(state) + `" maxlength="2" style="width:100%"></div><div><label>Billing e-mail</label><input name="email" value="` + v(email) + `" style="width:100%"></div>
+<div><label>State</label>` + portal.StateSelect("state_code", v(state), false, "") + `</div><div><label>Billing e-mail</label><input name="email" value="` + v(email) + `" style="width:100%"></div>
 <div><label>Phone (+91…)</label><input name="phone" value="` + v(phone) + `" style="width:100%"></div><div><label>Status</label><select name="status" style="width:100%">` + sel + `</select></div>
 <div><label>Reason (required when the status changes)</label><input name="reason" style="width:100%"></div></div>
 <p class="muted">Suspended or closed: no new activations, no licence renewals and no portal sign-in. PCs keep their current signed licence until it ends.</p><button class="p">Save</button></form></details>`
@@ -398,7 +399,7 @@ func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo st
 		coalesce((SELECT i.id FROM invoices i WHERE i.order_id=o.id),''), coalesce((SELECT i.snapshot->>'number' FROM invoices i WHERE i.order_id=o.id),'')
 		FROM orders o JOIN customers c ON c.id=o.customer_id `+where+` ORDER BY o.created_at DESC LIMIT 300`, arg)
 	if err != nil {
-		return `<div class="note e">` + e(err) + `</div>`
+		return `<div class="note e">` + e(portal.ErrText(err)) + `</div>`
 	}
 	defer rows.Close()
 	admin := rank[s.Role] >= rank[Admin]
@@ -533,7 +534,7 @@ func (c *Central) ticketTable(ctx context.Context, where, arg string) string {
 	rows, err := c.DB.Query(ctx, `SELECT t.id, t.subject, t.status, coalesce(t.assigned_to,''), c.id, c.name, t.updated_at
 		FROM tickets t JOIN customers c ON c.id=t.customer_id `+where+` ORDER BY (t.status='open') DESC, t.updated_at DESC LIMIT 300`, arg)
 	if err != nil {
-		return `<div class="note e">` + e(err) + `</div>`
+		return `<div class="note e">` + e(portal.ErrText(err)) + `</div>`
 	}
 	defer rows.Close()
 	b := `<table><tr><th>Ticket</th><th>Customer</th><th>Status</th><th>Assigned to</th><th>Updated</th></tr>`
@@ -617,7 +618,7 @@ func (c *Central) replyTicket(w http.ResponseWriter, r *http.Request, s *sess) {
 	ok := "Saved."
 	if to := strings.TrimPrefix(cust, "customer:"); body != "" && to != "" && c.Lic != nil && c.Lic.SMTPPassword != "" {
 		if err := c.Lic.SendMail(ctx, to, "ENFORIX support replied: "+subj, "ENFORIX support has replied to your ticket \""+subj+"\".\n\nSign in at https://portal.enforix.in/support to read it.\n\nENFORIX by Ametecs"); err != nil {
-			ok = "Reply saved, but the e-mail to the customer failed: " + err.Error()
+			ok = "Reply saved, but the e-mail to the customer failed: " + portal.ErrText(err)
 		} else {
 			ok = "Reply saved and the customer was e-mailed."
 		}
@@ -661,7 +662,7 @@ func (c *Central) offline(w http.ResponseWriter, r *http.Request, s *sess) {
 	json.Unmarshal(raw, &body)
 	out, err := c.api(r, s, "POST", "/api/v1/licences/"+path, body)
 	if err != nil {
-		bad(err.Error())
+		bad(portal.ErrText(err))
 		return
 	}
 	if path == "offline-release" {
@@ -706,7 +707,7 @@ func (c *Central) releasesWith(w http.ResponseWriter, r *http.Request, s *sess, 
 	if c.MSIPath == "" {
 		b += `<p class="muted">ENFX_PORTAL_MSI is not set.</p>`
 	} else if sum, n, mt, err := fileSHA(c.MSIPath); err != nil {
-		b += `<div class="note e">` + e(c.MSIPath) + `: ` + e(err) + `</div>`
+		b += `<div class="note e">` + e(c.MSIPath) + `: ` + e(portal.ErrText(err)) + `</div>`
 	} else {
 		portalSum = sum
 		b += `<label>File</label><span class="mono">` + e(c.MSIPath) + `</span><label>Size</label>` + e(n/1024) + ` KB<label>Changed</label>` + when(&mt) + `<label>SHA-256</label><small class="mono" style="word-break:break-all">` + e(sum) + `</small>`
@@ -729,7 +730,7 @@ func (c *Central) releasesWith(w http.ResponseWriter, r *http.Request, s *sess, 
 		pubs, _ := sign.ParsePublicPEMs([]byte(productionUpdateKey))
 		m, err := update.Open(&env, sign.NewKeyring(pubs...))
 		if err != nil {
-			b += `<div class="note e">The published manifest is NOT accepted by ENFORIX PCs: ` + e(err) + ` (signed with key ` + e(env.KeyID) + `; PCs trust 9a4352d89348ce33).</div>`
+			b += `<div class="note e">The published manifest is NOT accepted by ENFORIX PCs: ` + e(portal.ErrText(err)) + ` (signed with key ` + e(env.KeyID) + `; PCs trust 9a4352d89348ce33).</div>`
 			break
 		}
 		b += `<label>Version</label><b>` + e(m.Version) + `</b>`
@@ -877,7 +878,7 @@ func (c *Central) export(w http.ResponseWriter, r *http.Request, s *sess) {
 	}
 	rows, err := c.DB.Query(r.Context(), x.query(), p.start, p.end, p.Customer)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		http.Error(w, portal.ErrText(err), 500)
 		return
 	}
 	defer rows.Close()
@@ -1049,8 +1050,8 @@ func (c *Central) savePricing(w http.ResponseWriter, r *http.Request, s *sess) {
 		err = fmt.Errorf("price per PC must be between ₹1 and ₹10,00,000")
 	case err2 != nil || gst < 0 || gst > 28:
 		err = fmt.Errorf("GST must be between 0 and 28 percent")
-	case len(st) != 2 || atoi(st) < 1 || atoi(st) > 38:
-		err = fmt.Errorf("supplier state code must be two digits (Telangana is 36)")
+	case licensing.StateName(st) == "":
+		err = fmt.Errorf("choose the Ametecs state (Telangana is 36)")
 	default:
 		p := priceCfg{int64(rupees*100 + 0.5), int64(gst*100 + 0.5), st}
 		_, err = c.DB.Exec(r.Context(), `INSERT INTO settings(key,value,updated_at) VALUES('pricing',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1, updated_at=now()`, p)
@@ -1070,7 +1071,7 @@ func (c *Central) settingsExtras(ctx context.Context, s *sess) string {
 	b := `<div class="g"><div class="card"><h2>Prices (portal and staff orders)</h2><form method="post" action="/settings/pricing">` + csrf(s) + `
 <label>Price per PC per year (₹, before GST)</label><input name="price" type="number" step="0.01" min="1" value="` + fmt.Sprintf("%.2f", float64(p.Unit)/100) + `" style="width:100%"` + dis + `>
 <label>GST rate (%)</label><input name="gst" type="number" step="0.01" min="0" max="28" value="` + fmt.Sprintf("%g", float64(p.GSTbp)/100) + `" style="width:100%"` + dis + `>
-<label>Ametecs state code (CGST+SGST when the buyer is in the same state)</label><input name="supplier_state" maxlength="2" value="` + e(p.Supplier) + `" style="width:100%"` + dis + `>
+<label>Ametecs state (CGST+SGST when the buyer is in the same state)</label>` + portal.StateSelect("supplier_state", p.Supplier, true, dis) + `
 <div style="margin-top:12px"><button class="p"` + dis + `>Save prices</button></div></form></div>`
 	// system health
 	var dbNow time.Time

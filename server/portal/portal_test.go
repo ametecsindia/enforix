@@ -117,6 +117,18 @@ func TestPortalFlow(t *testing.T) {
 	if !voided {
 		t.Fatal("verification code not voided after 5 wrong tries")
 	}
+	// state: dropdown shown; a bad code or GSTIN/state mismatch gets a plain message, never a DB error
+	if _, b := client()("/signup", nil); !strings.Contains(b, `<option value="36">Telangana (36)</option>`) {
+		t.Fatal("state dropdown missing")
+	}
+	for st, want := range map[string]string{"TG": "Choose your state from the list", "28": "Choose your state from the list"} {
+		if _, b := client()("/signup", url.Values{"company": {"Beta Ltd"}, "state_code": {st}, "name": {"X"}, "email": {"it@beta.example"}, "password": {"correct-horse-battery"}}); !strings.Contains(b, want) || strings.Contains(b, "constraint") {
+			t.Fatalf("state %s: %q not shown", st, want)
+		}
+	}
+	if _, b := client()("/signup", url.Values{"company": {"Beta Ltd"}, "gstin": {"29AAGCB7383J1Z4"}, "state_code": {"36"}, "name": {"X"}, "email": {"it@beta.example"}, "password": {"correct-horse-battery"}}); !strings.Contains(b, "belongs to Karnataka") {
+		t.Fatal("GSTIN/state mismatch not explained")
+	}
 	a := signup("Alpha Finance Pvt Ltd", "it@alpha.example", "36")
 	// one organisation per domain
 	if _, b := client()("/signup", url.Values{"company": {"Alpha 2"}, "state_code": {"36"}, "name": {"X"}, "email": {"ceo@alpha.example"}, "password": {"correct-horse-battery"}}); !strings.Contains(b, "already registered") {

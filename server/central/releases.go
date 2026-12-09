@@ -101,6 +101,13 @@ func (c *Central) uploadMSI(w http.ResponseWriter, r *http.Request, s *sess) {
 		c.releasesWith(w, r, s, flash(fmt.Errorf("that is not a Windows Installer (.msi) file"), ""))
 		return
 	}
+	if mv, err := msiProductVersion(f, hdr.Size); err != nil {
+		c.releasesWith(w, r, s, flash(fmt.Errorf("could not read the version inside this MSI (%v); it is not an ENFORIX installer", err), ""))
+		return
+	} else if mv != ver {
+		c.releasesWith(w, r, s, flash(fmt.Errorf("this MSI is ENFORIX %s, but you typed %s. Type the version the file really is, or choose the right file", mv, ver), ""))
+		return
+	}
 	f.Seek(0, io.SeekStart)
 	name := "ENFORIX-" + ver + "-x64.msi"
 	dst := filepath.Join(c.updatesDir(), name)
