@@ -210,3 +210,40 @@ echo '30 2 * * * postgres pg_dump -Fc enforix > /var/backups/enforix/enforix-$(d
 ```
 
 Keeps 30 days of backups on the server. Ask Claude when you want a way to copy them off the server.
+
+## Step 15. Central on the web (central.enforix.in)
+
+Owner decision 2026-12-09: Central is opened on its own web address instead of the SSH tunnel.
+
+1. In your domain's DNS add an **A record**: `central` -> `35.200.195.98`.
+2. On the server:
+
+```
+cd ~/enforix-deploy && curl -fsSL -o central.enforix.in.conf "https://raw.githubusercontent.com/ametecsindia/enforix/claude/project-thread-epw9mu/deployment/ametecs/central.enforix.in.conf" || echo "download failed: use the nano method below"
+```
+
+   If the download fails (private repo), create the file by hand: `nano ~/enforix-deploy/central.enforix.in.conf`,
+   paste the contents of `central.enforix.in.conf`, save with Ctrl+O, Enter, Ctrl+X.
+
+```
+sudo install -m 0644 ~/enforix-deploy/central.enforix.in.conf /etc/nginx/sites-available/central.enforix.in
+sudo ln -sf /etc/nginx/sites-available/central.enforix.in /etc/nginx/sites-enabled/central.enforix.in
+sudo nginx -t && sudo systemctl reload nginx
+sudo env PYTHONPATH=/usr/lib/python3/dist-packages certbot --nginx -d central.enforix.in
+```
+
+3. Open https://central.enforix.in and sign in.
+
+## Certbot fix on this server (automatic renewals)
+
+A newer Python `cryptography` package in /usr/local breaks certbot. Run it as shown above, and make the
+automatic renewal use the same fix (once):
+
+```
+sudo mkdir -p /etc/systemd/system/certbot.service.d
+printf '[Service]\nEnvironment=PYTHONPATH=/usr/lib/python3/dist-packages\n' | sudo tee /etc/systemd/system/certbot.service.d/pythonpath.conf
+sudo systemctl daemon-reload
+sudo env PYTHONPATH=/usr/lib/python3/dist-packages certbot renew --dry-run
+```
+
+The last line must end with "Congratulations, all simulated renewals succeeded".
