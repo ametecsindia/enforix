@@ -32,11 +32,12 @@ jobs:
         run: |
           # A fresh key per run; its public half is added to the CI build only. Never in Git or a release.
           mkdir -p dist/ci
-          go run ./cmd/enfx-keytool gen -purpose licence -out dist/ci/ci-licence.key
-          cat dist/ci/ci-licence.key.pub.pem >> cmd/enforix-service/issuer_keys.pem
-          go run ./cmd/enfx-keytool eval -key dist/ci/ci-licence.key -customer "ENFORIX CI" \
+          K="$RUNNER_TEMP/ci-licence.key"   # outside the source tree (keytool refuses otherwise)
+          go run ./cmd/enfx-keytool gen -purpose licence -out "$K"
+          cat "$K.pub.pem" >> cmd/enforix-service/issuer_keys.pem
+          go run ./cmd/enfx-keytool eval -key "$K" -customer "ENFORIX CI" \
             -from "$(date -u -d '-1 hour' +%FT%TZ)" -until "$(date -u -d '+2 days' +%FT%TZ)" -out dist/ci/ci-licence.json
-          cp dist/ci/ci-licence.key.pub.pem dist/ci/ci-issuer.pem && rm dist/ci/ci-licence.key dist/ci/ci-licence.key.pub.pem
+          cp "$K.pub.pem" dist/ci/ci-issuer.pem && rm -f "$K" "$K.pub.pem"
       - name: Windows binaries
         run: |
           mkdir -p dist/windows-amd64
