@@ -109,7 +109,7 @@ Check 'App Control (WDAC) audit policy deployed' {
   $cip = Get-ChildItem "$env:SystemRoot\System32\CodeIntegrity\CiPolicies\Active" -Filter '*.cip' -ErrorAction SilentlyContinue
   $lp = if (Test-Path "$env:SystemRoot\System32\CiTool.exe") { & "$env:SystemRoot\System32\CiTool.exe" -lp 2>&1 | Out-String } else { '' }
   $m = ($lp -split "`n" | Select-String 'ENFORIX' | ForEach-Object { $_.Line.Trim() }) -join ' / '
-  if (-not $m) { throw "no ENFORIX policy in CiTool -lp ($(@($cip).Count) active .cip files)" }; "CiTool: $m'
+  if (-not $m) { throw "no ENFORIX policy in CiTool -lp ($(@($cip).Count) active .cip files)" }; "CiTool: $m"
 }
 Check 'Rollback to previous policy removes the values' {
   $r = Ctl @('rollback') $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "status $($r.status) $($r.error)" }
