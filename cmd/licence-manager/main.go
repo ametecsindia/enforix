@@ -10,6 +10,12 @@
 //	ENFX_CENTRAL_LISTEN    ENFORIX Central staff console, e.g. 127.0.0.1:8082 (private network / VPN only)
 //	ENFX_CENTRAL_INSECURE  1 = allow non-HTTPS cookies (local testing only)
 //	ENFX_SMTP_PASSWORD_FILE Google Workspace app password for do-notreply@enforix.in
+//	ENFX_PORTAL_LISTEN     Customer Portal (portal.enforix.in), e.g. 127.0.0.1:8083
+//	ENFX_PORTAL_MSI        path of the current ENFORIX MSI served in portal downloads
+//	ENFX_PAYMENT_WEBHOOK_SECRET_FILE  HMAC key shared with the payment gateway webhook
+//	ENFX_PAYMENT_SANDBOX   1 = enable the sandbox test checkout (no real money; never on production)
+//	ENFX_SUPPLIER_GSTIN    Ametecs GSTIN printed on invoices
+//	ENFX_PORTAL_DEV        1 = insecure cookies and on-screen verification codes (local testing only)
 //
 // First Central owner:  licence-manager staff-add -email you@ametecsindia.com -name "Your Name" -role owner
 package main
@@ -32,6 +38,7 @@ import (
 	"enforix.in/enforix/pkg/sign"
 	"enforix.in/enforix/server/central"
 	"enforix.in/enforix/server/licensing"
+	"enforix.in/enforix/server/portal"
 )
 
 func main() {
@@ -104,6 +111,29 @@ func main() {
 			log.Info("ENFORIX Central listening", "addr", ca)
 			if err := cs.ListenAndServe(); err != http.ErrServerClosed {
 				must(err, "central")
+			}
+		}()
+	}
+	if pa := os.Getenv("ENFX_PORTAL_LISTEN"); pa != "" {
+		must(portal.Migrate(ctx, db), "migrate portal")
+		dev := os.Getenv("ENFX_PORTAL_DEV") == "1"
+		var whs []byte
+		if f := os.Getenv("ENFX_PAYMENT_WEBHOOK_SECRET_FILE"); f != "" {
+			b, err := os.ReadFile(f)
+			must(err, "webhook secret")
+			whs = []byte(strings.TrimSpace(string(b)))
+		}
+		p := &portal.Portal{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: !dev, DevShowCodes: dev,
+			MSIPath: os.Getenv("ENFX_PORTAL_MSI"), WebhookSecret: whs, SandboxPayments: os.Getenv("ENFX_PAYMENT_SANDBOX") == "1", SupplierGSTIN: os.Getenv("ENFX_SUPPLIER_GSTIN")}
+		ps := &http.Server{Addr: pa, Handler: p.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute}
+		go func() {
+			<-ctx.Done()
+			ps.Close()
+		}()
+		go func() {
+			log.Info("ENFORIX Customer Portal listening", "addr", pa, "sandbox_payments", p.SandboxPayments)
+			if err := ps.ListenAndServe(); err != http.ErrServerClosed {
+				must(err, "portal")
 			}
 		}()
 	}

@@ -26,7 +26,7 @@ func when(t *time.Time) string {
 	return t.In(ist).Format("02 Jan 2006 15:04")
 }
 
-const css = `*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Segoe UI",Inter,Arial,sans-serif;color:#1f2d3d;background:#f4f7fa}
+const CSS = `*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Segoe UI",Inter,Arial,sans-serif;color:#1f2d3d;background:#f4f7fa}
 a{color:#0f8f7c}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#102A43;color:#cfe0ee;padding:18px 14px}
 aside .b{display:flex;gap:10px;align-items:center;margin-bottom:24px}aside .b img{height:38px;background:#fff;border-radius:8px;padding:3px}
 aside .b b{color:#fff;font-size:17px;display:block}aside .b small{color:#24C7AD}aside a{display:block;color:#cfe0ee;text-decoration:none;padding:7px 10px;border-radius:7px}
@@ -45,7 +45,7 @@ var nav = [][2]string{{"/", "Dashboard"}, {"/customers", "Customers & licences"}
 
 func (c *Central) page(w http.ResponseWriter, s *sess, title, body string) {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><title>` + e(title) + ` · ENFORIX Central</title><style>` + css + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX Central</b><small>Enforce. Protect. Comply.</small></div></div>`)
+	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX Central</b><small>Enforce. Protect. Comply.</small></div></div>`)
 	for _, n := range nav {
 		if n[0] == "/staff" && s.Role != Owner {
 			continue
@@ -59,7 +59,7 @@ func (c *Central) page(w http.ResponseWriter, s *sess, title, body string) {
 
 func (c *Central) bare(w http.ResponseWriter, title, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><title>` + e(title) + ` · ENFORIX Central</title><style>` + css + `</style><div class="solo"><div class="card"><div class="row" style="margin-bottom:14px"><img src="` + shieldURI + `" style="height:44px" alt=""><div><b style="color:#102A43;font-size:18px">ENFORIX Central</b><br><small class="muted">Ametecs staff only</small></div></div>` + body + `</div></div></html>`))
+	w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><div class="solo"><div class="card"><div class="row" style="margin-bottom:14px"><img src="` + shieldURI + `" style="height:44px" alt=""><div><b style="color:#102A43;font-size:18px">ENFORIX Central</b><br><small class="muted">Ametecs staff only</small></div></div>` + body + `</div></div></html>`))
 }
 
 func csrf(s *sess) string { return `<input type="hidden" name="csrf" value="` + e(s.CSRF) + `">` }

@@ -1,0 +1,507 @@
+package portal
+
+import (
+	"archive/zip"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/mail"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"enforix.in/enforix/assets/brand"
+	"enforix.in/enforix/pkg/licence"
+	"enforix.in/enforix/pkg/passwd"
+	"enforix.in/enforix/pkg/sign"
+	"enforix.in/enforix/server/central"
+	"enforix.in/enforix/server/licensing"
+)
+
+var ist = time.FixedZone("IST", 5*3600+1800)
+var shieldURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(brand.Shield)
+
+func e(v any) string { return html.EscapeString(fmt.Sprint(v)) }
+func when(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return "-"
+	}
+	return t.In(ist).Format("02 Jan 2006")
+}
+func csrf(u *user) string { return `<input type="hidden" name="csrf" value="` + e(u.CSRF) + `">` }
+func note(msg string, bad bool) string {
+	if msg == "" {
+		return ""
+	}
+	if bad {
+		return `<div class="note e">` + e(msg) + `</div>`
+	}
+	return `<div class="note">` + e(msg) + `</div>`
+}
+
+const footer = `<p class="muted" style="margin-top:30px;font-size:12px">Ametecs India Private Limited · Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India · enforix.in · ametecsindia.com</p>`
+
+var nav = [][2]string{{"/", "Overview"}, {"/download", "Download & free trial"}, {"/buy", "Buy licences"}, {"/pcs", "PCs & licences"}, {"/invoices", "Orders & invoices"}, {"/offline", "Offline activation"}, {"/support", "Support"}}
+
+func (p *Portal) page(w http.ResponseWriter, u *user, title, body string) {
+	var b strings.Builder
+	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Customer Portal</title><style>` + central.CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX</b><small>Customer Portal</small></div></div>`)
+	for _, n := range nav {
+		b.WriteString(`<a href="` + n[0] + `">` + n[1] + `</a>`)
+	}
+	b.WriteString(`<div class="me">` + e(u.Company) + `<br>` + e(u.Email) + `<form method="post" action="/signout">` + csrf(u) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + footer + `</main></html>`)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write([]byte(b.String()))
+}
+
+func (p *Portal) bare(w http.ResponseWriter, title, body string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX</title><style>` + central.CSS + `</style><div class="solo" style="max-width:520px"><div class="card"><div class="row" style="margin-bottom:14px"><img src="` + shieldURI + `" style="height:44px" alt=""><div><b style="color:#102A43;font-size:18px">ENFORIX Customer Portal</b><br><small class="muted">Enforce. Protect. Comply.</small></div></div>` + body + `</div>` + footer + `</div></html>`))
+}
+
+// ---- sign-up / sign-in -------------------------------------------------------
+
+// Free e-mail providers can buy, but the free trial needs a business domain
+// (one organisation per domain) so trials cannot be farmed with new mailboxes.
+var freeMail = map[string]bool{"gmail.com": true, "googlemail.com": true, "yahoo.com": true, "yahoo.co.in": true, "yahoo.in": true, "outlook.com": true, "hotmail.com": true,
+	"live.com": true, "msn.com": true, "rediffmail.com": true, "icloud.com": true, "me.com": true, "aol.com": true, "protonmail.com": true, "proton.me": true, "gmx.com": true,
+	"mail.com": true, "yandex.com": true, "zohomail.in": true, "tutanota.com": true}
+
+func domainOf(email string) string { return strings.ToLower(email[strings.LastIndex(email, "@")+1:]) }
+
+func signupForm(msg string, v map[string]string) string {
+	return note(msg, true) + `<h2>Create your organisation account</h2><form method="post" action="/signup">
+<label>Organisation (legal name)</label><input name="company" required value="` + e(v["company"]) + `" style="width:100%">
+<label>GSTIN (optional; needed for a GST invoice with input tax credit)</label><input name="gstin" maxlength="15" value="` + e(v["gstin"]) + `" style="width:100%;text-transform:uppercase">
+<label>State code (2 digits, e.g. 36 Telangana, 27 Maharashtra)</label><input name="state_code" maxlength="2" required value="` + e(v["state_code"]) + `" style="width:100%">
+<label>Your name</label><input name="name" required value="` + e(v["name"]) + `" style="width:100%">
+<label>Work e-mail</label><input name="email" type="email" required value="` + e(v["email"]) + `" style="width:100%">
+<label>Password (12+ characters)</label><input name="password" type="password" required style="width:100%">
+<p class="muted">The free trial needs a company e-mail address (not Gmail, Yahoo, Outlook and similar). One organisation per company domain.</p>
+<button class="p">Create account</button> <a href="/signin" style="margin-left:10px">I already have an account</a></form>`
+}
+
+func (p *Portal) signupPage(w http.ResponseWriter, r *http.Request) {
+	p.bare(w, "Sign up", signupForm("", nil))
+}
+
+func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
+	v := map[string]string{}
+	for _, k := range []string{"company", "gstin", "state_code", "name", "email"} {
+		v[k] = strings.TrimSpace(r.FormValue(k))
+	}
+	v["gstin"] = strings.ToUpper(v["gstin"])
+	addr, err := mail.ParseAddress(v["email"])
+	pw := r.FormValue("password")
+	switch {
+	case err != nil || addr.Name != "":
+		p.bare(w, "Sign up", signupForm("Enter a valid e-mail address.", v))
+		return
+	case len([]rune(pw)) < 12:
+		p.bare(w, "Sign up", signupForm("Use a password of at least 12 characters.", v))
+		return
+	case v["gstin"] != "" && !licensing.ValidGSTIN(v["gstin"]):
+		p.bare(w, "Sign up", signupForm("That GSTIN is not valid (format or check digit).", v))
+		return
+	}
+	email := strings.ToLower(addr.Address)
+	var exists bool
+	p.DB.QueryRow(r.Context(), `SELECT exists(SELECT 1 FROM portal_users WHERE email=$1)`, email).Scan(&exists)
+	if exists {
+		p.bare(w, "Sign up", signupForm("An account with this e-mail already exists. Sign in instead.", v))
+		return
+	}
+	dom := domainOf(email)
+	if !freeMail[dom] {
+		var taken bool
+		p.DB.QueryRow(r.Context(), `SELECT exists(SELECT 1 FROM customers WHERE email_domain=$1)`, dom).Scan(&taken)
+		if taken {
+			p.bare(w, "Sign up", signupForm("An organisation using @"+dom+" is already registered. Ask its administrator to add you, or contact support.", v))
+			return
+		}
+	}
+	var gst *string
+	if v["gstin"] != "" {
+		g := v["gstin"]
+		gst = &g
+	}
+	sc := v["state_code"]
+	out, err := p.api(r.Context(), email, "POST", "/api/v1/admin/customers", licensing.CustomerIn{Name: v["company"], GSTIN: gst, StateCode: &sc, Email: &email})
+	if err != nil {
+		p.bare(w, "Sign up", signupForm(err.Error(), v))
+		return
+	}
+	cid := fmt.Sprint(out["id"])
+	if !freeMail[dom] {
+		p.DB.Exec(r.Context(), `UPDATE customers SET email_domain=$2 WHERE id=$1`, cid, dom)
+	}
+	uid := "usr_" + randToken(9)
+	if _, err := p.DB.Exec(r.Context(), `INSERT INTO portal_users(id,customer_id,email,name,pw_hash) VALUES($1,$2,$3,$4,$5)`, uid, cid, email, v["name"], passwd.Hash(pw)); err != nil {
+		p.bare(w, "Sign up", signupForm("Could not create the account.", v))
+		return
+	}
+	p.startSession(w, r, uid)
+	http.Redirect(w, r, "/verify", http.StatusSeeOther)
+}
+
+func signinForm(msg string) string {
+	return note(msg, true) + `<h2>Sign in</h2><form method="post" action="/signin"><label>E-mail</label><input name="email" type="email" required style="width:100%" autocomplete="username">
+<label>Password</label><input name="password" type="password" required style="width:100%" autocomplete="current-password"><div style="margin-top:12px"><button class="p">Sign in</button> <a href="/signup" style="margin-left:10px">Create an account</a></div></form>`
+}
+
+func (p *Portal) signinPage(w http.ResponseWriter, r *http.Request) {
+	p.bare(w, "Sign in", signinForm(""))
+}
+
+func (p *Portal) signin(w http.ResponseWriter, r *http.Request) {
+	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
+	var id, hash string
+	var fails int
+	var locked *time.Time
+	err := p.DB.QueryRow(r.Context(), `SELECT id, pw_hash, fails, locked_until FROM portal_users WHERE email=$1`, email).Scan(&id, &hash, &fails, &locked)
+	if err == nil && locked != nil && locked.After(p.now()) {
+		p.bare(w, "Sign in", signinForm("Too many failed attempts. Try again in a few minutes."))
+		return
+	}
+	if err != nil || !passwd.Check(hash, r.FormValue("password")) {
+		if err == nil {
+			fails++
+			var until *time.Time
+			if fails >= 5 {
+				t := p.now().Add(time.Duration(min(fails-4, 6)) * 5 * time.Minute)
+				until = &t
+			}
+			p.DB.Exec(r.Context(), `UPDATE portal_users SET fails=$2, locked_until=$3 WHERE id=$1`, id, fails, until)
+		}
+		p.bare(w, "Sign in", signinForm("E-mail or password is incorrect."))
+		return
+	}
+	p.DB.Exec(r.Context(), `UPDATE portal_users SET fails=0, locked_until=NULL WHERE id=$1`, id)
+	p.startSession(w, r, id)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (p *Portal) signout(w http.ResponseWriter, r *http.Request, u *user) {
+	p.DB.Exec(r.Context(), `DELETE FROM portal_sessions WHERE token_hash=$1`, hashToken(u.Token))
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
+	http.Redirect(w, r, "/signin", http.StatusSeeOther)
+}
+
+func (p *Portal) verify(w http.ResponseWriter, r *http.Request, u *user) {
+	if u.Verified {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	msg, bad := "", false
+	if r.Method == http.MethodPost {
+		var h string
+		var until *time.Time
+		p.DB.QueryRow(r.Context(), `SELECT coalesce(verify_hash,''), verify_until FROM portal_users WHERE id=$1`, u.ID).Scan(&h, &until)
+		if r.FormValue("action") == "check" && h != "" && until != nil && until.After(p.now()) && passwd.Check(h, strings.TrimSpace(r.FormValue("code"))) {
+			p.DB.Exec(r.Context(), `UPDATE portal_users SET verified=true, verify_hash=NULL WHERE id=$1`, u.ID)
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		if r.FormValue("action") == "check" {
+			msg, bad = "That code is not valid or has expired. Send a new one.", true
+		} else {
+			code := sixDigits()
+			p.DB.Exec(r.Context(), `UPDATE portal_users SET verify_hash=$2, verify_until=$3 WHERE id=$1`, u.ID, passwd.Hash(code), p.now().Add(30*time.Minute))
+			err := p.Lic.SendMail(r.Context(), u.Email, "Your ENFORIX verification code", "Your ENFORIX Customer Portal verification code is "+code+". It expires in 30 minutes.\n\nENFORIX by AMETECS - https://enforix.in\n")
+			switch {
+			case err == nil:
+				msg = "We sent a 6-digit code to " + u.Email + "."
+			case p.DevShowCodes:
+				msg = "E-mail is not configured on this test server. Your code is " + code + "."
+			default:
+				msg, bad = "We could not send the e-mail right now. Please try again later or contact support.", true
+			}
+		}
+	}
+	p.bare(w, "Verify e-mail", note(msg, bad)+`<h2>Verify your e-mail</h2><p>We need to confirm <b>`+e(u.Email)+`</b> before you can download ENFORIX or buy licences.</p>
+<form method="post">`+csrf(u)+`<input type="hidden" name="action" value="send"><button>Send code</button></form>
+<form method="post" style="margin-top:12px">`+csrf(u)+`<input type="hidden" name="action" value="check"><label>6-digit code</label><input name="code" maxlength="6" inputmode="numeric" style="width:100%"><div style="margin-top:10px"><button class="p">Verify</button></div></form>`)
+}
+
+// ---- overview / downloads ----------------------------------------------------
+
+func (p *Portal) dashboard(w http.ResponseWriter, r *http.Request, u *user) {
+	sum, _ := p.Lic.CustomerSummary(r.Context(), u.CustomerID)
+	var trialPCs int
+	p.DB.QueryRow(r.Context(), `SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=$1 AND s.trial AND a.state='active'`, u.CustomerID).Scan(&trialPCs)
+	kpi := func(v any, l string) string {
+		return `<div class="card kpi"><b>` + e(v) + `</b><span>` + l + `</span></div>`
+	}
+	next := "-"
+	if sum != nil && !sum.NextExpiry.IsZero() {
+		next = sum.NextExpiry.In(ist).Format("02 Jan 2006")
+	}
+	purchased, available, active := 0, 0, 0
+	if sum != nil {
+		purchased, available, active = sum.Purchased, sum.Available, sum.Active
+	}
+	body := `<div class="g">` + kpi(purchased, "PC licences bought") + kpi(available, "Licences free to use") + kpi(active-trialPCs, "PCs protected (paid)") + kpi(trialPCs, "PCs on free trial") + kpi(next, "Next renewal date") + `</div>
+<div class="g"><div class="card"><h2>Get started</h2><ol><li><a href="/download">Download ENFORIX</a> with a free trial for your PCs.</li><li>Install it on each Windows 10/11 PC (Pro, Enterprise or Education) and create the ENFORIX administrator.</li><li><a href="/buy">Buy licences</a> before the trial ends; ENFORIX keeps your protection in place.</li></ol></div>
+<div class="card"><h2>Pricing</h2><p><b>₹1,500 per PC per year</b> plus GST. One licence protects one PC. Annual, paid in advance.</p><p class="muted">ENFORIX reports are technical evidence of configuration, not a regulatory certification.</p></div></div>`
+	p.page(w, u, "Welcome, "+u.Name, body)
+}
+
+func (p *Portal) downloadPage(w http.ResponseWriter, r *http.Request, u *user) {
+	p.downloadWith(w, r, u, "", false)
+}
+
+func (p *Portal) downloadWith(w http.ResponseWriter, r *http.Request, u *user, msg string, bad bool) {
+	var dom *string
+	p.DB.QueryRow(r.Context(), `SELECT email_domain FROM customers WHERE id=$1`, u.CustomerID).Scan(&dom)
+	var t licensing.TrialSettings
+	p.DB.QueryRow(r.Context(), `SELECT value FROM settings WHERE key='trial'`).Scan(&t)
+	var paid int
+	p.DB.QueryRow(r.Context(), `SELECT count(*) FROM subscriptions WHERE customer_id=$1 AND state='paid' AND NOT trial AND term_end>now()`, u.CustomerID).Scan(&paid)
+	trial := `<p class="muted">The free trial needs an organisation registered with a company e-mail domain. You can still buy licences.</p>`
+	if dom != nil {
+		trial = `<form method="post">` + csrf(u) + `<input type="hidden" name="kind" value="trial"><button class="p">Download with free trial</button></form>`
+	}
+	paidBtn := ""
+	if paid > 0 {
+		paidBtn = `<div class="card"><h2>Download with your licence</h2><p>The package includes a new activation code for your paid subscription; each PC uses one licence when it activates.</p><form method="post">` + csrf(u) + `<input type="hidden" name="kind" value="paid"><button class="p">Download with licence</button></form></div>`
+	}
+	body := note(msg, bad) + `<div class="g"><div class="card"><h2>Free trial</h2><p>Each PC gets <b>` + e(t.Days) + ` days</b> from its first activation, up to <b>` + e(t.Seats) + ` PCs</b> for your organisation. One trial per PC: reinstalling does not restart it.</p>` + trial + `</div>` + paidBtn + `
+<div class="card"><h2>What you get</h2><ul><li>ENFORIX installer (MSI, Windows 10 22H2 / LTSC 2021 / Windows 11, 64-bit)</li><li>Your activation file, used automatically when it sits next to the MSI</li><li>Silent install: <span class="mono">msiexec /i ENFORIX-x64.msi /qn</span></li></ul></div></div>`
+	p.page(w, u, "Download & free trial", body)
+}
+
+func (p *Portal) download(w http.ResponseWriter, r *http.Request, u *user) {
+	var code, file string
+	switch r.FormValue("kind") {
+	case "trial":
+		var dom *string
+		p.DB.QueryRow(r.Context(), `SELECT email_domain FROM customers WHERE id=$1`, u.CustomerID).Scan(&dom)
+		if dom == nil {
+			p.downloadWith(w, r, u, "The free trial needs a company e-mail domain.", true)
+			return
+		}
+		out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/customers/"+u.CustomerID+"/trial", map[string]any{})
+		if err != nil {
+			p.downloadWith(w, r, u, err.Error(), true)
+			return
+		}
+		code, file = fmt.Sprint(out["activation_code"]), "enforix-trial.json"
+	case "paid":
+		var sub string
+		err := p.DB.QueryRow(r.Context(), `SELECT id FROM subscriptions WHERE customer_id=$1 AND state='paid' AND NOT trial AND term_end>now() ORDER BY term_end DESC LIMIT 1`, u.CustomerID).Scan(&sub)
+		if err != nil {
+			p.downloadWith(w, r, u, "No active paid subscription.", true)
+			return
+		}
+		out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/subscriptions/"+sub+"/codes", map[string]any{})
+		if err != nil {
+			p.downloadWith(w, r, u, err.Error(), true)
+			return
+		}
+		code, file = fmt.Sprint(out["activation_code"]), "enforix-activation.json"
+	default:
+		http.Error(w, "bad request", 400)
+		return
+	}
+	msi, err := os.Open(p.MSIPath)
+	if err != nil {
+		p.downloadWith(w, r, u, "The installer is not available on this server right now. Please contact support.", true)
+		return
+	}
+	defer msi.Close()
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="ENFORIX-`+strings.ReplaceAll(strings.Fields(u.Company + " x")[0], `"`, "")+`.zip"`)
+	z := zip.NewWriter(w)
+	f, _ := z.CreateHeader(&zip.FileHeader{Name: "ENFORIX-x64.msi", Method: zip.Store})
+	io.Copy(f, msi)
+	j, _ := json.MarshalIndent(map[string]string{"activation_code": code}, "", "  ")
+	f, _ = z.Create(file)
+	f.Write(j)
+	f, _ = z.Create("README.txt")
+	f.Write([]byte("ENFORIX by AMETECS\r\n\r\n1. Extract this folder.\r\n2. Run ENFORIX-x64.msi as administrator on each PC (keep " + file + " next to it).\r\n3. Create the ENFORIX administrator when asked, and keep the recovery key safe.\r\n\r\nSilent install: msiexec /i ENFORIX-x64.msi /qn\r\nHelp: https://enforix.in\r\n"))
+	z.Close()
+}
+
+// ---- PCs ---------------------------------------------------------------------
+
+func (p *Portal) pcsPage(w http.ResponseWriter, r *http.Request, u *user) {
+	p.pcsWith(w, r, u, "", false)
+}
+
+func (p *Portal) pcsWith(w http.ResponseWriter, r *http.Request, u *user, msg string, bad bool) {
+	rows, err := p.DB.Query(r.Context(), `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, s.trial, a.activated_at, coalesce(a.valid_until, s.term_end), a.last_refresh_at
+		FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=$1 ORDER BY a.state, a.activated_at DESC LIMIT 1000`, u.CustomerID)
+	body := note(msg, bad) + `<div class="card"><p class="muted">ENFORIX sends us only machine details: PC name, Windows and ENFORIX versions, the device key and a hashed hardware ID. User and asset details stay on each PC.</p><table><tr><th>PC</th><th>Licence</th><th>ENFORIX / Windows</th><th>State</th><th>Valid until</th><th>Last check-in</th><th></th></tr>`
+	if err == nil {
+		for rows.Next() {
+			var id, dn, av, ov, st string
+			var off, trial bool
+			var at, until time.Time
+			var lr *time.Time
+			rows.Scan(&id, &dn, &av, &ov, &st, &off, &trial, &at, &until, &lr)
+			kind := "Annual"
+			if trial {
+				kind = "Free trial"
+			}
+			if off {
+				kind += " (offline)"
+			}
+			act := ""
+			if st == "active" {
+				act = `<form class="i" method="post" action="/pcs/` + e(id) + `/release">` + csrf(u) + `<button>Free this licence</button></form>`
+			}
+			body += `<tr><td>` + e(dn) + `</td><td>` + kind + `</td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td><span class="tag">` + e(st) + `</span></td><td>` + when(&until) + `</td><td>` + when(lr) + `</td><td>` + act + `</td></tr>`
+		}
+		rows.Close()
+	}
+	body += `</table></div><div class="card"><h2>Lost an activation code?</h2><p>Codes are shown once. Issue a new one for a subscription:</p>`
+	subs, _ := p.DB.Query(r.Context(), `SELECT id, seats, term_end FROM subscriptions WHERE customer_id=$1 AND state='paid' AND NOT trial AND term_end>now()`, u.CustomerID)
+	for subs != nil && subs.Next() {
+		var id string
+		var seats int
+		var end time.Time
+		subs.Scan(&id, &seats, &end)
+		body += `<form class="row" method="post" action="/subscriptions/` + e(id) + `/code">` + csrf(u) + `<span class="mono">` + e(id) + `</span> · ` + e(seats) + ` PCs · until ` + when(&end) + ` <button>New activation code</button></form>`
+	}
+	if subs != nil {
+		subs.Close()
+	}
+	p.page(w, u, "PCs & licences", body+`</div>`)
+}
+
+func (p *Portal) owns(r *http.Request, u *user, q string, id string) bool {
+	var ok bool
+	p.DB.QueryRow(r.Context(), q, id, u.CustomerID).Scan(&ok)
+	return ok
+}
+
+func (p *Portal) releasePC(w http.ResponseWriter, r *http.Request, u *user) {
+	id := r.PathValue("id")
+	if !p.owns(r, u, `SELECT exists(SELECT 1 FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE a.id=$1 AND s.customer_id=$2)`, id) {
+		http.NotFound(w, r)
+		return
+	}
+	_, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/activations/"+id+"/revoke", map[string]string{"reason": "freed by customer in portal"})
+	if err != nil {
+		p.pcsWith(w, r, u, err.Error(), true)
+		return
+	}
+	p.pcsWith(w, r, u, "Licence freed. That PC stops receiving licence renewals; protection already applied stays in place until it is uninstalled.", false)
+}
+
+func (p *Portal) newCode(w http.ResponseWriter, r *http.Request, u *user) {
+	id := r.PathValue("id")
+	if !p.owns(r, u, `SELECT exists(SELECT 1 FROM subscriptions WHERE id=$1 AND customer_id=$2 AND NOT trial)`, id) {
+		http.NotFound(w, r)
+		return
+	}
+	out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/subscriptions/"+id+"/codes", map[string]any{})
+	if err != nil {
+		p.pcsWith(w, r, u, err.Error(), true)
+		return
+	}
+	p.pcsWith(w, r, u, "New activation code (copy it now; it is not shown again): "+fmt.Sprint(out["activation_code"]), false)
+}
+
+// ---- offline activation ---------------------------------------------------------
+
+func (p *Portal) offlinePage(w http.ResponseWriter, r *http.Request, u *user) {
+	p.page(w, u, "Offline activation", `<div class="card"><p>For PCs without internet: in ENFORIX open <b>Licence Management → Offline activation</b>, save the request file, bring it here, and take the licence file back to the PC.</p>
+<form method="post" enctype="multipart/form-data">`+csrf(u)+`<label>Activation request file (.json)</label><input type="file" name="req" accept=".json" required><div style="margin-top:12px"><button class="p">Create licence file</button></div></form></div>`)
+}
+
+func (p *Portal) offline(w http.ResponseWriter, r *http.Request, u *user) {
+	bad := func(m string) { p.page(w, u, "Offline activation", note(m, true)+`<a href="/offline">Try again</a>`) }
+	f, _, err := r.FormFile("req")
+	if err != nil {
+		bad("Choose the request file.")
+		return
+	}
+	raw, _ := io.ReadAll(io.LimitReader(f, 64<<10))
+	var env sign.Envelope
+	if json.Unmarshal(raw, &env) != nil {
+		bad("That is not an ENFORIX activation request file.")
+		return
+	}
+	var req licence.ActivationRequest
+	if _, err := licence.OpenDeviceRequest(&env, sign.TypeActivationReq, &req); err != nil {
+		bad("The request file is damaged or not signed by an ENFORIX PC.")
+		return
+	}
+	// the code inside must belong to this organisation
+	var ok bool
+	p.DB.QueryRow(r.Context(), `SELECT exists(SELECT 1 FROM activation_codes c JOIN subscriptions s ON s.id=c.subscription_id WHERE c.code_hash=$1 AND s.customer_id=$2)`, licensing.HashCode(req.ActivationCode), u.CustomerID).Scan(&ok)
+	if !ok {
+		bad("The activation code in this request does not belong to your organisation.")
+		return
+	}
+	out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/licences/offline-request", json.RawMessage(raw))
+	if err != nil {
+		bad(err.Error())
+		return
+	}
+	b, _ := json.MarshalIndent(out["licence"], "", "  ")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="enforix-licence.json"`)
+	w.Write(b)
+}
+
+// ---- support tickets ----------------------------------------------------------------
+
+func (p *Portal) supportPage(w http.ResponseWriter, r *http.Request, u *user) {
+	rows, _ := p.DB.Query(r.Context(), `SELECT id, subject, status, updated_at FROM tickets WHERE customer_id=$1 ORDER BY updated_at DESC LIMIT 200`, u.CustomerID)
+	body := `<div class="card"><table><tr><th>Ticket</th><th>Status</th><th>Updated</th></tr>`
+	for rows != nil && rows.Next() {
+		var id, s, st string
+		var t time.Time
+		rows.Scan(&id, &s, &st, &t)
+		body += `<tr><td><a href="/support/` + e(id) + `">` + e(s) + `</a></td><td><span class="tag">` + e(st) + `</span></td><td>` + when(&t) + `</td></tr>`
+	}
+	if rows != nil {
+		rows.Close()
+	}
+	body += `</table></div><div class="card"><h2>New ticket</h2><form method="post">` + csrf(u) + `<label>Subject</label><input name="subject" required maxlength="200" style="width:100%"><label>How can we help? (Do not paste passwords or recovery keys.)</label><textarea name="body" required rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea><div style="margin-top:10px"><button class="p">Send</button></div></form></div>`
+	p.page(w, u, "Support", body)
+}
+
+func (p *Portal) newTicket(w http.ResponseWriter, r *http.Request, u *user) {
+	id := "tkt_" + randToken(9)
+	err := pgx.BeginFunc(r.Context(), p.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO tickets(id,customer_id,subject) VALUES($1,$2,$3)`, id, u.CustomerID, strings.TrimSpace(r.FormValue("subject"))); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `INSERT INTO ticket_messages(ticket_id,author,body) VALUES($1,$2,$3)`, id, "customer:"+u.Email, strings.TrimSpace(r.FormValue("body")))
+		return err
+	})
+	if err != nil {
+		p.page(w, u, "Support", note("Please fill in a subject (3+ characters) and a message.", true))
+		return
+	}
+	http.Redirect(w, r, "/support/"+id, http.StatusSeeOther)
+}
+
+func (p *Portal) ticketPage(w http.ResponseWriter, r *http.Request, u *user) {
+	id := r.PathValue("id")
+	var subj, st string
+	if p.DB.QueryRow(r.Context(), `SELECT subject, status FROM tickets WHERE id=$1 AND customer_id=$2`, id, u.CustomerID).Scan(&subj, &st) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	p.page(w, u, subj, TicketThread(r.Context(), p.DB, id)+`<div class="card"><form method="post">`+csrf(u)+`<label>Reply</label><textarea name="body" required rows="4" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea><div style="margin-top:10px"><button class="p">Send reply</button></div></form></div>`)
+}
+
+func (p *Portal) replyTicket(w http.ResponseWriter, r *http.Request, u *user) {
+	id := r.PathValue("id")
+	if !p.owns(r, u, `SELECT exists(SELECT 1 FROM tickets WHERE id=$1 AND customer_id=$2)`, id) {
+		http.NotFound(w, r)
+		return
+	}
+	p.DB.Exec(r.Context(), `INSERT INTO ticket_messages(ticket_id,author,body) VALUES($1,$2,$3)`, id, "customer:"+u.Email, strings.TrimSpace(r.FormValue("body")))
+	p.DB.Exec(r.Context(), `UPDATE tickets SET status='open', updated_at=now() WHERE id=$1`, id)
+	http.Redirect(w, r, "/support/"+id, http.StatusSeeOther)
+}

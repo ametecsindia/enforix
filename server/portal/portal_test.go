@@ -1,0 +1,201 @@
+package portal
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"enforix.in/enforix/server/licensing"
+)
+
+func TestQuoteGST(t *testing.T) {
+	pr := pricing{150000, 1800, "36"}
+	q := calcQuote(pr, "36", 10, 1)
+	if q.Taxable != 1500000 || q.CGST != 135000 || q.SGST != 135000 || q.IGST != 0 || q.Total != 1770000 {
+		t.Fatalf("intra-state %+v", q)
+	}
+	q = calcQuote(pr, "27", 3, 2)
+	if q.Taxable != 900000 || q.IGST != 162000 || q.CGST != 0 || q.Total != 1062000 {
+		t.Fatalf("inter-state %+v", q)
+	}
+	if rupees(1770000) != "17,700.00" || rupees(1234567890) != "1,23,45,678.90" || rupees(5) != "0.05" {
+		t.Fatal(rupees(1770000), rupees(1234567890))
+	}
+}
+
+func TestPortalFlow(t *testing.T) {
+	dsn := os.Getenv("ENFX_TEST_PG")
+	if dsn == "" {
+		t.Skip("ENFX_TEST_PG not set")
+	}
+	ctx := context.Background()
+	db, _ := pgxpool.New(ctx, dsn)
+	defer db.Close()
+	db.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`)
+	if err := licensing.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	tok := "admintoken-admintoken-admintoken-1"
+	lic := licensing.New(db, priv, tok)
+	var lastMail string
+	lic.Mail = func(to, subject, body string) error { lastMail = body; return nil }
+	msi := filepath.Join(t.TempDir(), "x.msi")
+	os.WriteFile(msi, []byte("MSI"), 0o600)
+	p := &Portal{DB: db, Lic: lic, API: lic.Handler(), AdminToken: tok, MSIPath: msi, WebhookSecret: []byte("whsec"), SandboxPayments: true}
+	ts := httptest.NewServer(p.Handler())
+	defer ts.Close()
+	csrfRe := regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+
+	client := func() func(path string, form url.Values) (int, string) {
+		jar, _ := cookiejar.New(nil)
+		cl := &http.Client{Jar: jar}
+		var tk string
+		return func(path string, form url.Values) (int, string) {
+			var res *http.Response
+			var err error
+			if form == nil {
+				res, err = cl.Get(ts.URL + path)
+			} else {
+				form.Set("csrf", tk)
+				res, err = cl.PostForm(ts.URL+path, form)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if m := csrfRe.FindStringSubmatch(string(b)); m != nil {
+				tk = m[1]
+			}
+			return res.StatusCode, string(b)
+		}
+	}
+	signup := func(company, email, state string) func(string, url.Values) (int, string) {
+		do := client()
+		_, b := do("/signup", url.Values{"company": {company}, "state_code": {state}, "name": {"Tester"}, "email": {email}, "password": {"correct-horse-battery"}})
+		if !strings.Contains(b, "Verify your e-mail") {
+			t.Fatalf("signup did not lead to verification: %.300s", b)
+		}
+		do("/verify", url.Values{"action": {"send"}})
+		code := regexp.MustCompile(`\d{6}`).FindString(lastMail)
+		if _, b := do("/verify", url.Values{"action": {"check"}, "code": {"000000"}}); !strings.Contains(b, "not valid") && code != "000000" {
+			t.Fatal("wrong code accepted")
+		}
+		if _, b := do("/verify", url.Values{"action": {"check"}, "code": {code}}); !strings.Contains(b, "Welcome") {
+			t.Fatalf("verify failed: %.300s", b)
+		}
+		return do
+	}
+
+	a := signup("Alpha Finance Pvt Ltd", "it@alpha.example", "36")
+	// one organisation per domain
+	if _, b := client()("/signup", url.Values{"company": {"Alpha 2"}, "state_code": {"36"}, "name": {"X"}, "email": {"ceo@alpha.example"}, "password": {"correct-horse-battery"}}); !strings.Contains(b, "already registered") {
+		t.Fatal("second org on the same domain allowed")
+	}
+
+	// trial download: zip holds the MSI and a trial activation code
+	_, dl := a("/download", nil)
+	if !strings.Contains(dl, "Download with free trial") {
+		t.Fatal("trial button missing")
+	}
+	_, zipBody := a("/download", url.Values{"kind": {"trial"}})
+	zr, err := zip.NewReader(bytes.NewReader([]byte(zipBody)), int64(len(zipBody)))
+	if err != nil {
+		t.Fatalf("download not a zip: %.200s", zipBody)
+	}
+	names := ""
+	for _, f := range zr.File {
+		names += f.Name + " "
+	}
+	if !strings.Contains(names, "ENFORIX-x64.msi") || !strings.Contains(names, "enforix-trial.json") {
+		t.Fatal(names)
+	}
+
+	// buy 10 PCs (Telangana buyer -> CGST+SGST), pay in sandbox, get an invoice
+	_, b := a("/buy", url.Values{"seats": {"10"}, "years": {"1"}})
+	if !strings.Contains(b, "17,700.00") || !strings.Contains(b, "CGST 9%") || !strings.Contains(b, "SANDBOX") {
+		t.Fatalf("checkout: %.500s", b)
+	}
+	var oid string
+	db.QueryRow(ctx, `SELECT id FROM orders`).Scan(&oid)
+	if _, b = a("/pay/"+oid+"/sandbox", url.Values{"result": {"success"}}); !strings.Contains(b, "Payment received") {
+		t.Fatalf("pay: %.500s", b)
+	}
+	var subState, approved string
+	db.QueryRow(ctx, `SELECT s.state, s.approved_by FROM orders o JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1`, oid).Scan(&subState, &approved)
+	if subState != "paid" || !strings.HasPrefix(approved, "payment:sbx_") {
+		t.Fatal(subState, approved)
+	}
+	_, b = a("/invoices", nil)
+	inv := regexp.MustCompile(`/invoices/(inv_[^/]+)/pdf`).FindStringSubmatch(b)
+	if inv == nil || !strings.Contains(b, "SBX/") {
+		t.Fatalf("invoice list: %.500s", b)
+	}
+	if _, pdf := a("/invoices/"+inv[1]+"/pdf", nil); !strings.HasPrefix(pdf, "%PDF") {
+		t.Fatal("invoice is not a PDF")
+	}
+
+	// webhook: bad signature refused; replay of the same payment is idempotent
+	var payID string
+	db.QueryRow(ctx, `SELECT payment_id FROM orders WHERE id=$1`, oid).Scan(&payID)
+	post := func(body, sig string) int {
+		req, _ := http.NewRequest("POST", ts.URL+"/webhooks/payment", strings.NewReader(body))
+		req.Header.Set("X-Enfx-Signature", sig)
+		res, _ := http.DefaultClient.Do(req)
+		res.Body.Close()
+		return res.StatusCode
+	}
+	ev := `{"order_id":"` + oid + `","payment_id":"` + payID + `","amount_paise":1770000,"status":"captured"}`
+	if c := post(ev, "00"); c != 401 {
+		t.Fatal("unsigned webhook accepted", c)
+	}
+	if c := post(ev, hmacHex([]byte("whsec"), []byte(ev))); c != 200 {
+		t.Fatal("replay not idempotent", c)
+	}
+	var subs int
+	db.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE NOT trial`).Scan(&subs)
+	if subs != 1 {
+		t.Fatal("replay created another subscription", subs)
+	}
+
+	// tenant isolation: another organisation sees none of it
+	bt := signup("Beta Traders", "ops@beta.example", "27")
+	for _, path := range []string{"/orders/" + oid, "/pay/" + oid, "/invoices/" + inv[1] + "/pdf"} {
+		if c, _ := bt(path, nil); c != 404 {
+			t.Fatal("cross-tenant access to", path, c)
+		}
+	}
+	if _, b := bt("/invoices", nil); strings.Contains(b, oid) {
+		t.Fatal("other tenant's order listed")
+	}
+	// inter-state buyer -> IGST
+	if _, b := bt("/buy", url.Values{"seats": {"3"}, "years": {"2"}}); !strings.Contains(b, "IGST 18%") || !strings.Contains(b, "10,620.00") {
+		t.Fatalf("igst checkout: %.500s", b)
+	}
+	// support ticket
+	if _, b := bt("/support", url.Values{"subject": {"Help with install"}, "body": {"MSI asks for admin"}}); !strings.Contains(b, "MSI asks for admin") {
+		t.Fatalf("ticket: %.300s", b)
+	}
+	// signed-out buy goes to sign-in, no order created
+	if _, b := client()("/buy", url.Values{"seats": {"1"}, "years": {"1"}}); !strings.Contains(b, "Sign in") {
+		t.Fatal("unauthenticated buy allowed")
+	}
+}

@@ -107,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/admin/settings/smtp", s.admin(s.handleSMTPSettings))
 	m.HandleFunc("PUT /api/v1/admin/settings/smtp", s.admin(s.handleSMTPSettings))
 	m.HandleFunc("POST /api/v1/admin-reset", s.rate(s.handleAdminReset))
+	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/codes", s.admin(s.handleNewCode))
 	return secureHeaders(m)
 }
 

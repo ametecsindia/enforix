@@ -1,0 +1,252 @@
+// Package portal is the ENFORIX Customer Portal (portal.enforix.in):
+// sign-up with e-mail verification, free-trial downloads, purchase through a
+// payment gateway (sandbox only in this build), GST invoices, licences and
+// PCs, offline activation and support tickets. Licence changes go through
+// the Licence Manager admin API in-process, so rules and audit stay there.
+package portal
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"enforix.in/enforix/server/licensing"
+)
+
+type Portal struct {
+	DB              *pgxpool.Pool
+	Lic             *licensing.Server
+	API             http.Handler
+	AdminToken      string
+	Secure          bool
+	MSIPath         string // current ENFORIX MSI served in downloads
+	WebhookSecret   []byte // payment gateway webhook HMAC key
+	SupplierGSTIN   string // Ametecs GSTIN printed on invoices (empty = not configured)
+	DevShowCodes    bool   // show e-mail verification codes on screen (local testing only)
+	SandboxPayments bool   // enable the test checkout (no real money); never on a public production server
+	Now             func() time.Time
+}
+
+const schema = `
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS email_domain text;
+CREATE UNIQUE INDEX IF NOT EXISTS customers_domain_unique ON customers(email_domain) WHERE email_domain IS NOT NULL;
+CREATE TABLE IF NOT EXISTS portal_users (
+  id            text PRIMARY KEY,
+  customer_id   text NOT NULL REFERENCES customers(id),
+  email         text NOT NULL UNIQUE,
+  name          text NOT NULL,
+  pw_hash       text NOT NULL,
+  verified      boolean NOT NULL DEFAULT false,
+  verify_hash   text,
+  verify_until  timestamptz,
+  fails         int NOT NULL DEFAULT 0,
+  locked_until  timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS portal_sessions (
+  token_hash text PRIMARY KEY,
+  user_id    text NOT NULL REFERENCES portal_users(id),
+  csrf       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  seen_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO settings(key, value) VALUES ('pricing', '{"price_per_pc_paise": 150000, "gst_bp": 1800, "supplier_state": "36"}') ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS orders (
+  id              text PRIMARY KEY,
+  customer_id     text NOT NULL REFERENCES customers(id),
+  seats           int NOT NULL CHECK (seats BETWEEN 1 AND 100000),
+  years           int NOT NULL CHECK (years BETWEEN 1 AND 3),
+  taxable_paise   bigint NOT NULL,
+  cgst_paise      bigint NOT NULL,
+  sgst_paise      bigint NOT NULL,
+  igst_paise      bigint NOT NULL,
+  total_paise     bigint NOT NULL,
+  state           text NOT NULL CHECK (state IN ('created','paid','failed')),
+  gateway         text NOT NULL,
+  payment_id      text UNIQUE,
+  subscription_id text,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  paid_at         timestamptz
+);
+CREATE TABLE IF NOT EXISTS invoice_seq (fy text PRIMARY KEY, n int NOT NULL);
+CREATE TABLE IF NOT EXISTS invoices (
+  id          text PRIMARY KEY,
+  order_id    text NOT NULL UNIQUE REFERENCES orders(id),
+  customer_id text NOT NULL REFERENCES customers(id),
+  issued_at   timestamptz NOT NULL DEFAULT now(),
+  sandbox     boolean NOT NULL,
+  snapshot    jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tickets (
+  id          text PRIMARY KEY,
+  customer_id text NOT NULL REFERENCES customers(id),
+  subject     text NOT NULL CHECK (length(subject) BETWEEN 3 AND 200),
+  status      text NOT NULL DEFAULT 'open' CHECK (status IN ('open','answered','closed')),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ticket_messages (
+  id         bigserial PRIMARY KEY,
+  ticket_id  text NOT NULL REFERENCES tickets(id),
+  author     text NOT NULL,
+  body       text NOT NULL CHECK (length(body) BETWEEN 1 AND 10000),
+  created_at timestamptz NOT NULL DEFAULT now()
+);`
+
+func Migrate(ctx context.Context, db *pgxpool.Pool) error {
+	_, err := db.Exec(ctx, schema)
+	return err
+}
+
+func randToken(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func hashToken(t string) string { h := sha256.Sum256([]byte(t)); return hex.EncodeToString(h[:]) }
+
+func sixDigits() string {
+	n, _ := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	return fmt.Sprintf("%06d", n.Int64())
+}
+
+func (p *Portal) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now().UTC()
+}
+
+type user struct {
+	ID, CustomerID, Email, Name, Company, CSRF, Token string
+	Verified                                          bool
+}
+
+const cookieName = "enfx_portal"
+
+func (p *Portal) session(r *http.Request) *user {
+	ck, err := r.Cookie(cookieName)
+	if err != nil {
+		return nil
+	}
+	var u user
+	var created, seen time.Time
+	err = p.DB.QueryRow(r.Context(), `SELECT u.id, u.customer_id, u.email, u.name, c.name, u.verified, s.csrf, s.created_at, s.seen_at
+		FROM portal_sessions s JOIN portal_users u ON u.id=s.user_id JOIN customers c ON c.id=u.customer_id WHERE s.token_hash=$1 AND c.status='active'`, hashToken(ck.Value)).
+		Scan(&u.ID, &u.CustomerID, &u.Email, &u.Name, &u.Company, &u.Verified, &u.CSRF, &created, &seen)
+	now := p.now()
+	if err != nil || now.Sub(seen) > time.Hour || now.Sub(created) > 24*time.Hour {
+		return nil
+	}
+	p.DB.Exec(r.Context(), `UPDATE portal_sessions SET seen_at=$2 WHERE token_hash=$1`, hashToken(ck.Value), now)
+	u.Token = ck.Value
+	return &u
+}
+
+func (p *Portal) startSession(w http.ResponseWriter, r *http.Request, userID string) {
+	tok := randToken(32)
+	now := p.now()
+	p.DB.Exec(r.Context(), `INSERT INTO portal_sessions(token_hash,user_id,csrf,created_at,seen_at) VALUES($1,$2,$3,$4,$4)`, hashToken(tok), userID, randToken(24), now)
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: p.Secure, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
+}
+
+// guard: signed in, e-mail verified, CSRF checked on POST. Tenant isolation:
+// every query below filters by u.CustomerID taken from the session.
+func (p *Portal) guard(h func(http.ResponseWriter, *http.Request, *user)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u := p.session(r)
+		if u == nil {
+			http.Redirect(w, r, "/signin", http.StatusSeeOther)
+			return
+		}
+		if !u.Verified && r.URL.Path != "/verify" {
+			http.Redirect(w, r, "/verify", http.StatusSeeOther)
+			return
+		}
+		if r.Method == http.MethodPost && subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(u.CSRF)) != 1 {
+			http.Error(w, "invalid form token; reload the page", http.StatusForbidden)
+			return
+		}
+		h(w, r, u)
+	}
+}
+
+func (p *Portal) api(ctx context.Context, actor, method, path string, body any) (map[string]any, error) {
+	var b []byte
+	if raw, ok := body.(json.RawMessage); ok {
+		b = raw
+	} else {
+		b, _ = json.Marshal(body)
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(b)).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+p.AdminToken)
+	req.Header.Set("X-Enfx-Actor", "portal:"+actor)
+	rec := httptest.NewRecorder()
+	p.API.ServeHTTP(rec, req)
+	var out map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	if rec.Code != 200 {
+		msg, _ := out["message"].(string)
+		if msg == "" {
+			msg = strings.TrimSpace(rec.Body.String())
+		}
+		return out, fmt.Errorf("%s", msg)
+	}
+	return out, nil
+}
+
+func (p *Portal) Handler() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /signup", p.signupPage)
+	m.HandleFunc("POST /signup", p.signup)
+	m.HandleFunc("GET /signin", p.signinPage)
+	m.HandleFunc("POST /signin", p.signin)
+	m.HandleFunc("POST /signout", p.guard(p.signout))
+	m.HandleFunc("/verify", p.guard(p.verify))
+	m.HandleFunc("GET /{$}", p.guard(p.dashboard))
+	m.HandleFunc("GET /download", p.guard(p.downloadPage))
+	m.HandleFunc("POST /download", p.guard(p.download))
+	m.HandleFunc("GET /buy", p.guard(p.buyPage))
+	m.HandleFunc("POST /buy", p.guard(p.buy))
+	m.HandleFunc("GET /pay/{id}", p.guard(p.payPage))
+	m.HandleFunc("POST /pay/{id}/sandbox", p.guard(p.sandboxPay))
+	m.HandleFunc("POST /webhooks/payment", p.webhook)
+	m.HandleFunc("GET /orders/{id}", p.guard(p.orderPage))
+	m.HandleFunc("POST /subscriptions/{id}/code", p.guard(p.newCode))
+	m.HandleFunc("GET /invoices", p.guard(p.invoicesPage))
+	m.HandleFunc("GET /invoices/{n}/pdf", p.guard(p.invoicePDF))
+	m.HandleFunc("GET /pcs", p.guard(p.pcsPage))
+	m.HandleFunc("POST /pcs/{id}/release", p.guard(p.releasePC))
+	m.HandleFunc("GET /offline", p.guard(p.offlinePage))
+	m.HandleFunc("POST /offline", p.guard(p.offline))
+	m.HandleFunc("GET /support", p.guard(p.supportPage))
+	m.HandleFunc("POST /support", p.guard(p.newTicket))
+	m.HandleFunc("GET /support/{id}", p.guard(p.ticketPage))
+	m.HandleFunc("POST /support/{id}", p.guard(p.replyTicket))
+	return headers(m)
+}
+
+func headers(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Cache-Control", "no-store")
+		h.ServeHTTP(w, r)
+	})
+}

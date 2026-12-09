@@ -25,7 +25,7 @@ import (
 func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 	// A portal download ships enforix-trial.json or enforix-licence.json next to the MSI.
 	if activationCode == "" && licenceFile == "" && msiPath != "" {
-		for _, n := range []string{"enforix-licence.json", "enforix-trial.json"} {
+		for _, n := range []string{"enforix-licence.json", "enforix-activation.json", "enforix-trial.json"} {
 			if p := filepath.Join(filepath.Dir(msiPath), n); fileExists(p) {
 				licenceFile = p
 				break

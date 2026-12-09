@@ -36,6 +36,11 @@ func (s *Server) smtpSettings(ctx context.Context) (SMTPSettings, error) {
 	return c, err
 }
 
+// SendMail is used by the customer portal (verification e-mails).
+func (s *Server) SendMail(ctx context.Context, to, subject, body string) error {
+	return s.sendMail(ctx, to, subject, body)
+}
+
 // sendMail uses STARTTLS (smtp.gmail.com:587); net/smtp refuses PLAIN auth
 // over an unencrypted connection, so credentials never travel in clear.
 func (s *Server) sendMail(ctx context.Context, to, subject, body string) error {
@@ -143,4 +148,34 @@ func (s *Server) handleSMTPSettings(w http.ResponseWriter, r *http.Request) {
 		return s.audit(r.Context(), tx, actor(r), "settings.smtp", "settings", "smtp", in)
 	})
 	s.respond(w, in, err)
+}
+
+// handleNewCode issues another activation code for a subscription (codes are
+// shown once and only their hash is kept, so a lost code is replaced, not
+// recovered). Optional revoke_old disables earlier codes.
+func (s *Server) handleNewCode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RevokeOld bool `json:"revoke_old"`
+	}
+	if err := decode(r, &in); err != nil {
+		s.respond(w, nil, err)
+		return
+	}
+	id := r.PathValue("id")
+	code, hash := NewActivationCode()
+	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
+		if _, err := lockSub(r.Context(), tx, id); err != nil {
+			return err
+		}
+		if in.RevokeOld {
+			if _, err := tx.Exec(r.Context(), `UPDATE activation_codes SET revoked=true WHERE subscription_id=$1`, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(r.Context(), `INSERT INTO activation_codes(code_hash,subscription_id) VALUES($1,$2)`, hash, id); err != nil {
+			return err
+		}
+		return s.audit(r.Context(), tx, actor(r), "subscription.code_issued", "subscription", id, in)
+	})
+	s.respond(w, map[string]string{"activation_code": code}, err)
 }
