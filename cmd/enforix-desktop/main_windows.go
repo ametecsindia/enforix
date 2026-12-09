@@ -24,10 +24,20 @@ import (
 
 // IPC calls run off the UI thread (posture.run can take a minute); results
 // are delivered back with Dispatch so the window never freezes.
-const bridge = `window.__p={};window.__n=0;
-window.enfx=(cmd,args)=>new Promise(r=>{const id=++window.__n;window.__p[id]=r;window.__enfxAsync(id,cmd,JSON.stringify(args??null),window.__tok||'')});
-window.__enfxDone=(id,res)=>{const f=window.__p[id];delete window.__p[id];if(f)f(res)};
-window.saveFile=(n,b)=>window.__saveFile(n,b);window.elevate=()=>window.__elevate();window.diagnostics=()=>window.__diagnostics();`
+const bridge = `(function(){
+// Talk to Go through WebView2's own channel (chrome.webview.postMessage) using the
+// library's RPC message format. The library's own stubs call window.external.invoke,
+// which newer WebView2 runtimes (158+) no longer let a page replace: every call then
+// failed and the window stayed blank (tester report, 0.1.0 on Windows 11 26H2).
+var R=window._rpc=(window._rpc||{nextSeq:1});
+function call(method,params){return new Promise(function(ok,no){var seq=R.nextSeq++;R[seq]={resolve:ok,reject:function(e){no(new Error(e))}};
+ try{window.chrome.webview.postMessage(JSON.stringify({id:seq,method:method,params:params}))}catch(e){delete R[seq];no(e)}})}
+window.__p={};window.__n=0;
+window.enfx=function(cmd,args){return new Promise(function(r){var id=++window.__n;window.__p[id]=r;
+ call('__enfxAsync',[id,cmd,JSON.stringify(args==null?null:args),window.__tok||'']).catch(function(e){delete window.__p[id];r({ok:false,error:'ENFORIX window bridge: '+e.message})})})};
+window.__enfxDone=function(id,res){var f=window.__p[id];delete window.__p[id];if(f)f(res)};
+window.saveFile=function(n,b){return call('__saveFile',[n,b])};window.elevate=function(){return call('__elevate',[])};window.diagnostics=function(){return call('__diagnostics',[])};
+})();`
 
 func msgBox(text string) {
 	t, _ := windows.UTF16PtrFromString(text)
