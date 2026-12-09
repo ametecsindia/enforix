@@ -219,11 +219,46 @@ Owner decision 2026-12-09: Central is opened on its own web address instead of t
 2. On the server:
 
 ```
-cd ~/enforix-deploy && curl -fsSL -o central.enforix.in.conf "https://raw.githubusercontent.com/ametecsindia/enforix/claude/project-thread-epw9mu/deployment/ametecs/central.enforix.in.conf" || echo "download failed: use the nano method below"
-```
+cat > ~/enforix-deploy/central.enforix.in.conf <<'CONF'
+# /etc/nginx/sites-available/central.enforix.in
+# ENFORIX Central (staff console), public by owner decision 2026-12-09.
+# Protection: password, account lockout after failed sign-ins, rate limits below,
+# authenticator (MFA) when switched on.
+# certbot --nginx adds the HTTPS (443) part to this file.
+limit_req_zone $binary_remote_addr zone=enfx_central_login:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=enfx_central:10m rate=120r/m;
 
-   If the download fails (private repo), create the file by hand: `nano ~/enforix-deploy/central.enforix.in.conf`,
-   paste the contents of `central.enforix.in.conf`, save with Ctrl+O, Enter, Ctrl+X.
+server {
+    listen 80;
+    server_name central.enforix.in;
+
+    client_max_body_size 256k;
+    access_log /var/log/nginx/enforix-central.access.log;
+    error_log  /var/log/nginx/enforix-central.error.log;
+
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+
+    limit_req_status 429;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # Central has no use for the licence admin API over HTTP.
+    location /api/ { return 404; }
+
+    location ~ ^/(login|mfa|password)$ {
+        limit_req zone=enfx_central_login burst=5 nodelay;
+        proxy_pass http://127.0.0.1:8082;
+    }
+    location / {
+        limit_req zone=enfx_central burst=60 nodelay;
+        proxy_pass http://127.0.0.1:8082;
+    }
+}
+CONF
+```
 
 ```
 sudo install -m 0644 ~/enforix-deploy/central.enforix.in.conf /etc/nginx/sites-available/central.enforix.in
