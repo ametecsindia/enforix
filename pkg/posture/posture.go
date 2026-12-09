@@ -47,6 +47,9 @@ type Facts struct {
 	RDPEnabled           *bool           `json:"rdp_enabled"`
 	RDPNLA               *bool           `json:"rdp_nla"`
 	TimeServiceRunning   *bool           `json:"time_service_running"`
+	TimeSource           string          `json:"time_source,omitempty"`    // w32tm /query /source
+	TimeSyncType         string          `json:"time_sync_type,omitempty"` // W32Time Parameters\Type: NTP, NT5DS, NoSync, AllSync
+	NTPServer            string          `json:"ntp_server,omitempty"`
 	EventLogRunning      *bool           `json:"eventlog_running"`
 	SecurityLogMaxMB     *int            `json:"security_log_max_mb"`
 
@@ -360,6 +363,7 @@ func Assess(f *Facts, now time.Time) []evidence.ControlResult {
 	} else {
 		add(r("SYS-LOG-001", "Time synchronisation service running", evidence.Fail, "W32Time is not running; log timestamps may be unreliable", nil, "Start the Windows Time service and configure an NTP source.", "ISO27001:2022 A.8.17"))
 	}
+	add(timeSource(f))
 	if el, ok := ptrB(f.EventLogRunning); !ok {
 		add(unknown("SYS-LOG-002", "Windows event logging active"))
 	} else if !el {
@@ -395,4 +399,31 @@ func Assess(f *Facts, now time.Time) []evidence.ControlResult {
 		}
 	}
 	return out
+}
+
+// CERT-In Directions (28 Apr 2022), direction (ii): connect to the NTP server of
+// NIC or NPL, or to NTP servers traceable to them.
+var indianNTP = []string{".nic.in", ".nplindia.org", ".nplindia.in"}
+
+func timeSource(f *Facts) evidence.ControlResult {
+	const id, title = "SYS-LOG-003", "Clock synchronised to NIC/NPL time (CERT-In 2022)"
+	src := strings.ToLower(strings.TrimSpace(f.TimeSource))
+	if src == "" && f.TimeSyncType == "" {
+		return unknown(id, title)
+	}
+	ev := []string{"w32tm /query /source: " + f.TimeSource, "W32Time Type=" + f.TimeSyncType + " NtpServer=" + f.NTPServer}
+	ref := "CERT-In Directions 2022 (ii)"
+	switch {
+	case strings.Contains(src, "local cmos clock") || strings.Contains(src, "free-running") || strings.EqualFold(f.TimeSyncType, "NoSync"):
+		return r(id, title, evidence.Fail, "clock is not synchronised to any time server", ev, "Configure W32Time to use samay1.nic.in / samay2.nic.in or an NTP source traceable to NIC/NPL.", ref, "ISO27001:2022 A.8.17")
+	}
+	for _, d := range indianNTP {
+		if strings.Contains(src, d) || (src == "" && strings.Contains(strings.ToLower(f.NTPServer), d)) {
+			return r(id, title, evidence.Pass, "time source "+f.TimeSource+" is a NIC/NPL server", ev, "", ref, "ISO27001:2022 A.8.17")
+		}
+	}
+	if strings.EqualFold(f.TimeSyncType, "NT5DS") || strings.EqualFold(f.TimeSyncType, "AllSync") {
+		return r(id, title, evidence.Review, "time comes from the Windows domain hierarchy ("+f.TimeSource+"); confirm the domain's root time source is NIC/NPL", ev, "Point the PDC emulator at samay1.nic.in / samay2.nic.in.", ref, "ISO27001:2022 A.8.17")
+	}
+	return r(id, title, evidence.Review, "time source "+f.TimeSource+" is not a NIC/NPL server; confirm it is traceable to NIC/NPL", ev, "Configure W32Time to use samay1.nic.in / samay2.nic.in.", ref, "ISO27001:2022 A.8.17")
 }

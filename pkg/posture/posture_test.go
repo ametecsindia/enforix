@@ -73,3 +73,21 @@ func TestOSLifecycle(t *testing.T) {
 		t.Errorf("LTSC 2021 after end: %s", got)
 	}
 }
+
+func TestTimeSourceCERTIn(t *testing.T) {
+	for _, c := range []struct {
+		f    Facts
+		want evidence.Status
+	}{
+		{Facts{TimeSource: "samay1.nic.in,0x9", TimeSyncType: "NTP"}, evidence.Pass},
+		{Facts{TimeSource: "time.nplindia.org", TimeSyncType: "NTP"}, evidence.Pass},
+		{Facts{TimeSource: "Local CMOS Clock", TimeSyncType: "NTP"}, evidence.Fail},
+		{Facts{TimeSource: "time.windows.com,0x9", TimeSyncType: "NTP"}, evidence.Review},
+		{Facts{TimeSource: "DC01.corp.local", TimeSyncType: "NT5DS"}, evidence.Review},
+		{Facts{}, evidence.NotVerified},
+	} {
+		if got := timeSource(&c.f).Status; got != c.want {
+			t.Errorf("%+v: got %s want %s", c.f, got, c.want)
+		}
+	}
+}

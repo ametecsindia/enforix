@@ -60,6 +60,10 @@ $nla = Try-Get 'nla' { Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\
 if ($nla) { $r.rdp_nla = ($nla.UserAuthentication -eq 1) }
 $w32 = Try-Get 'w32time' { Get-Service W32Time }
 if ($w32) { $r.time_service_running = ($w32.Status -eq 'Running') }
+$src = Try-Get 'timesource' { (& "$env:SystemRoot\System32\w32tm.exe" /query /source 2>$null | Out-String).Trim() }
+if ($src) { $r.time_source = $src }
+$tp = Try-Get 'timeparams' { Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' }
+if ($tp) { $r.time_sync_type = [string]$tp.Type; $r.ntp_server = [string]$tp.NtpServer }
 $ev = Try-Get 'eventlog' { Get-Service EventLog }
 if ($ev) { $r.eventlog_running = ($ev.Status -eq 'Running') }
 $sl = Try-Get 'seclog' { Get-WinEvent -ListLog Security }

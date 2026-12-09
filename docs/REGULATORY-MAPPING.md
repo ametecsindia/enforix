@@ -26,7 +26,7 @@ only and must be confirmed against the official PDF before quoting clause number
 | Encryption of data at rest | RBI-ITGRCA cl. 16 ✔; DPDP Rule 6(1)(a) ✔; ISO A.8.24 | SYS-ENC-001 (BitLocker + recovery protector) | Reports state; does not enable BitLocker |
 | Audit trails and their monitoring | RBI-ITGRCA cl. 15(a), 15(c) ✔; DPDP Rule 6(1)(c) ✔; ISO A.8.15 | Administrator Audit report; tamper-evident hash-chained log; SYS-LOG-002 | ENFORIX logs its own actions; it is not a SIEM |
 | Log retention | CERT-In 2022: 180 days within India ✔; DPDP Rule 6(1)(e): one year ✔ | ENFORIX keeps its local log 365 days by default, on the PC in India | Windows event-log retention is the organisation's setting |
-| Clock synchronisation | CERT-In 2022: NIC/NPL NTP or traceable ✔; ISO A.8.17 | SYS-LOG-001 (W32Time running); trusted clock detects roll-back | **Gap:** NTP source (NIC/NPL) not yet checked — planned posture check |
+| Clock synchronisation | CERT-In 2022: NIC/NPL NTP or traceable ✔; ISO A.8.17 | SYS-LOG-001 (W32Time running); SYS-LOG-003 (time source is a NIC/NPL server: PASS; other or domain source: REVIEW; unsynchronised: FAIL); trusted clock detects roll-back | Domain-joined PCs show REVIEW: the domain's root source must be confirmed by the customer |
 | Data leakage prevention | RBI-CSF Annex 1 (DLP) ◐; DPDP Rule 6(1) ✔; ISO A.8.12 | Cloud storage/file-sharing/webmail blocking (Data Protection report), USB control | No content inspection, clipboard or screen-capture control |
 | Internet access control | ISO A.8.23 | Website/category rules, DoH bypass prevention (Internet Security report) | Chrome and Edge only |
 | Secure configuration / host firewall | ISO A.8.9, A.8.20 | SYS-FW-001, SYS-HW-001/002 | Firewall assessed, not managed |
