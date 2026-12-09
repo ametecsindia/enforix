@@ -1,0 +1,271 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.5",
+ "serialNumber": "urn:uuid:f56ea833-720e-4d45-8548-f6210b2615c2",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-09T01:09:17+00:00",
+  "component": {
+   "type": "application",
+   "name": "ENFORIX",
+   "version": "0.1.0",
+   "supplier": {
+    "name": "Ametecs India Private Limited"
+   }
+  },
+  "tools": [
+   {
+    "name": "scripts/sbom.py"
+   }
+  ]
+ },
+ "components": [
+  {
+   "type": "library",
+   "name": "golang/go stdlib",
+   "version": "go1.26.0",
+   "purl": "pkg:golang/stdlib@go1.26.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/dustin/go-humanize",
+   "version": "v1.1.0",
+   "purl": "pkg:golang/github.com/dustin/go-humanize@v1.1.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/go-pdf/fpdf",
+   "version": "v0.9.0",
+   "purl": "pkg:golang/github.com/go-pdf/fpdf@v0.9.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/jackc/pgpassfile",
+   "version": "v1.0.0",
+   "purl": "pkg:golang/github.com/jackc/pgpassfile@v1.0.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/jackc/pgservicefile",
+   "version": "v0.0.0-20240606120523-5a60cdf6a761",
+   "purl": "pkg:golang/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/jackc/pgx/v5",
+   "version": "v5.13.0",
+   "purl": "pkg:golang/github.com/jackc/pgx/v5@v5.13.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/jackc/puddle/v2",
+   "version": "v2.2.3",
+   "purl": "pkg:golang/github.com/jackc/puddle/v2@v2.2.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/jchv/go-webview2",
+   "version": "v0.0.0-20260205173254-56598839c808",
+   "purl": "pkg:golang/github.com/jchv/go-webview2@v0.0.0-20260205173254-56598839c808",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/jchv/go-winloader",
+   "version": "v0.0.0-20250406163304-c1995be93bd1",
+   "purl": "pkg:golang/github.com/jchv/go-winloader@v0.0.0-20250406163304-c1995be93bd1",
+   "licenses": [
+    {
+     "license": {
+      "id": "ISC"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/mattn/go-isatty",
+   "version": "v0.0.24",
+   "purl": "pkg:golang/github.com/mattn/go-isatty@v0.0.24",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/ncruces/go-strftime",
+   "version": "v1.1.0",
+   "purl": "pkg:golang/github.com/ncruces/go-strftime@v1.1.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "github.com/remyoudompheng/bigfft",
+   "version": "v0.0.0-20230129092748-24d4a6f8daec",
+   "purl": "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "golang.org/x/sync",
+   "version": "v0.24.0",
+   "purl": "pkg:golang/golang.org/x/sync@v0.24.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "golang.org/x/sys",
+   "version": "v0.50.0",
+   "purl": "pkg:golang/golang.org/x/sys@v0.50.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "golang.org/x/text",
+   "version": "v0.41.0",
+   "purl": "pkg:golang/golang.org/x/text@v0.41.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "modernc.org/libc",
+   "version": "v1.80.1",
+   "purl": "pkg:golang/modernc.org/libc@v1.80.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "modernc.org/mathutil",
+   "version": "v1.7.1",
+   "purl": "pkg:golang/modernc.org/mathutil@v1.7.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "modernc.org/memory",
+   "version": "v1.12.1",
+   "purl": "pkg:golang/modernc.org/memory@v1.12.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "modernc.org/sqlite",
+   "version": "v1.64.0",
+   "purl": "pkg:golang/modernc.org/sqlite@v1.64.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ]
+  }
+ ]
+}
