@@ -79,6 +79,14 @@ Check 'Licence active from enforix-licence.json next to the MSI' {
   }
   "$($l.state), $($l.days_remaining) days, trial=$($l.licence.trial)"
 }
+# Live production servers (read-only calls; recorded, a server outage does not fail the build).
+$soft['Live licence server answers the installed service (invalid code refused)'] = $true
+Check 'Live licence server answers the installed service (invalid code refused)' {
+  try { Ctl @('licence', 'activate', 'ENFX-CICI-TEST-NOTA-REAL-CODE') $creds | Out-Null } catch { $m = "$_"; if ($m -match 'not recognised|invalid_code|\(404\)') { return "refused as expected: $(($m -split 'licence server: ')[-1].Trim())" }; throw $m }
+  throw 'a made-up activation code was accepted'
+}
+$soft['Live update server: update check'] = $true
+Check 'Live update server: update check' { $u = Ctl @('update', 'check') | ConvertFrom-Json; if ($u.available) { "update offered: $($u.available.version) (signature verified)" } else { "no newer version (latest $($u.latest))" } }
 Check 'Apply Audit Only template (baseline, writes nothing)' {
   $r = Ctl @('apply', 'audit-only') $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "status $($r.status) $($r.error)" }
   if (Test-Path $rsa) { throw 'audit mode wrote removable-storage values' }; $r.status
@@ -94,6 +102,26 @@ Check 'Removable storage policy values written' {
 }
 Check 'Chrome and Edge URLBlocklist + DNS-over-HTTPS off written' {
   $o = foreach ($r in $roots) { $n = @((Get-Item "$r\URLBlocklist" -ErrorAction Stop).Property).Count; $doh = RegVal $r 'DnsOverHttpsMode'; if ($n -lt 1 -or $doh -ne 'off') { throw "$r blocklist=$n doh=$doh" }; "$(Split-Path $r -Leaf): $n entries, DoH $doh" }; $o -join '; '
+}
+# Real browsers under the policy: a blocked category site must show the administrator block page,
+# a site outside every category must open. Headless, fresh profile, no sign-in.
+function BrowserDom($exe, $url) {
+  $prof = Join-Path $env:TEMP ("bp" + (Get-Random)); $o = "$prof.html"
+  $p = Start-Process $exe -ArgumentList '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', "--user-data-dir=$prof", '--virtual-time-budget=8000', '--dump-dom', $url -RedirectStandardOutput $o -PassThru -WindowStyle Hidden
+  if (-not $p.WaitForExit(45000)) { Stop-Process $p -Force -ErrorAction SilentlyContinue; return 'TIMEOUT' }
+  Get-Content $o -Raw -ErrorAction SilentlyContinue
+}
+$browsers = @(@('Edge', "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"), @('Chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe")) | Where-Object { Test-Path $_[1] }
+foreach ($b in $browsers) {
+  $soft["$($b[0]): website outside the template (example.com) still opens"] = $true
+  Check "$($b[0]): blocked website (streaming: netflix.com) shows the administrator block page" {
+    $d = BrowserDom $b[1] 'https://www.netflix.com/'
+    if ($d -notmatch 'BLOCKED_BY_ADMINISTRATOR|blocked by your organi[sz]ation|administrator has blocked') { throw "page was not blocked: $(($d -replace '\s+',' ').Substring(0, [math]::Min(200, "$d".Length)))" }
+    'ERR_BLOCKED_BY_ADMINISTRATOR'
+  }
+  Check "$($b[0]): website outside the template (example.com) still opens" {
+    $d = BrowserDom $b[1] 'https://example.com/'; if ($d -notmatch 'Example Domain') { throw "did not open: $(($d -replace '\s+',' ').Substring(0, [math]::Min(200, "$d".Length)))" }; 'opened'
+  }
 }
 Check 'Verification reads values back (no FAIL)' {
   $v = Ctl @('verify') | ConvertFrom-Json; $f = Fails $v.controls; $by = $v.controls | Group-Object status | ForEach-Object { "$($_.Name)=$($_.Count)" }
@@ -254,9 +282,11 @@ Check 'First run in the desktop app: sign-in, recovery key, all setup wizard ste
 }
 Check 'Recovery key saved from the app (Documents\ENFORIX)' { $k = Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\ENFORIX-recovery-key-*.txt" -ErrorAction SilentlyContinue; if (-not $k) { throw 'no recovery key file' }; "$($k[0].Name), $((Get-Content $k[0].FullName -Raw).Length) bytes" }
 Check 'Initial audit report saved from the wizard (Documents\ENFORIX)' { $r = Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\*.pdf" -ErrorAction SilentlyContinue; if (-not $r) { throw 'no report PDF' }; ($r | ForEach-Object { "$($_.Name) $($_.Length) bytes" }) -join '; ' }
-Check 'Installation certificate PDF (ProgramData + Desktop), no password or recovery key inside' {
-  $c = @(Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -Filter *.pdf -ErrorAction SilentlyContinue) + @(Get-ChildItem "$env:USERPROFILE\Desktop" -Filter '*ertificate*.pdf' -ErrorAction SilentlyContinue)
-  if (-not $c) { throw 'no certificate PDF' }
+Check 'Installation certificate PDF (ProgramData + Documents\ENFORIX), no password or recovery key inside' {
+  $pd = @(Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -Filter *.pdf -ErrorAction SilentlyContinue); $ud = @(Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\ENFORIX" -Filter '*ertificate*.pdf' -ErrorAction SilentlyContinue)
+  if (-not $pd -or -not $ud) { throw "ProgramData copies: $($pd.Count); Documents\ENFORIX copies: $($ud.Count)" }
+  if (Get-ChildItem "$env:USERPROFILE\Desktop" -Filter '*ertificate*.pdf' -ErrorAction SilentlyContinue) { throw 'a certificate was still saved on the Desktop' }
+  $c = $pd + $ud
   $key = (Get-Content (Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\ENFORIX-recovery-key-*.txt")[0].FullName | Select-String '^[A-Z0-9]{5}-').Line
   foreach ($x in $c) { $t = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($x.FullName)); if ($t.Contains($pw) -or ($key -and $t.Contains($key))) { throw "$($x.FullName) contains the password or recovery key" } }
   ($c | ForEach-Object { "$($_.FullName) $($_.Length) bytes" }) -join '; '

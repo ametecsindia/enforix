@@ -48,7 +48,7 @@
 | Windows service (SCM, recovery-friendly exit codes, console mode) | IMPL | `cmd/enforix-service` | Install/ACL steps in Windows guide |
 | Authenticated IPC (named pipe, token-derived roles, service-side authz) | PARTIAL | `pkg/ipc` | Authz logic IMPL-TESTED; pipe/impersonation code IMPL only |
 | Admin CLI `enforixctl` | IMPL | `cmd/enforixctl` | |
-| Desktop UI (22 pages) + 20-step setup wizard | IMPL | `desktop/ui`, `cmd/enforix-desktop` | Screens checked in the Linux harness only; WebView2 on Windows NOT VERIFIED |
+| Desktop UI (22 pages) + 20-step setup wizard | WINDOWS CI | `desktop/ui`, `cmd/enforix-desktop` | Loopback-served UI; Windows CI (Server 2025) renders the menu and clicks the full first run (sign-in, recovery key, 20 steps, certificate) on WebView2 158 and Beta/Dev 160 (`packaging/ci/firstrun.ps1`). Not run on a physical Windows 10/11 PC by CI |
 
 ### Endpoint — controls
 
@@ -89,6 +89,7 @@
 |---|---|
 | Signed device-bound licence, client verification, states, reminders, grace | IMPL-TESTED |
 | Licence Manager API: activation, refresh, release, offline activation/renewal/release | IMPL-TESTED (PostgreSQL) |
+| Plan feature locking on the PC (signed licence field `plan`: Starter = device/web control, posture, PDF reports; Business adds application control, banking templates, Consolidator evidence, offline activation; Enterprise adds policy import/export as own templates; no plan or trial = Business, unknown = Starter). Locked features show "Available in the … plan" | IMPL-TESTED (tests/e2e/plan_test.go, pkg/licence); CI licence is Enterprise |
 | Concurrency-safe seat allocation (40 parallel → exactly 10 of 10) | IMPL-TESTED |
 | Replay protection, idempotent retry, device-key proof | IMPL-TESTED |
 | Subscription/activation state machine | IMPL-TESTED |
@@ -100,10 +101,10 @@
 | Public website enforix.in (home, features generated from the control catalogue, pricing, privacy, about; SEO: canonical, OG, JSON-LD, sitemap, robots; mobile layout) | IMPL (`cmd/enfx-site`, docs/WEBSITE.md). Not published: needs approval, Windows verification and legal review |
 | Update service & signed manifests | IMPL-TESTED (`pkg/update`, dev update key; production key + updates.enforix.in hosting pending) |
 | MSI installer (branded: welcome, EULA, ENFORIX administrator, finish; ARP icon/publisher/address/websites; silent properties) | BUILT with wixl; screens checked under Wine only, NOT VERIFIED ON WINDOWS. Code signing BLOCKED (no certificate) |
-| Signed software updates (Ed25519 update key, SHA-256 + size pinned MSI, no downgrades, online + offline folder) | IMPLEMENTED, e2e-tested on Linux; updates.enforix.in not hosted yet; msiexec hand-off NOT VERIFIED ON WINDOWS |
-| ENFORIX administrator account per PC (service-enforced; Windows admins read-only once it exists; PBKDF2 + lockout) | IMPLEMENTED, e2e-tested on Linux, NOT VERIFIED ON WINDOWS |
+| Signed software updates (Ed25519 update key, SHA-256 + size pinned MSI, no downgrades, online + offline folder) | e2e-tested on Linux; production update key 9a4352d89348ce33 embedded; updates.enforix.in live (no release published: the app reports "latest"); Windows CI calls the live server; msiexec hand-off NOT VERIFIED ON WINDOWS |
+| ENFORIX administrator account per PC (service-enforced; Windows admins read-only once it exists; PBKDF2 + lockout) | WINDOWS CI (MSI-created admin, sign-in, uninstall gate). Installer password refused (<10 chars) is now explained in the app's setup wizard |
 | Password recovery: printable recovery key (offline), e-mailed code relayed by licence server (SMTP) | IMPLEMENTED; SMTP credentials not yet provided (mail disabled until ENFX_SMTP_PASSWORD_FILE is set) |
-| Installation certificate PDF (Desktop + ProgramData, restricted ACL, no secrets) | IMPLEMENTED, NOT VERIFIED ON WINDOWS |
+| Installation certificate PDF (Desktop + ProgramData, restricted ACL, no secrets) | WINDOWS CI (created at the end of the first run; checked not to contain password or recovery key) |
 
 ## Documentation deliverables (§46)
 

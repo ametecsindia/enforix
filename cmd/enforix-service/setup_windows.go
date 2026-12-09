@@ -78,6 +78,8 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 				el.Warning(2, "ENFORIX administrator not created during installation: "+err.Error()+". Create it in the ENFORIX app.")
 				el.Close()
 			}
+			// The app tells the person why at first start (never the password itself).
+			os.WriteFile(agent.AdminInitFile(dataDir())+".rejected", []byte(err.Error()), 0600)
 		} else {
 			b, _ := json.Marshal(acc)
 			if err := os.WriteFile(agent.AdminInitFile(dataDir()), b, 0600); err != nil {

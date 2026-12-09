@@ -5,7 +5,7 @@
 (() => {
   const { api, esc, badge, toast, IST, S, statusLegend, MODE_HELP, postureRows, DEVICE_HELP, deviceCategory, normDomain, validDomain, shrinkLogo } = window.ENFX;
   let SHELL = '';
-  const done = () => { sessionStorage.setItem('skipwiz', '1'); document.body.innerHTML = SHELL; location.hash = 'overview'; window.ENFX.refreshStatus().then(window.ENFX.main); };
+  const done = () => { sessionStorage.setItem('skipwiz', '1'); const live = [...document.querySelectorAll('.toast')]; document.body.innerHTML = SHELL; live.forEach((t) => document.body.appendChild(t)); location.hash = 'overview'; window.ENFX.refreshStatus().then(window.ENFX.main); };
   const W = { i: 0, state: null, lic: null, posture: null, templates: [], tdetail: {}, tmpl: null, mode: 'audit', domains: [], devices: [], custdev: [], preview: null, result: null, report: null };
   const SUGGESTED = [['smartdcm', 'SmartDCM (enter your SmartDCM domain)', ''], ['meet.google.com', 'Google Meet', 'meet.google.com'], ['mail.google.com', 'Gmail', 'mail.google.com'], ['outlook.office.com', 'Outlook on the web', 'outlook.office.com'], ['onlinesbi.sbi', 'State Bank of India', 'onlinesbi.sbi'], ['hdfcbank.com', 'HDFC Bank', 'hdfcbank.com'], ['icicibank.com', 'ICICI Bank', 'icicibank.com'], ['axisbank.com', 'Axis Bank', 'axisbank.com']];
   const val = (id) => (document.getElementById(id) || {}).value || '';
@@ -75,7 +75,7 @@
     ['ENFORIX administrator', async () => { const A = window.ENFX.S.admin || {};
       if (A.configured) return `<h2>ENFORIX administrator</h2><div class="note">The ENFORIX administrator <b>${esc(A.user)}</b> already exists (recovery e-mail ${esc(A.email)}). Only this account can change policies, exceptions and the licence on this PC.</div>
         <ul class="clean"><li><b>Read-only Auditors</b>: add Windows accounts to the local group <b>ENFORIX Auditors</b>.</li><li><b>Everyone else</b>, including Windows administrators: protection status only.</li></ul>`;
-      return `<h2>Create the ENFORIX administrator</h2><p>This login is separate from Windows accounts. After setup, only this account can add, edit or change policies and exceptions on this PC. Everyone else, including Windows administrators, gets read-only status.</p>
+      return `<h2>Create the ENFORIX administrator</h2>${A.installer_problem ? `<div class="note e">The administrator typed in the installer was <b>not</b> created: ${esc(A.installer_problem)}. Please create it here.</div>` : ''}<p>This login is separate from Windows accounts. After setup, only this account can add, edit or change policies and exceptions on this PC. Everyone else, including Windows administrators, gets read-only status.</p>
       <div class="grid g2"><div><label>User name</label><input id="wau" style="width:100%" autocomplete="off"></div><div><label>Recovery e-mail (for password reset codes)</label><input id="wae" type="email" style="width:100%"></div>
       <div><label>Password (10+ characters, not containing the user name)</label><input id="wap1" type="password" style="width:100%" autocomplete="new-password"></div><div><label>Repeat password</label><input id="wap2" type="password" style="width:100%" autocomplete="new-password"></div></div>
       <div class="note">Next you will get a <b>recovery key</b> to print or save. It resets the password without internet. If it is lost, a one-time code can be e-mailed to the recovery address. There is no master password.</div>`; },
@@ -91,10 +91,10 @@
     ['Devices found', async () => { const ds = devs();
       return `<h2>Devices found</h2><p>These are the plug-in devices Windows has seen on this PC that ENFORIX can control: storage, phones, printers, scanners, Bluetooth and USB network devices. Built-in parts (Wi-Fi, Ethernet, virtual network adapters, keyboard, mouse) are not listed because ENFORIX never blocks them. In step 15 you can tick the ones your business needs so they keep working.</p>
       <table><tr><th>Device</th><th>What it is</th><th>Windows status</th></tr>${ds.map((d) => `<tr><td>${esc(d.name)}<small class="mono">${esc(d.instance_id)}</small></td><td><small>${esc(DEVICE_HELP[devCat(d)])}</small></td><td>${d.status === 'OK' ? 'Working' : esc(d.status) + '<small>Windows reports a problem with this device (driver or hardware)</small>'}</td></tr>`).join('') || '<tr><td colspan=3>No plug-in devices have been connected to this PC.</td></tr>'}</table>`; }],
-    ['Security template', async () => { if (!W.templates.length) W.templates = await api('templates.list'); W.tmpl = W.tmpl || 'banking-recovery-agency';
+    ['Security template', async () => { if (!W.templates.length) W.templates = await api('templates.list'); W.tmpl = W.tmpl || (W.templates.find((t) => t.ID === 'banking-recovery-agency' && !t.Locked) || W.templates.find((t) => !t.Locked) || {}).ID;
       if (!(S.catalog || []).length) S.catalog = await api('catalog').catch(() => []);
       for (const t of W.templates) if (!W.tdetail[t.ID]) W.tdetail[t.ID] = (await api('templates.get', { id: t.ID })).policy;
-      return `<h2>Choose a security template</h2><p>A template is a ready-made set of rules for a type of business. Open <b>What this template blocks</b> under each one to see exactly what it does. You can change any rule later from the Protection pages.</p>${W.templates.map((t) => `<div class="card" style="margin:8px 0"><label style="display:block;cursor:pointer;color:var(--text)"><input type="radio" name="wt" value="${esc(t.ID)}" ${t.ID === W.tmpl ? 'checked' : ''}> <b>${esc(t.Name)}</b> <span class="tag">v${esc(t.Version)}</span><small style="display:block;color:var(--muted)">${esc(t.Applicability)}</small></label>
+      return `<h2>Choose a security template</h2><p>A template is a ready-made set of rules for a type of business. Open <b>What this template blocks</b> under each one to see exactly what it does. You can change any rule later from the Protection pages.</p>${W.templates.map((t) => `<div class="card" style="margin:8px 0"><label style="display:block;cursor:pointer;color:var(--text)"><input type="radio" name="wt" value="${esc(t.ID)}" ${t.ID === W.tmpl ? 'checked' : ''} ${t.Locked ? 'disabled' : ''}> <b>${esc(t.Name)}</b>${t.Locked ? ` <span class="tag plan">Available in the ${esc(t.Locked)} plan</span>` : ''} <span class="tag">v${esc(t.Version)}</span><small style="display:block;color:var(--muted)">${esc(t.Applicability)}</small></label>
         <details style="margin-top:6px"><summary style="cursor:pointer;color:var(--teal);font-weight:600">What this template blocks</summary>${plainPolicy(W.tdetail[t.ID])}</details></div>`).join('')}`; },
       async () => { W.tmpl = (document.querySelector('input[name=wt]:checked') || {}).value; if (!W.tmpl) throw new Error('Choose a template'); }],
     ['Enforcement mode', async () => `<h2>Enforcement mode</h2><div class="note">${MODE_HELP}</div><label class="card" style="display:block;color:var(--text)"><input type="radio" name="wm" value="audit" ${W.mode === 'audit' ? 'checked' : ''}> <b>Audit (recommended first)</b><small style="display:block">Records what would be blocked without blocking anything. Run for a few days, review Security Events, then switch to Enforce.</small></label>
@@ -148,13 +148,13 @@
       async () => { if (!W.result || W.result.status !== 'applied') throw new Error('Apply the policy first (or go Back to change it)'); }],
     ['Verification', async () => { const cs = W.result.controls || [];
       return `<h2>Verification</h2><p>ENFORIX has read back every Windows setting it wrote, to confirm the rules are really in place.${W.mode === 'audit' ? ' Because you chose <b>Audit mode</b>, the rules record activity but do not block, so they show <b>REVIEW</b>. This is expected; they become PASS after you switch to Enforce.' : ''}</p>${statusLegend()}<table><tr><th>Control</th><th>Result</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}<small>${esc(c.detail)}</small></td></tr>`).join('')}</table>`; }],
-    ['Initial audit report', async () => `<h2>Initial audit report</h2><p>Creates the first security report for this PC in <b>Documents\\ENFORIX</b>. Three files are saved:</p>
+    ['Initial audit report', async () => `<h2>Initial audit report</h2><p>Creates the first security report for this PC in <b>Documents\\ENFORIX</b>. These files are saved:</p>
       <ul class="clean"><li><b>PDF</b>: the readable report with your company logo: every check, its result and what to fix. Print it or give it to management, your bank or your auditor.</li>
       <li><b>CSV</b>: the same results as a spreadsheet that opens in Excel, useful for tracking fixes across many PCs.</li>
-      <li><b>.enfxevidence</b>: a digitally signed evidence package. Auditors open it in the ENFORIX Audit Consolidator to prove the report was not edited, and to combine the reports of many PCs.</li></ul><button class="p" id="wrep">Generate report</button><div id="wrepout">${W.report ? `<div class="note">Saved:<ul class="clean">${W.report.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul></div>` : ''}</div>`],
+      ${window.ENFX.hasFeat('consolidator') ? `<li><b>.enfxevidence</b>: a digitally signed evidence package. Auditors open it in the ENFORIX Audit Consolidator to prove the report was not edited, and to combine the reports of many PCs.</li>` : ''}</ul><button class="p" id="wrep">Generate report</button><div id="wrepout">${W.report ? `<div class="note">Saved:<ul class="clean">${W.report.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul></div>` : ''}</div>`],
     ['Finish', async () => `<h2>Setup complete</h2><p>ENFORIX is now protecting this PC ${W.mode === 'audit' ? 'in <b>Audit mode</b>: it records what it would block but does not block anything yet.' : 'in <b>Enforce mode</b>: the template rules are active.'}</p>
       ${W.mode === 'audit' ? `<div class="note w">${MODE_HELP}</div>` : ''}
-      <p>When you click <b>Open ENFORIX</b>, an <b>installation certificate</b> (PDF) is saved on your Desktop as a record of this setup. It never contains your password or recovery key.</p>
+      <p>When you click <b>Open ENFORIX</b>, an <b>installation certificate</b> (PDF) is saved in your <b>Documents\\ENFORIX</b> folder as a record of this setup. It never contains your password or recovery key.</p>
       <table><tr><th>To do this</th><th>Go to</th></tr>
       <tr><td>See if this PC is protected</td><td>Overview</td></tr><tr><td>Block or allow a device type, website or application</td><td>Device Control, Web &amp; Internet Control, Application Control</td></tr>
       <tr><td>Switch between Audit and Enforce, or change template</td><td>Security Policies</td></tr><tr><td>Let someone use a blocked device or site for a few hours</td><td>Temporary Exceptions</td></tr>
@@ -179,11 +179,12 @@
   }
 
   window.ENFX_WIZARD = async (state) => {
-    W.state = state; SHELL = document.body.innerHTML;
+    W.state = state; const live = [...document.querySelectorAll('.toast')]; live.forEach((t) => t.remove()); SHELL = document.body.innerHTML;
     document.body.innerHTML = `<main style="display:flex;justify-content:center;background:var(--bg)"><div style="width:min(860px,94vw);padding:28px 0">
       <div class="row" style="justify-content:space-between"><div class="row"><img src="${window.ENFX_LOGO}" alt="ENFORIX by AMETECS" style="height:56px"><b style="color:var(--navy);font-size:17px">Setup</b></div><a href="#" id="wskip" class="muted">Skip for now</a></div>
       <div class="steps" id="wsteps"></div><p class="muted" id="wtitle"></p><div class="card" id="wbody" style="min-height:360px"></div>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="wback">Back</button><button class="p" id="wnext">Next</button></div></div></main>`;
+    live.forEach((t) => document.body.appendChild(t));
     document.getElementById('wskip').onclick = (e) => { e.preventDefault(); done(); };
     document.getElementById('wback').onclick = () => { if (W.i > 0) { W.i--; show(); } };
     document.getElementById('wnext').onclick = async (e) => {

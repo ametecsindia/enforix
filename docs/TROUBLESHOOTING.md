@@ -1,8 +1,8 @@
 # ENFORIX troubleshooting (Windows)
 
 First step for any problem: open ENFORIX > **Help & Support > Save diagnostics** (or, if the app will not open,
-run `"C:\Program Files\ENFORIX\enforixctl.exe" diagnostics -out %USERPROFILE%\Desktop` in a Command Prompt).
-It writes `ENFORIX-diagnostics-<date>.zip` to the Desktop. It holds service and Windows status only: user names
+run `"C:\Program Files\ENFORIX\enforixctl.exe" diagnostics -out %USERPROFILE%\Documents` in a Command Prompt).
+It writes `ENFORIX-diagnostics-<date>.zip` to Documents (the Help page in the app saves it to Documents\ENFORIX). It holds service and Windows status only: user names
 and the PC name are removed, and there are no employee details, documents or browsing data. Send that zip with
 the bug report.
 
@@ -16,7 +16,7 @@ the bug report.
 | Administrator from the installer was not created | Password too short, contained the user name or the `"` character | Event 2 or 3 in Event Viewer. A Windows administrator creates it in the ENFORIX setup wizard instead. |
 | "too many failed attempts; try again in N minute(s)" | Lockout after 5 wrong passwords (1, 2, 4 … up to 60 minutes) | Wait, or reset with the recovery key. |
 | "device key … cannot be decrypted" | ProgramData\ENFORIX copied from another PC or Windows reinstalled | Uninstall with REMOVEDATA=1, reinstall, activate again (the old seat is released in the portal). |
-| Installation certificate not on the Desktop | Desktop redirected to a folder the service cannot reach | A copy is always in `C:\ProgramData\ENFORIX\certificates` (Administrators only). |
+| Installation certificate not in Documents\ENFORIX | Documents redirected to a folder the service cannot reach | A copy is always in `C:\ProgramData\ENFORIX\certificates` (Administrators only). |
 | Licence shows **expired** | Past expiry + 15-day grace | Renew in the portal; protection keeps the last verified policy meanwhile. Reports show the licence as FAIL until renewed. |
 | A business application is blocked | Policy too strict for this PC | Add a temporary exception (Temporary Exceptions), or Settings > Emergency recovery as a last resort. |
 

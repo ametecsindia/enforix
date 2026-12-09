@@ -55,7 +55,7 @@ type Result struct {
 	Error    string                   `json:"error,omitempty"`
 }
 
-var ErrRecovery = errors.New("emergency recovery mode is active; enforcement suspended")
+var ErrRecovery = errors.New("emergency recovery mode is ON, so policy changes are paused. Resume enforcement first (Settings > Emergency recovery)")
 
 func (e *Engine) regState(a Adapter) RegState {
 	var st RegState

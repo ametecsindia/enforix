@@ -72,6 +72,7 @@ func evalLicence(args []string) {
 	from := fs.String("from", "", "start, RFC3339")
 	until := fs.String("until", "", "end, RFC3339")
 	out := fs.String("out", "enforix-licence.json", "")
+	plan := fs.String("plan", "", "starter, business or enterprise (empty = business)")
 	fs.Parse(args)
 	k, err := os.ReadFile(*keyFile)
 	must(err)
@@ -87,7 +88,7 @@ func evalLicence(args []string) {
 	id := make([]byte, 8)
 	rand.Read(id)
 	l := licence.Licence{LicenceID: fmt.Sprintf("eval_%x", id), SubscriptionID: "evaluation", CustomerID: "evaluation", CustomerName: *name,
-		Product: "ENFORIX", Trial: true, Offline: true, IssuedAt: time.Now().UTC(), ValidFrom: f, ValidUntil: u, RefreshAfter: u}
+		Product: "ENFORIX", Plan: *plan, Trial: true, Offline: true, IssuedAt: time.Now().UTC(), ValidFrom: f, ValidUntil: u, RefreshAfter: u}
 	env, err := sign.SignJSON(sign.TypeLicence, l, signer, false)
 	must(err)
 	b, _ := json.MarshalIndent(env, "", "  ")

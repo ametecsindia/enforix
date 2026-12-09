@@ -17,6 +17,7 @@ import (
 	"io"
 	mrand "math/rand/v2"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -47,9 +48,9 @@ type Config struct {
 	HTTP           *http.Client
 	Retention      time.Duration // log retention, default 365 days
 	HardwareID     func() string // hashed firmware/Machine ID, sent only for trial anti-reset
-	// SaveToDesktop writes a file to the Windows user's Desktop, readable by
-	// that user, SYSTEM and Administrators only (installation certificate).
-	SaveToDesktop func(sid, name string, data []byte) (string, error)
+	// SaveForUser writes a file to the Windows user's Documents\ENFORIX folder, readable by
+	// that user, SYSTEM and Administrators only (Windows); nil elsewhere.
+	SaveForUser   func(sid, name string, data []byte) (string, error)
 	UpdateKeysPEM []byte                     // Ametecs update-manifest verification keys (public)
 	UpdateURL     string                     // https://updates.enforix.in/v1/stable/manifest.json
 	RunInstaller  func(msiPath string) error // starts msiexec detached (Windows)
@@ -158,7 +159,7 @@ func (a *Agent) post(ctx context.Context, path string, body any) (*sign.Envelope
 	req.Header.Set("User-Agent", "ENFORIX/"+a.cfg.Version)
 	res, err := a.cfg.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot reach the ENFORIX licence server (%s): %v. Check this PC's internet connection or proxy, or use offline activation", strings.TrimPrefix(a.cfg.LicenceURL, "https://"), shortNetErr(err))
 	}
 	defer res.Body.Close()
 	var out struct {
@@ -178,7 +179,21 @@ type serverError struct {
 	Code, Msg string
 }
 
-func (e *serverError) Error() string { return fmt.Sprintf("licence server: %s (%d)", e.Msg, e.Status) }
+func (e *serverError) Error() string {
+	if e.Msg == "" { // not an ENFORIX answer (proxy or gateway page)
+		return fmt.Sprintf("licence server answered HTTP %d; try again in a few minutes", e.Status)
+	}
+	return fmt.Sprintf("licence server: %s (%d)", e.Msg, e.Status)
+}
+
+// shortNetErr drops the URL and Go wrapping from a network error for people.
+func shortNetErr(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return err.Error()
+}
 
 func (a *Agent) activationRequest(code string, offline bool) (*sign.Envelope, error) {
 	host, _ := os.Hostname()

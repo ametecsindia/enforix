@@ -145,6 +145,13 @@ func main() {
 		show(do("org.set", map[string]string{"organisation": *n, "branch": *b, "asset_id": *a}))
 	case "licence", "license":
 		licenceCmd(args)
+	case "update":
+		switch arg(args, 0) {
+		case "check":
+			show(do("update.check", nil))
+		default:
+			show(do("update.status", nil))
+		}
 	case "admin":
 		adminCmd(arg(args, 0))
 	case "uninstall-authorize":

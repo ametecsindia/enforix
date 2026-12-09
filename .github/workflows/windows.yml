@@ -39,7 +39,7 @@ jobs:
           K="$RUNNER_TEMP/ci-licence.key"   # outside the source tree (keytool refuses otherwise)
           go run ./cmd/enfx-keytool gen -purpose licence -out "$K"
           cat "$K.pub.pem" >> cmd/enforix-service/issuer_keys.pem
-          go run ./cmd/enfx-keytool eval -key "$K" -customer "ENFORIX CI" \
+          go run ./cmd/enfx-keytool eval -key "$K" -customer "ENFORIX CI" -plan enterprise \
             -from "$(date -u -d '-1 hour' +%FT%TZ)" -until "$(date -u -d '+2 days' +%FT%TZ)" -out dist/ci/ci-licence.json
           cp "$K.pub.pem" dist/ci/ci-issuer.pem && rm -f "$K" "$K.pub.pem"
       - name: Windows binaries

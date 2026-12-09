@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"enforix.in/enforix/pkg/ipc"
@@ -68,8 +70,13 @@ func (a *Agent) registerUpdates(d *ipc.Dispatcher) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		env, err := update.FetchManifest(ctx, a.cfg.HTTP, a.cfg.UpdateURL)
+		if errors.Is(err, update.ErrNoManifest) { // nothing published yet: this is the latest
+			a.Store.Set("update.checked_at", a.now().Format(time.RFC3339))
+			a.Store.Set("update.available", "")
+			return map[string]any{"available": nil, "latest": a.cfg.Version}, nil
+		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("cannot check for updates (%s): %v", strings.TrimPrefix(a.cfg.UpdateURL, "https://"), err)
 		}
 		keys, err := a.updateKeys()
 		if err != nil {
