@@ -195,6 +195,56 @@ func (d *Doc) Controls(cs []evidence.ControlResult) {
 	p.Ln(2)
 }
 
+// Table renders a simple wrapped table with equal column widths.
+func (d *Doc) Table(cols []string, rows [][]string) {
+	p := d.pdf
+	if len(cols) == 0 {
+		return
+	}
+	cw := 180 / float64(len(cols))
+	head := func() {
+		p.SetFillColor(16, 42, 67)
+		p.SetTextColor(255, 255, 255)
+		p.SetFont("Helvetica", "B", 8)
+		for _, h := range cols {
+			p.CellFormat(cw, 7, d.tr(h), "", 0, "L", true, 0, "")
+		}
+		p.Ln(-1)
+	}
+	head()
+	if len(rows) == 0 {
+		d.Para("None recorded.")
+		return
+	}
+	p.SetFont("Helvetica", "", 7.5)
+	for i, r := range rows {
+		n := 1
+		for _, c := range r {
+			if l := len(p.SplitLines([]byte(d.tr(c)), cw-2)); l > n {
+				n = l
+			}
+		}
+		h := float64(n)*3.6 + 2
+		if p.GetY()+h > 279 {
+			p.AddPage()
+			head()
+			p.SetFont("Helvetica", "", 7.5)
+		}
+		y := p.GetY()
+		if i%2 == 0 {
+			p.SetFillColor(248, 250, 252)
+			p.Rect(15, y, 180, h, "F")
+		}
+		p.SetTextColor(40, 48, 56)
+		for j, c := range r {
+			p.SetXY(15+float64(j)*cw, y+1)
+			p.MultiCell(cw-1, 3.6, d.tr(c), "", "L", false)
+		}
+		p.SetY(y + h)
+	}
+	p.Ln(2)
+}
+
 func (d *Doc) Bullets(items []string) {
 	for _, s := range items {
 		d.Para("- " + s)
@@ -206,23 +256,32 @@ func (d *Doc) Write(w io.Writer) error { return d.pdf.Output(w) }
 // EndpointPDF renders a single endpoint assessment. docHash is the SHA-256
 // of the signed evidence JSON shipped alongside the PDF.
 func EndpointPDF(r *evidence.Report, keyID, docHash string, w io.Writer) error {
-	d := NewDoc("Endpoint Security Assessment", r.Endpoint.Organisation)
+	d := NewDoc(evidence.KindTitle(r.Kind), r.Endpoint.Organisation)
 	e := r.Endpoint
 	d.KV([][2]string{
 		{"Organisation", e.Organisation}, {"Branch", dash(e.Branch)}, {"Asset ID", dash(e.AssetID)}, {"Computer", e.Computer},
 		{"Operating system", e.OS}, {"ENFORIX version", e.AppVersion},
-		{"Policy", fmt.Sprintf("%s v%s (%s mode)", r.PolicyName, r.PolicyVersion, r.PolicyMode)},
+		{"Policy", policyLine(r)},
 		{"Assessment time", IST(r.GeneratedAt)}, {"Report ID", r.ReportID}, {"Installation ID", dash(e.InstallID)}, {"Endpoint identity", e.EndpointID[:16] + "..."},
 	})
 	if rows := e.Asset.Rows(); len(rows) > 0 {
 		d.H("Assigned to")
 		d.KV(rows)
 	}
-	d.H("Summary")
-	d.Summary(r.Summary())
-	d.Para("PASS is only reported where the control was observed working or read from current Windows state. A configured but untested restriction is NOT VERIFIED. Controls this build cannot enforce are UNSUPPORTED.")
-	d.H("Control results")
-	d.Controls(r.Controls)
+	if len(r.Controls) > 0 {
+		d.H("Summary")
+		d.Summary(r.Summary())
+		d.Para("PASS is only reported where the control was observed working or read from current Windows state. A configured but untested restriction is NOT VERIFIED. Controls this build cannot enforce are UNSUPPORTED.")
+		d.H("Control results")
+		d.Controls(r.Controls)
+	}
+	for _, s := range r.Sections {
+		d.H(s.Title)
+		if s.Note != "" {
+			d.Para(s.Note)
+		}
+		d.Table(s.Columns, s.Rows)
+	}
 	if len(r.Exceptions) > 0 {
 		d.H("Approved exceptions")
 		for _, x := range r.Exceptions {
@@ -309,4 +368,26 @@ func InstallationPDF(in *Installation, w io.Writer) error {
 	d.KV([][2]string{{"Policy", dash(in.PolicyName)}, {"Mode", dash(in.PolicyMode)}, {"Certificate generated", IST(in.GeneratedAt)}})
 	d.Para("Audit mode records what would be blocked without blocking it. Enforcement starts only after an administrator previews and applies a policy in Enforce mode.")
 	return d.Write(w)
+}
+
+// SectionsCSV appends focused-report tables after the controls.
+func SectionsCSV(w io.Writer, ss []evidence.Section) error {
+	cw := csv.NewWriter(w)
+	for _, s := range ss {
+		cw.Write(nil)
+		cw.Write([]string{s.Title})
+		cw.Write(s.Columns)
+		for _, r := range s.Rows {
+			cw.Write(r)
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+func policyLine(r *evidence.Report) string {
+	if r.PolicyName == "" {
+		return "No ENFORIX policy applied"
+	}
+	return fmt.Sprintf("%s v%s (%s mode)", r.PolicyName, r.PolicyVersion, r.PolicyMode)
 }

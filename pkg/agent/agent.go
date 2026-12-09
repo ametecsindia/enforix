@@ -325,6 +325,9 @@ func (a *Agent) BuildReport(ctx context.Context) (*evidence.Report, error) {
 				a.Store.Set("posture.os", fmt.Sprintf("%s (build %d.%d)", f.OSCaption, f.OSBuild, f.OSUBR))
 				r.Endpoint.OS = osVersion(a)
 			}
+			if b, err := json.Marshal(f); err == nil {
+				a.Store.Set("posture.facts", string(b)) // inventory reports read the latest collection
+			}
 			r.Controls = append(r.Controls, posture.Assess(f, now)...)
 		}
 	}
@@ -372,17 +375,25 @@ func targetString(t policy.Target) string {
 
 type ReportFiles struct {
 	ReportID string `json:"report_id"`
+	Kind     string `json:"kind"`
 	PDF      []byte `json:"pdf"`
 	CSV      []byte `json:"csv"`
 	Evidence []byte `json:"evidence"` // .enfxevidence (signed JSON)
 	SHA256   string `json:"sha256"`
 }
 
-func (a *Agent) GenerateReport(ctx context.Context, actor string) (*ReportFiles, error) {
+func (a *Agent) GenerateReport(ctx context.Context, actor, kind string) (*ReportFiles, error) {
+	if kind == "" {
+		kind = "endpoint-assessment"
+	}
+	if !validKind(kind) {
+		return nil, fmt.Errorf("unknown report type %q", kind)
+	}
 	r, err := a.BuildReport(ctx)
 	if err != nil {
 		return nil, err
 	}
+	a.focus(r, kind)
 	pkg, err := evidence.SignReport(r, a.key, a.licenceEnv())
 	if err != nil {
 		return nil, err
@@ -395,9 +406,10 @@ func (a *Agent) GenerateReport(ctx context.Context, actor string) (*ReportFiles,
 	}
 	meta := [][]string{{"organisation", r.Endpoint.Organisation}, {"computer", r.Endpoint.Computer}, {"report_id", r.ReportID}, {"generated_ist", report.IST(r.GeneratedAt)}, {"evidence_sha256", h}}
 	report.ControlsCSV(&csvb, meta, r.Controls)
+	report.SectionsCSV(&csvb, r.Sections)
 	a.Store.DB().Exec(`INSERT INTO reports(report_id,created_at,kind,sha256) VALUES(?,?,?,?)`, r.ReportID, r.GeneratedAt.Format(time.RFC3339), r.Kind, h)
-	a.Store.Append(store.Event{Kind: "admin", Type: "report.generated", Actor: actor, Outcome: "ok", Detail: map[string]any{"report_id": r.ReportID, "sha256": h, "summary": r.Summary()}})
-	return &ReportFiles{ReportID: r.ReportID, PDF: pdf.Bytes(), CSV: csvb.Bytes(), Evidence: ev, SHA256: h}, nil
+	a.Store.Append(store.Event{Kind: "admin", Type: "report.generated", Actor: actor, Outcome: "ok", Detail: map[string]any{"report_id": r.ReportID, "kind": kind, "sha256": h, "summary": r.Summary()}})
+	return &ReportFiles{ReportID: r.ReportID, Kind: kind, PDF: pdf.Bytes(), CSV: csvb.Bytes(), Evidence: ev, SHA256: h}, nil
 }
 
 // ---- policy packages (.enfxpolicy) -------------------------------------------

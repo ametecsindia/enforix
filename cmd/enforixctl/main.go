@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/sign"
 )
@@ -104,14 +105,16 @@ func main() {
 	case "report":
 		fs := flag.NewFlagSet("report", flag.ExitOnError)
 		out := fs.String("out", ".", "output directory")
+		kind := fs.String("type", "endpoint-assessment", "report type: "+kindList())
 		fs.Parse(args)
 		var r agent.ReportFiles
-		if err := json.Unmarshal(do("report.generate", nil), &r); err != nil || r.ReportID == "" {
+		if err := json.Unmarshal(do("report.generate", map[string]string{"kind": *kind}), &r); err != nil || r.ReportID == "" {
 			fail("unexpected report response from the ENFORIX service")
 		}
-		write(filepath.Join(*out, r.ReportID+".pdf"), r.PDF)
-		write(filepath.Join(*out, r.ReportID+".csv"), r.CSV)
-		write(filepath.Join(*out, r.ReportID+".enfxevidence"), r.Evidence)
+		base := r.ReportID + "-" + *kind
+		write(filepath.Join(*out, base+".pdf"), r.PDF)
+		write(filepath.Join(*out, base+".csv"), r.CSV)
+		write(filepath.Join(*out, base+".enfxevidence"), r.Evidence)
 		fmt.Println("evidence SHA-256:", r.SHA256)
 	case "org":
 		fs := flag.NewFlagSet("org", flag.ExitOnError)
@@ -286,4 +289,12 @@ func write(p string, b []byte) {
 func fail(m string) {
 	fmt.Fprintln(os.Stderr, "error:", m)
 	os.Exit(1)
+}
+
+func kindList() string {
+	var ks []string
+	for _, k := range evidence.Kinds {
+		ks = append(ks, k.ID)
+	}
+	return strings.Join(ks, ", ")
 }

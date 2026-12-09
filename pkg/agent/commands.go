@@ -295,9 +295,14 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		head, n, broken, _ := a.Store.VerifyChain()
 		return map[string]any{"controls": cs, "log_records": n, "log_head": head, "log_broken_at": broken}, err
 	})
-	d.Register("report.generate", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
-		return a.GenerateReport(context.Background(), c.User)
+	d.Register("report.generate", A, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		var x struct {
+			Kind string `json:"kind"`
+		}
+		json.Unmarshal(raw, &x)
+		return a.GenerateReport(context.Background(), c.User, x.Kind)
 	})
+	d.Register("report.kinds", E, func(ipc.Caller, json.RawMessage) (any, error) { return evidence.Kinds, nil })
 	d.Register("posture.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		if a.cfg.CollectPosture == nil {
 			return nil, errors.New("posture collection is not available on this platform")

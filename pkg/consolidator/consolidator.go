@@ -108,6 +108,10 @@ func Consolidate(in []Input, o Options) *Result {
 			continue
 		}
 		r := v.Report
+		if r.Kind != "" && r.Kind != "endpoint-assessment" {
+			res.Endpoints = append(res.Endpoints, Endpoint{File: f.Name, EndpointID: v.Fingerprint, Computer: r.Endpoint.Computer, State: Invalid, Reason: "this is a " + r.Kind + " report; the Consolidator needs the full endpoint assessment"})
+			continue
+		}
 		ep := Endpoint{File: f.Name, EndpointID: v.Fingerprint, Computer: r.Endpoint.Computer, AssetID: r.Endpoint.AssetID, Branch: r.Endpoint.Branch, Asset: r.Endpoint.Asset,
 			ReportID: r.ReportID, AssessedAt: r.GeneratedAt, Policy: policyLabel(r), Counts: r.Summary()}
 		if v.Binding.Evaluation() {

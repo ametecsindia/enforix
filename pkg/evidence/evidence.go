@@ -105,6 +105,15 @@ type Report struct {
 	LogHeadHash   string             `json:"log_head_hash,omitempty"`
 	LogIntact     bool               `json:"log_intact"`
 	Limitations   []string           `json:"limitations"`
+	Sections      []Section          `json:"sections,omitempty"` // tables for focused reports (events, inventory, mapping)
+}
+
+// Section is a titled table inside a focused report.
+type Section struct {
+	Title   string     `json:"title"`
+	Note    string     `json:"note,omitempty"`
+	Columns []string   `json:"columns"`
+	Rows    [][]string `json:"rows"`
 }
 
 func (r *Report) Summary() map[Status]int {
@@ -213,4 +222,33 @@ func Verify(p *Package, issuerKeys sign.Keyring) (*Verified, error) {
 func SHA256Hex(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+// Kinds lists the report types an endpoint can produce. The endpoint
+// assessment is the full report; the others are focused views of the same
+// signed data (Blueprint step 25 report categories).
+var Kinds = []struct{ ID, Title, Purpose string }{
+	{"endpoint-assessment", "Endpoint Security Assessment", "Overall assessment of every control and Windows security check"},
+	{"device-control", "Device Control Report", "USB, storage, phone, Bluetooth, printer, scanner, camera and microphone restrictions"},
+	{"application-security", "Application Security Report", "Application, installer, script and remote-access tool restrictions"},
+	{"internet-security", "Internet Security Report", "Website, category, streaming and DNS-over-HTTPS restrictions"},
+	{"data-protection", "Data Protection Report", "Cloud storage, file sharing, virtual printer and capture controls"},
+	{"windows-security", "Antivirus and Windows Security Report", "Antivirus, definitions, patches, Windows version, encryption, firewall, Secure Boot and TPM"},
+	{"account-security", "Account and Access Security Report", "Password, lockout, screen lock, local administrators and remote desktop"},
+	{"policy-exceptions", "Policy Exceptions Report", "Approved deviations from policy and their expiry"},
+	{"security-violations", "Security Events Report", "Blocked actions, integrity failures and other security events"},
+	{"administrator-audit", "Administrator Audit Report", "Every configuration change, who made it and when"},
+	{"software-inventory", "Software Inventory Report", "Installed software on this PC"},
+	{"hardware-inventory", "Hardware Inventory Report", "Computer hardware and attached devices"},
+	{"service-health", "Service Health Report", "ENFORIX service, licence, clock, policy and log integrity checks"},
+	{"regulatory-mapping", "Control Mapping Report", "Controls grouped by common audit requirement themes, with gaps"},
+}
+
+func KindTitle(kind string) string {
+	for _, k := range Kinds {
+		if k.ID == kind {
+			return k.Title
+		}
+	}
+	return "Endpoint Security Assessment"
 }

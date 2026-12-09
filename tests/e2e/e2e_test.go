@@ -20,6 +20,7 @@ import (
 	"enforix.in/enforix/pkg/agent"
 	"enforix.in/enforix/pkg/consolidator"
 	"enforix.in/enforix/pkg/engine"
+	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/licence"
 	"enforix.in/enforix/pkg/posture"
@@ -141,9 +142,27 @@ func TestEndToEnd(t *testing.T) {
 
 	// report: signed evidence + PDF
 	var rf agent.ReportFiles
+	var devRep []byte
 	json.Unmarshal(must(t, call(t, pc1, auditor, "report.generate", nil)), &rf)
 	if !strings.HasPrefix(string(rf.PDF), "%PDF") || len(rf.Evidence) == 0 {
 		t.Fatal("report not generated")
+	}
+	// every focused report type renders and is signed
+	for _, k := range evidence.Kinds {
+		var fr agent.ReportFiles
+		json.Unmarshal(must(t, call(t, pc1, auditor, "report.generate", map[string]any{"kind": k.ID})), &fr)
+		if !strings.HasPrefix(string(fr.PDF), "%PDF") || !strings.Contains(string(fr.Evidence), `"evidence"`) {
+			t.Fatal("report kind failed:", k.ID)
+		}
+		if k.ID == "device-control" {
+			devRep = fr.Evidence
+		}
+		if k.ID == "regulatory-mapping" && !strings.Contains(string(fr.CSV), "Removable media and device control") {
+			t.Fatalf("mapping csv: %s", fr.CSV)
+		}
+	}
+	if r := call(t, pc1, auditor, "report.generate", map[string]any{"kind": "bogus"}); r.OK {
+		t.Fatal("unknown report kind accepted")
 	}
 
 	// policy export from pc1, import on pc2 (same org) and pc3 (other org)
@@ -169,6 +188,10 @@ func TestEndToEnd(t *testing.T) {
 		consolidator.Options{Issuers: sign.NewKeyring(pub), Organisation: "ABC Recovery Services Pvt. Ltd."})
 	if cres.Total() != 3 || cres.States[consolidator.OtherOrg] != 1 {
 		t.Fatalf("%+v", cres.States)
+	}
+	// a focused report is not accepted as a full assessment
+	if c := consolidator.Consolidate([]consolidator.Input{{Name: "dev", Data: devRep}}, consolidator.Options{Issuers: sign.NewKeyring(pub)}); c.States[consolidator.Invalid] != 1 {
+		t.Fatalf("focused report consolidated: %+v", c.States)
 	}
 
 	// recovery, rollback, release keep the PC protected/predictable

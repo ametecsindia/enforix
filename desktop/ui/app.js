@@ -274,10 +274,12 @@ async function eventsPage(kind, title, sub) {
 }
 PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, conflict, drift and service health events');
 PAGES.auditlog = () => eventsPage('admin', 'Audit Logs', 'Every administrator action with Windows identity');
-PAGES.reports = async () => head('Audit Reports', 'Signed endpoint evidence for auditors') + `<div class="wrap"><div class="card"><h3>Complete Endpoint Security Assessment</h3>
-  <p>Runs verification and the Windows posture assessment, then produces a branded PDF, a CSV and a signed <b>.enfxevidence</b> file for the ENFORIX Audit Consolidator. Files are saved to <span class="mono">Documents\\ENFORIX</span>.</p>
-  ${isAuditor() ? '<button class="p" id="genreport">Generate report</button>' : ''}<div id="repout"></div></div>
-  <div class="note">Additional report layouts (device, USB, Bluetooth, application, web, exceptions, violations, administrator trail, inventory, regulatory mapping) are planned; their data is already included in the complete assessment and the signed evidence.</div></div>`;
+PAGES.reports = async () => { let kinds = []; try { kinds = await api('report.kinds'); } catch (e) { }
+  return head('Audit Reports', 'Signed endpoint evidence for auditors') + `<div class="wrap"><div class="card"><h3>Generate a report</h3>
+  <p>Each report runs verification and the Windows posture assessment, then saves a branded PDF, a CSV and a signed <b>.enfxevidence</b> file to <span class="mono">Documents\\ENFORIX</span>. Give the <b>Endpoint Security Assessment</b> evidence file to the ENFORIX Audit Consolidator; the other reports are focused views for your auditor.</p>
+  <label>Report type</label><select id="repkind" style="min-width:360px">${kinds.map((k) => `<option value="${esc(k.ID)}" title="${esc(k.Purpose)}">${esc(k.Title)}</option>`).join('')}</select>
+  ${isAuditor() ? '<div style="margin-top:12px"><button class="p" id="genreport">Generate report</button></div>' : ''}<div id="repout"></div></div>
+  <div class="card"><h3>Report types</h3><table>${kinds.map((k) => `<tr><td><b>${esc(k.Title)}</b></td><td class="muted">${esc(k.Purpose)}</td></tr>`).join('')}</table></div></div>`; };
 async function inventoryPage(hw) {
   let f = null; try { f = await api('inventory.get'); } catch (e) { }
   if (!f) return head(hw ? 'Hardware Inventory' : 'Software Inventory', '') + '<div class="wrap"><div class="card empty">No inventory yet. Run an assessment in System Security.</div></div>';
@@ -384,8 +386,8 @@ function bind(page) {
   });
   on('export', async () => { const b = await api('policy.export'); const p = await saveFiles([[`ENFORIX-policy-${new Date().toISOString().slice(0, 10)}.enfxpolicy`, b]]); toast('Saved ' + p[0]); });
   on('import', async () => { const f = $('#impfile').files[0]; if (!f) throw new Error('Choose a .enfxpolicy file'); await previewAndApply({ package: await fileToB64(f), keep_exceptions: true }, 'imported policy'); });
-  on('genreport', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing and signing…'; const r = await api('report.generate');
-    const paths = await saveFiles([[r.report_id + '.pdf', r.pdf], [r.report_id + '.csv', r.csv], [r.report_id + '.enfxevidence', r.evidence]]);
+  on('genreport', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing and signing…'; const r = await api('report.generate', { kind: ($('#repkind') || {}).value || '' });
+    const fn = r.report_id + '-' + r.kind; const paths = await saveFiles([[fn + '.pdf', r.pdf], [fn + '.csv', r.csv], [fn + '.enfxevidence', r.evidence]]);
     $('#repout').innerHTML = `<div class="note">Report <b>${esc(r.report_id)}</b> saved:<ul class="clean">${paths.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul>Evidence SHA-256: <span class="mono">${esc(r.sha256)}</span></div>`;
     el.textContent = 'Generate report'; });
   on('activate', async () => { const l = await api('licence.activate', { code: $('#code').value }); toast('Licence ' + l.state); route(); });
