@@ -23,9 +23,11 @@ function Ctl([string[]]$a, [string]$stdin = '') {
   $o = ($o | Out-String); if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a -join ' ') exit $LASTEXITCODE`: $o" }; $o
 }
 reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-before.reg" /y | Out-Null
+# Same mechanism as the client handover pack: a signed licence file next to the MSI is used at first start.
+if ($LicenceFile) { Copy-Item $LicenceFile (Join-Path (Split-Path $Msi) 'enforix-licence.json') -Force }
 
 Check 'MSI silent install with ENFORIX administrator' {
-  $c = Msiexec @('/i', "`"$Msi`"", '/qn', '/l*v', "`"$Out\install.log`"", "ADMINUSER=$user", 'ADMINEMAIL=ci-admin@example.com', "ADMINPASSWORD=$pw") + $(if ($LicenceFile) { @("LICENCEFILE=`"$LicenceFile`"") } else { @() })
+  $c = Msiexec @('/i', "`"$Msi`"", '/qn', '/l*v', "`"$Out\install.log`"", "ADMINUSER=$user", 'ADMINEMAIL=ci-admin@example.com', "ADMINPASSWORD=$pw")
   if ($c -ne 0) { throw "msiexec exit $c (see install.log)" }; "exit 0"
 }
 Check 'Service running' {
@@ -63,7 +65,16 @@ $rsa = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices\{53f56
 $roots = @('HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge')
 function RegVal($k, $n) { (Get-ItemProperty -Path $k -Name $n -ErrorAction SilentlyContinue).$n }
 function Fails($controls) { @($controls | Where-Object { $_.status -eq 'FAIL' }) }
-Check 'Licence active (CI evaluation licence)' { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -ne 'active') { throw "state $($l.state): $($l.reason)" }; "$($l.state), $($l.days_remaining) days" }
+Check 'Licence active from enforix-licence.json next to the MSI' {
+  $deadline = (Get-Date).AddSeconds(60)
+  do { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -eq 'active') { break }; Start-Sleep 3 } while ((Get-Date) -lt $deadline)
+  if ($l.state -ne 'active') {
+    $files = (Get-ChildItem 'C:\ProgramData\ENFORIX' -Name) -join ', '
+    $ev = (Ctl @('events', '-kind', 'admin', '-days', '1') | ConvertFrom-Json | Select-Object -First 8 | ForEach-Object { "$($_.type)/$($_.outcome) $($_.detail | ConvertTo-Json -Compress)" }) -join ' | '
+    throw "state $($l.state) $($l.reason); data files: $files; admin events: $ev"
+  }
+  "$($l.state), $($l.days_remaining) days, trial=$($l.licence.trial)"
+}
 Check 'Apply Audit Only template (baseline, writes nothing)' {
   $r = Ctl @('apply', 'audit-only') $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "status $($r.status) $($r.error)" }
   if (Test-Path $rsa) { throw 'audit mode wrote removable-storage values' }; $r.status
@@ -97,7 +108,8 @@ $soft['App Control (WDAC) audit policy deployed'] = $true
 Check 'App Control (WDAC) audit policy deployed' {
   $cip = Get-ChildItem "$env:SystemRoot\System32\CodeIntegrity\CiPolicies\Active" -Filter '*.cip' -ErrorAction SilentlyContinue
   $lp = if (Test-Path "$env:SystemRoot\System32\CiTool.exe") { & "$env:SystemRoot\System32\CiTool.exe" -lp 2>&1 | Out-String } else { '' }
-  if ($lp -notmatch 'ENFORIX') { throw "no ENFORIX policy in CiTool -lp ($(@($cip).Count) active .cip files)" }; 'ENFORIX policy listed by CiTool'
+  $m = ($lp -split "`n" | Select-String 'ENFORIX' | ForEach-Object { $_.Line.Trim() }) -join ' / '
+  if (-not $m) { throw "no ENFORIX policy in CiTool -lp ($(@($cip).Count) active .cip files)" }; "CiTool: $m'
 }
 Check 'Rollback to previous policy removes the values' {
   $r = Ctl @('rollback') $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "status $($r.status) $($r.error)" }
@@ -140,7 +152,7 @@ Check 'Tampered policy package refused' {
 # --------------------------------------------------- Audit Consolidator tamper test
 if ($Consolidator) {
   Check 'Audit Consolidator: valid accepted, tampered rejected' {
-    Ctl @('report', '-out', "$Out\fresh") | Out-Null
+    New-Item -ItemType Directory -Force "$Out\fresh" | Out-Null; Ctl @('report', '-out', "$Out\fresh") | Out-Null
     $d = "$Out\consolidate"; New-Item -ItemType Directory -Force $d | Out-Null
     $ev = Get-ChildItem "$Out\fresh" -Filter '*.enfxevidence' | Select-Object -First 1; Copy-Item $ev.FullName "$d\good.enfxevidence"
     $j = Get-Content $ev.FullName -Raw | ConvertFrom-Json
