@@ -8,6 +8,10 @@
              Comments="Enforce. Protect. Comply. https://enforix.in" Manufacturer="Ametecs India Private Limited" />
     <Media Id="1" Cabinet="enforix.cab" EmbedCab="yes" />
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of ENFORIX is already installed." />
+    <!-- Upgrades remove the old product first (RemoveExistingProducts after InstallValidate). File costing runs
+         before that removal, so a file whose version did not change (e.g. enforix-desktop.exe 0.1.0.0) was
+         skipped and then deleted with the old product (found by Windows CI). "a" = always install every file. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
 
     <Icon Id="EnforixIcon" SourceFile="assets/enforix.ico" />
     <Property Id="ARPPRODUCTICON" Value="EnforixIcon" />
