@@ -115,7 +115,7 @@ func TestPortalFlow(t *testing.T) {
 		if _, b := do("/verify", url.Values{"action": {"check"}, "code": {"000000"}}); !strings.Contains(b, "not valid") && code != "000000" {
 			t.Fatal("wrong code accepted")
 		}
-		if _, b := do("/verify", url.Values{"action": {"check"}, "code": {code}}); !strings.Contains(b, "Welcome") {
+		if _, b := do("/verify", url.Values{"action": {"check"}, "code": {code}}); !strings.Contains(b, "Welcome") || !strings.Contains(b, "₹"+Rupees(DefaultPlans[0].Yearly)) || strings.Contains(b, "1,500") {
 			t.Fatalf("verify failed: %.300s", b)
 		}
 		return do

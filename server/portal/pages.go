@@ -2,6 +2,7 @@ package portal
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -332,7 +333,7 @@ func (p *Portal) dashboard(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	body := `<div class="g">` + kpi(purchased, "PC licences bought") + kpi(available, "Licences free to use") + kpi(active-trialPCs, "PCs protected (paid)") + kpi(trialPCs, "PCs on free trial") + kpi(next, "Next renewal date") + `</div>
 <div class="g"><div class="card"><h2>Get started</h2><ol><li><a href="/download">Download ENFORIX</a> with a free trial for your PCs.</li><li>Install it on each Windows 10/11 PC (Pro, Enterprise or Education) and create the ENFORIX administrator.</li><li><a href="/buy">Buy licences</a> before the trial ends; ENFORIX keeps your protection in place.</li></ol></div>
-<div class="card"><h2>Pricing</h2><p><b>₹` + rupees(p.pricing(r.Context()).PricePerPCPaise) + ` per PC per year</b> plus GST. One licence protects one PC. Annual, paid in advance.</p><p class="muted">ENFORIX reports are technical evidence of configuration, not a regulatory certification.</p></div></div>`
+<div class="card"><h2>Pricing</h2>` + p.priceList(r.Context()) + `<p>Per PC, plus GST. One licence protects one PC. Pay monthly or yearly; <a href="/buy">compare plans and buy</a>.</p><p class="muted">ENFORIX reports are technical evidence of configuration, not a regulatory certification.</p></div></div>`
 	p.page(w, u, "Welcome, "+u.Name, body)
 }
 
@@ -759,4 +760,13 @@ func ErrText(err error) string {
 		return "Something went wrong while saving. Please try again; if it keeps happening, contact Ametecs support."
 	}
 	return err.Error()
+}
+
+// priceList shows the current plans from Plans & pricing (Central).
+func (p *Portal) priceList(ctx context.Context) string {
+	b := `<table><tr><th>Plan</th><th>Monthly</th><th>Yearly</th></tr>`
+	for _, pl := range p.Plans(ctx) {
+		b += `<tr><td><a href="/buy?plan=` + e(pl.ID) + `&amp;cycle=yearly">` + e(pl.Name) + `</a></td><td>₹` + rupees(pl.Monthly) + `</td><td>₹` + rupees(pl.Yearly) + `</td></tr>`
+	}
+	return b + `</table>`
 }
