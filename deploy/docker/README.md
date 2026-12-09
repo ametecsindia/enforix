@@ -86,5 +86,5 @@ re-record them from the audit log.
 
 ## Never on production
 `ENFX_PAYMENT_SANDBOX=1`, `ENFX_PORTAL_DEV=1`, dev keys from the build container, secrets in `.env` or Git,
-Central published through the proxy. Rate limits are in memory: run **one** `app` container
-(docs/CAPACITY-MODEL.md).
+Central published through the proxy. Rate limits and sessions are in PostgreSQL, so more than one `app`
+container can run behind a load balancer (docs/CAPACITY-MODEL.md).

@@ -39,7 +39,7 @@ func setup(t *testing.T) (*Server, *httptest.Server, ed25519.PublicKey) {
 	}
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	s := New(db, priv, "test-admin-token")
-	s.limiter = newLimiter(1_000_000, time.Minute)
+	s.limiter = newLimiter(s.DB, "api", 1_000_000, time.Minute)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { ts.Close(); db.Close() })
 	return s, ts, pub
@@ -254,5 +254,22 @@ func TestOfflineAndUnpaid(t *testing.T) {
 	}
 	if st, _ := call(t, ts, "/api/v1/admin/subscriptions", map[string]any{"customer_id": str(c, "id"), "seats": 1, "state": "paid", "years": 1}, true); st != 400 {
 		t.Fatal("paid without approval accepted")
+	}
+}
+
+// Limits live in PostgreSQL, so two Licence Manager instances share them.
+func TestSharedRateLimit(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := context.Background()
+	a, b := newLimiter(s.DB, "x", 2, time.Minute), newLimiter(s.DB, "x", 2, time.Minute) // two instances
+	if !a.allow(ctx, "1.2.3.4") || !b.allow(ctx, "1.2.3.4") || a.allow(ctx, "1.2.3.4") {
+		t.Fatal("limit not shared across instances")
+	}
+	if !b.allow(ctx, "5.6.7.8") {
+		t.Fatal("keys not independent")
+	}
+	s.DB.Exec(ctx, `UPDATE rate_limits SET window_start = now() - interval '2 minutes'`)
+	if !a.allow(ctx, "1.2.3.4") {
+		t.Fatal("window did not reset")
 	}
 }

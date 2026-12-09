@@ -97,7 +97,7 @@ func (s *Server) handleAdminReset(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, nil, err)
 		return
 	}
-	if !s.mailLimiter.allow(fp) {
+	if !s.mailLimiter.allow(r.Context(), fp) {
 		w.Header().Set("Retry-After", "3600")
 		s.respond(w, nil, fail(429, "rate_limited", "too many reset e-mails for this PC; try again in an hour or use the recovery key"))
 		return

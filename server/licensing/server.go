@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,7 +47,7 @@ type Server struct {
 }
 
 func New(db *pgxpool.Pool, signer crypto.Signer, adminToken string) *Server {
-	return &Server{DB: db, Signer: signer, AdminToken: adminToken, Now: func() time.Time { return time.Now().UTC() }, Log: slog.Default(), limiter: newLimiter(30, time.Minute), mailLimiter: newLimiter(3, time.Hour)} // ponytail: in-memory limits, reset on restart; move to DB if run multi-instance
+	return &Server{DB: db, Signer: signer, AdminToken: adminToken, Now: func() time.Time { return time.Now().UTC() }, Log: slog.Default(), limiter: newLimiter(db, "api", 30, time.Minute), mailLimiter: newLimiter(db, "mail", 3, time.Hour)}
 }
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
@@ -174,7 +173,7 @@ func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if s.AdminToken == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.AdminToken)) != 1 {
-			if !s.limiter.allow("adminfail:" + clientIP(r)) {
+			if !s.limiter.allow(r.Context(), "adminfail:"+clientIP(r)) {
 				writeJSON(w, 429, apiError{Code: "rate_limited", Msg: "too many requests"})
 				return
 			}
@@ -187,7 +186,7 @@ func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) rate(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.limiter.allow(clientIP(r)) {
+		if !s.limiter.allow(r.Context(), clientIP(r)) {
 			w.Header().Set("Retry-After", "60")
 			writeJSON(w, 429, apiError{Code: "rate_limited", Msg: "too many requests"})
 			return
@@ -205,37 +204,35 @@ func clientIP(r *http.Request) string {
 	return h
 }
 
-// limiter is a fixed-window counter per key.
-// ponytail: in-process only; move to a shared store if the API is ever run as several instances.
+// limiter is a fixed-window counter per key, kept in PostgreSQL so several
+// Licence Manager instances share one limit. On a database error it allows the
+// request (the endpoints behind it have their own authentication).
 type limiter struct {
-	mu     sync.Mutex
+	db     *pgxpool.Pool
+	name   string
 	n      int
 	window time.Duration
-	m      map[string]*bucket
-}
-type bucket struct {
-	start time.Time
-	count int
 }
 
-func newLimiter(n int, window time.Duration) *limiter {
-	return &limiter{n: n, window: window, m: map[string]*bucket{}}
+func newLimiter(db *pgxpool.Pool, name string, n int, window time.Duration) *limiter {
+	return &limiter{db: db, name: name, n: n, window: window}
 }
 
-func (l *limiter) allow(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	b := l.m[key]
-	if b == nil || now.Sub(b.start) > l.window {
-		if len(l.m) > 100000 {
-			l.m = map[string]*bucket{}
-		}
-		b = &bucket{start: now}
-		l.m[key] = b
+func (l *limiter) allow(ctx context.Context, key string) bool {
+	var n int
+	err := l.db.QueryRow(ctx, `INSERT INTO rate_limits(k, window_start, n) VALUES($1, now(), 1)
+		ON CONFLICT (k) DO UPDATE SET
+		  n = CASE WHEN rate_limits.window_start < now() - $2::interval THEN 1 ELSE rate_limits.n + 1 END,
+		  window_start = CASE WHEN rate_limits.window_start < now() - $2::interval THEN now() ELSE rate_limits.window_start END
+		RETURNING n`, l.name+":"+key, l.window).Scan(&n)
+	if err != nil {
+		slog.Warn("rate limit check failed; allowing", "err", err)
+		return true
 	}
-	b.count++
-	return b.count <= l.n
+	if n == 1 && mrand.IntN(1000) == 0 { // ponytail: occasional sweep instead of a scheduler
+		l.db.Exec(ctx, `DELETE FROM rate_limits WHERE window_start < now() - interval '1 day'`)
+	}
+	return n <= l.n
 }
 
 func (s *Server) audit(ctx context.Context, tx pgx.Tx, actor, action, entity, id string, detail any) error {
