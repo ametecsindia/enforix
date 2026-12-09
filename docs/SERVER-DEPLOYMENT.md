@@ -9,7 +9,7 @@ One binary, `licence-manager`, serves up to three listeners, all on loopback beh
 
 | Listener | Env | Public name | Exposure |
 |---|---|---|---|
-| Licence API | `ENFX_LISTEN` (127.0.0.1:8081) | license.enforix.in | public, **except `/api/v1/admin/*`** which the proxy must block |
+| Licence API | `ENFX_LISTEN` (127.0.0.1:8081) | licence.enforix.in | public, **except `/api/v1/admin/*`** which the proxy must block |
 | ENFORIX Central | `ENFX_CENTRAL_LISTEN` (127.0.0.1:8082) | central (VPN/office IP only) | staff only |
 | Customer Portal | `ENFX_PORTAL_LISTEN` (127.0.0.1:8083) | portal.enforix.in | public |
 
@@ -54,7 +54,7 @@ WantedBy=multi-user.target
 4. First Central owner: `sudo -u enforix env ... /opt/enforix/current/licence-manager staff-add -email you@ametecsindia.com -name "Name" -role owner` (prints a one-time password; MFA is enrolled at first sign-in).
 5. Reverse proxy (Caddy example):
 ```
-license.enforix.in {
+licence.enforix.in {
   @admin path /api/v1/admin/*
   respond @admin 404
   reverse_proxy 127.0.0.1:8081

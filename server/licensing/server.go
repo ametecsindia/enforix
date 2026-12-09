@@ -1,4 +1,4 @@
-// Package licensing is the ENFORIX Licence Manager (license.enforix.in).
+// Package licensing is the ENFORIX Licence Manager (licence.enforix.in).
 // It owns commercial entitlement, seat allocation, device binding and
 // licence signing. It never receives endpoint security logs.
 package licensing

@@ -40,7 +40,7 @@ type Config struct {
 	DataDir        string
 	Version        string
 	IssuerKeysPEM  []byte // Ametecs licence verification keys (public only)
-	LicenceURL     string // https://license.enforix.in
+	LicenceURL     string // https://licence.enforix.in
 	Reg            winreg.Registry
 	Probes         map[string]engine.Probe
 	CollectPosture func(context.Context) (*posture.Facts, error)

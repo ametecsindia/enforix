@@ -1,4 +1,4 @@
-// ENFORIX Licence Manager server (license.enforix.in). Listens on loopback
+// ENFORIX Licence Manager server (licence.enforix.in). Listens on loopback
 // behind the reverse proxy, which terminates TLS.
 //
 // Environment:

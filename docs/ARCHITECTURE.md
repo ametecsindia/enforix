@@ -8,7 +8,7 @@ Describes what is implemented. Planned parts are marked *(planned)*.
  Customer PC (no server needed)                       Ametecs-hosted
  ┌──────────────────────────────────────────┐        ┌─────────────────────────────┐
  │ enforixctl / Desktop UI (planned)        │        │ Licence Manager (Go, PG16)  │
- │   │ named pipe \\.\pipe\ENFORIX.Service  │ HTTPS  │  license.enforix.in         │
+ │   │ named pipe \\.\pipe\ENFORIX.Service  │ HTTPS  │  licence.enforix.in         │
  │   ▼ (caller identified from Windows token)│◄──────►│  activation/refresh/release │
  │ ENFORIX Service (LocalSystem)            │ rare,  │ Central Admin (planned)     │
  │  agent ─ engine ─ adapters ─ HKLM policy │ jittered│ Customer Portal (planned)   │

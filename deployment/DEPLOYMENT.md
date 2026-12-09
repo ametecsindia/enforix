@@ -7,7 +7,7 @@ Deployment requires explicit approval and a read-only infrastructure assessment 
 
 | Host name | Serves | Notes |
 |---|---|---|
-| license.enforix.in | Licence Manager (this milestone) | nginx vhost → 127.0.0.1:8081 |
+| licence.enforix.in | Licence Manager (this milestone) | nginx vhost → 127.0.0.1:8081 |
 | portal / central / updates / docs / www | later milestones | separate vhosts; central restricted by IP/VPN |
 
 A single small VM or an isolated container on an existing Ametecs host is enough for the licence API
@@ -20,8 +20,8 @@ credentials with SmartEPT, loopback-only listener.
 2. Licence key: copy from the signing workstation to `/etc/enforix/keys/licence.key` (root:enforix 0640); admin token `openssl rand -base64 48 > /etc/enforix/admin.token` (root:enforix 0640).
 3. PostgreSQL: run `db-roles.sql`; migration runs on first start.
 4. Install `enforix-licence-manager.service`; `systemctl enable --now enforix-licence-manager`.
-5. DNS A record license.enforix.in → server; TLS via certbot; install nginx vhost; `nginx -t && systemctl reload nginx`.
-6. Verify: `curl https://license.enforix.in/healthz`, and that `/api/v1/admin/` returns 404 externally.
+5. DNS A record licence.enforix.in → server; TLS via certbot; install nginx vhost; `nginx -t && systemctl reload nginx`.
+6. Verify: `curl https://licence.enforix.in/healthz`, and that `/api/v1/admin/` returns 404 externally.
 
 ## Backup
 

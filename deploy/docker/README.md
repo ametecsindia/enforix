@@ -5,7 +5,7 @@ production licence key needs Ametecs' written approval (docs/ACCESS-AND-APPROVAL
 docs/SERVER-DEPLOYMENT.md is an equivalent alternative.
 
 What runs: PostgreSQL 16 (internal network only) · `licence-manager` (Licence API, Customer Portal, ENFORIX
-Central) · Caddy (TLS for license.enforix.in and portal.enforix.in, blocks `/api/v1/admin/*`) · a loopback-only
+Central) · Caddy (TLS for licence.enforix.in and portal.enforix.in, blocks `/api/v1/admin/*`) · a loopback-only
 tunnel for Central (staff reach it over SSH/VPN, never the internet).
 
 Checked here: `docker compose config` is valid. **Not checked:** an actual `docker build` / `up` (no Docker
@@ -36,7 +36,7 @@ docker build -f src/deploy/docker/Dockerfile --build-arg VERSION=$V -t enforix/l
 docker compose up -d
 docker compose ps                                   # all healthy / running
 docker compose exec proxy wget -qO- http://app:8081/healthz   # ok
-curl -s -o /dev/null -w '%{http_code}\n' https://license.enforix.in/api/v1/admin/customers   # must be 404
+curl -s -o /dev/null -w '%{http_code}\n' https://licence.enforix.in/api/v1/admin/customers   # must be 404
 ```
 
 First Central owner (prints a one-time password; MFA is enrolled at first sign-in):

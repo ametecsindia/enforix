@@ -1,6 +1,6 @@
 # Licence Manager API (v1)
 
-Base: `https://license.enforix.in`. JSON bodies ≤ 64 KB. Errors: `{"error": code, "message": text}`.
+Base: `https://licence.enforix.in`. JSON bodies ≤ 64 KB. Errors: `{"error": code, "message": text}`.
 Device endpoints are rate limited per IP (30/min) and take a **signed envelope** (`pkg/sign.Envelope`)
 whose payload is the request and whose embedded public key is the device key; the server derives
 the device identity from that key.

@@ -55,7 +55,7 @@ regulatory mapping from primary sources; Central Admin (RBAC/MFA), Customer Port
 MSI installer, signed updates; hardening, SBOM, AV testing, VAPT prep; Windows test execution; remaining documentation.
 
 ## 13. Production approval requirements
-None requested yet. Before any deployment: infrastructure assessment, then approval for DNS (license.enforix.in),
+None requested yet. Before any deployment: infrastructure assessment, then approval for DNS (licence.enforix.in),
 server/vhost install, production key ceremony.
 
 ## 14. Recommended next action

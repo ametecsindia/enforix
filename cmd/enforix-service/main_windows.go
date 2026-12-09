@@ -34,7 +34,7 @@ var Version = "0.1.0-dev" // set by -ldflags at release build
 //go:embed issuer_keys.pem
 var issuerKeys []byte
 
-var licenceURL = "https://license.enforix.in"
+var licenceURL = "https://licence.enforix.in"
 
 func dataDir() string {
 	pd := os.Getenv("ProgramData")

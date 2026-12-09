@@ -1,5 +1,5 @@
 # Public names. Central is deliberately absent (SSH/VPN tunnel only).
-license.enforix.in {
+licence.enforix.in {
 	@admin path /api/v1/admin/*
 	respond @admin 404
 	reverse_proxy app:8081
