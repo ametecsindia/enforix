@@ -41,6 +41,8 @@ import (
 	"enforix.in/enforix/server/portal"
 )
 
+var Version = "dev" // set by -ldflags at release build
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	must := func(err error, what string) {
@@ -137,7 +139,7 @@ func main() {
 			}
 		}()
 	}
-	log.Info("licence manager listening", "addr", addr, "key_id", sign.KeyID(key.Public()))
+	log.Info("licence manager listening", "version", Version, "addr", addr, "key_id", sign.KeyID(key.Public()))
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		must(err, "serve")
 	}

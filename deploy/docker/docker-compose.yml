@@ -1,0 +1,71 @@
+# ENFORIX server stack. NOT deployed. Needs Ametecs approval before it runs on a
+# public host (docs/ACCESS-AND-APPROVALS.md). See deploy/docker/README.md.
+name: enforix
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: enforix
+      POSTGRES_USER: enforix_app
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U enforix_app -d enforix"]
+      interval: 10s
+      retries: 10
+
+  app:
+    image: enforix/licence-manager:${ENFORIX_VERSION:?set ENFORIX_VERSION in .env}
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      ENFX_LICENCE_KEY_FILE: /run/secrets/licence_key
+      ENFX_ADMIN_TOKEN_FILE: /run/secrets/admin_token
+      ENFX_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      ENFX_LISTEN: 0.0.0.0:8081
+      ENFX_CENTRAL_LISTEN: 0.0.0.0:8082
+      ENFX_PORTAL_LISTEN: 0.0.0.0:8083
+      ENFX_PORTAL_MSI: /srv/msi/ENFORIX-current-x64.msi
+      ENFX_SUPPLIER_GSTIN: ${ENFX_SUPPLIER_GSTIN:-}
+      # ENFX_PAYMENT_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret   # when a gateway is approved
+      # ENFX_PAYMENT_SANDBOX / ENFX_PORTAL_DEV: test servers only, never production
+    env_file: [db.env]   # ENFX_DB_DSN=postgres://enforix_app:<password>@db/enforix?sslmode=disable (0600, not in Git)
+    secrets: [licence_key, admin_token, smtp_password]
+    volumes: [./msi:/srv/msi:ro]
+    networks: [backend, edge]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    networks: [edge]
+
+  # ENFORIX Central is NOT published by the proxy. Staff reach it over SSH/VPN:
+  #   ssh -L 8082:127.0.0.1:8082 <server>   then open http://127.0.0.1:8082
+  central-tunnel:
+    image: alpine/socat
+    restart: unless-stopped
+    command: TCP-LISTEN:8082,fork,reuseaddr TCP:app:8082
+    ports: ["127.0.0.1:8082:8082"]
+    networks: [edge]
+
+secrets:
+  licence_key:   { file: ./secrets/licence.key }
+  admin_token:   { file: ./secrets/admin.token }
+  smtp_password: { file: ./secrets/smtp.password }
+  db_password:   { file: ./secrets/db.password }
+
+volumes: { pgdata: {}, caddy_data: {} }
+networks: { backend: { internal: true }, edge: {} }

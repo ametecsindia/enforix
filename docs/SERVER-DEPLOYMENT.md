@@ -69,6 +69,8 @@ central.internal.example { @out not remote_ip <office/VPN ranges>
 
 Database schema is created and migrated automatically at start (additive `CREATE … IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`).
 
+Docker alternative (compose, Caddy, backups, upgrade and rollback commands): deploy/docker/README.md.
+
 ## Releasing a new server version
 1. `pg_dump -Fc enforix > /var/backups/enforix-$(date +%F-%H%M).dump` (also nightly, kept 30 days, copied off-host).
 2. Copy the new binary to `/opt/enforix/releases/<version>/`, point `/opt/enforix/current` at it, `systemctl restart enforix-licence`.
