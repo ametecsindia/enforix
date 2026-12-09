@@ -6,12 +6,20 @@
 package main
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/jchv/go-webview2"
@@ -22,22 +30,20 @@ import (
 	"enforix.in/enforix/pkg/ipc"
 )
 
-// IPC calls run off the UI thread (posture.run can take a minute); results
-// are delivered back with Dispatch so the window never freezes.
-const bridge = `(function(){
-// Talk to Go through WebView2's own channel (chrome.webview.postMessage) using the
-// library's RPC message format. The library's own stubs call window.external.invoke,
-// which newer WebView2 runtimes (158+) no longer let a page replace: every call then
-// failed and the window stayed blank (tester report, 0.1.0 on Windows 11 26H2).
-var R=window._rpc=(window._rpc||{nextSeq:1});
-function call(method,params){return new Promise(function(ok,no){var seq=R.nextSeq++;R[seq]={resolve:ok,reject:function(e){no(new Error(e))}};
- try{window.chrome.webview.postMessage(JSON.stringify({id:seq,method:method,params:params}))}catch(e){delete R[seq];no(e)}})}
-window.__p={};window.__n=0;
-window.enfx=function(cmd,args){return new Promise(function(r){var id=++window.__n;window.__p[id]=r;
- call('__enfxAsync',[id,cmd,JSON.stringify(args==null?null:args),window.__tok||'']).catch(function(e){delete window.__p[id];r({ok:false,error:'ENFORIX window bridge: '+e.message})})})};
-window.__enfxDone=function(id,res){var f=window.__p[id];delete window.__p[id];if(f)f(res)};
-window.saveFile=function(n,b){return call('__saveFile',[n,b])};window.elevate=function(){return call('__elevate',[])};window.diagnostics=function(){return call('__diagnostics',[])};
-})();`
+// The UI is served from a loopback HTTP server inside this process and the page
+// calls it with fetch(). This replaced NavigateToString + Bind, which stopped
+// running the page's scripts / delivering calls on Edge WebView2 158 (blank
+// window on Windows 11 26H2 laptops, 0.1.0). Every request must carry the
+// per-launch random key and the exact Host, so other local processes or web
+// pages cannot use it; the service still authorises each call from this
+// process's Windows token.
+const bridge = `(function(){var K=document.querySelector('meta[name=enfx-key]').content;
+function post(p,b){return fetch(p,{method:'POST',headers:{'X-ENFX-Key':K,'Content-Type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json()})}
+window.enfx=function(cmd,args){return post('/api',{cmd:cmd,args:args==null?null:args,token:window.__tok||''}).catch(function(e){return {ok:false,error:'ENFORIX window: '+e.message}})};
+function val(r){if(r&&r.error)throw new Error(r.error);return r.value}
+window.saveFile=function(n,b){return post('/save',{name:n,b64:b}).then(val)};
+window.diagnostics=function(){return post('/diagnostics',{}).then(val)};
+window.elevate=function(){return post('/elevate',{}).then(val)};})();`
 
 func msgBox(text string) {
 	t, _ := windows.UTF16PtrFromString(text)
@@ -46,6 +52,131 @@ func msgBox(text string) {
 }
 
 func main() {
+	browser := len(os.Args) > 1 && os.Args[1] == "-browser" // fallback: open the UI in the default browser
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		msgBox("ENFORIX could not start: " + err.Error())
+		os.Exit(1)
+	}
+	k := hex.EncodeToString(key)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		msgBox("ENFORIX could not open its local window connection: " + err.Error())
+		os.Exit(1)
+	}
+	host := ln.Addr().String()
+	page := strings.Replace(ui.Page(bridge), "<head>", `<head><meta name="enfx-key" content="`+k+`">`, 1)
+	var quit = make(chan struct{}, 1)
+	last := time.Now()
+	mux := http.NewServeMux()
+	ok := func(w http.ResponseWriter, r *http.Request, needKey bool) bool {
+		if r.Host != host || (needKey && (r.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-ENFX-Key")), []byte(k)) != 1)) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return false
+		}
+		last = time.Now()
+		return true
+	}
+	reply := func(w http.ResponseWriter, v string, err error) {
+		w.Header().Set("Content-Type", "application/json")
+		out := map[string]string{"value": v}
+		if err != nil {
+			out = map[string]string{"error": err.Error()}
+		}
+		json.NewEncoder(w).Encode(out)
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !ok(w, r, false) || r.URL.Path != "/" || r.URL.Query().Get("k") != k {
+			if r.Host == host {
+				http.Error(w, "forbidden", http.StatusForbidden)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write([]byte(page))
+	})
+	mux.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) {
+		if !ok(w, r, true) {
+			return
+		}
+		var req struct {
+			Cmd   string          `json:"cmd"`
+			Args  json.RawMessage `json:"args"`
+			Token string          `json:"token"`
+		}
+		var res *ipc.Response
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&req); err != nil {
+			res = &ipc.Response{Error: err.Error()}
+		} else {
+			var a any
+			if len(req.Args) > 0 && string(req.Args) != "null" {
+				a = req.Args
+			}
+			if res, err = ipc.CallAs(req.Token, req.Cmd, a); err != nil {
+				res = &ipc.Response{Error: err.Error()}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(res)
+	})
+	mux.HandleFunc("/save", func(w http.ResponseWriter, r *http.Request) {
+		if !ok(w, r, true) {
+			return
+		}
+		var x struct{ Name, B64 string }
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&x); err != nil {
+			reply(w, "", err)
+			return
+		}
+		p, err := saveFile(x.Name, x.B64)
+		reply(w, p, err)
+	})
+	// Support bundle on the user's Desktop (works even when the service is down).
+	mux.HandleFunc("/diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		if !ok(w, r, true) {
+			return
+		}
+		dir, err := windows.KnownFolderPath(windows.FOLDERID_Desktop, 0)
+		if err != nil {
+			home, _ := os.UserHomeDir()
+			dir = filepath.Join(home, "Desktop")
+		}
+		p := filepath.Join(dir, diag.FileName())
+		reply(w, p, os.WriteFile(p, diag.Bundle("desktop", nil), 0600))
+	})
+	mux.HandleFunc("/elevate", func(w http.ResponseWriter, r *http.Request) {
+		if !ok(w, r, true) {
+			return
+		}
+		exe, _ := os.Executable()
+		verb, _ := syscall.UTF16PtrFromString("runas")
+		file, _ := syscall.UTF16PtrFromString(exe)
+		err := windows.ShellExecute(0, verb, file, nil, nil, windows.SW_SHOWNORMAL) // error includes the user cancelling UAC
+		reply(w, "", err)
+		if err == nil {
+			quit <- struct{}{}
+		}
+	})
+	go http.Serve(ln, mux)
+	url := "http://" + host + "/?k=" + k
+
+	if browser {
+		u, _ := syscall.UTF16PtrFromString(url)
+		op, _ := syscall.UTF16PtrFromString("open")
+		windows.ShellExecute(0, op, u, nil, nil, windows.SW_SHOWNORMAL)
+		for { // ponytail: no window to watch; exit after 30 idle minutes or on elevate
+			select {
+			case <-quit:
+				return
+			case <-time.After(time.Minute):
+				if time.Since(last) > 30*time.Minute {
+					return
+				}
+			}
+		}
+	}
+
 	local := os.Getenv("LOCALAPPDATA")
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		DataPath:      filepath.Join(local, "ENFORIX", "WebView2"),
@@ -58,60 +189,27 @@ func main() {
 	}
 	defer w.Destroy()
 	fitToWorkArea(windows.HWND(w.Window()), 1320, 860)
-
-	w.Bind("__enfxAsync", func(id int, cmd string, args string, token string) {
-		go func() {
-			var a any
-			if args != "" && args != "null" {
-				a = json.RawMessage(args)
-			}
-			res, err := ipc.CallAs(token, cmd, a)
-			if err != nil {
-				res = &ipc.Response{Error: err.Error()}
-			}
-			b, _ := json.Marshal(res)
-			w.Dispatch(func() { w.Eval("window.__enfxDone(" + jsonInt(id) + "," + string(b) + ")") })
-		}()
-	})
-	w.Bind("__saveFile", func(name, b64 string) (string, error) {
-		data, err := base64.StdEncoding.DecodeString(b64)
-		if err != nil {
-			return "", err
-		}
-		home, _ := os.UserHomeDir()
-		dir := filepath.Join(home, "Documents", "ENFORIX")
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return "", err
-		}
-		base := filepath.Base(filepath.Clean("/" + name)) // no path components from the page
-		if base == "." || base == string(filepath.Separator) {
-			return "", errors.New("invalid file name")
-		}
-		p := filepath.Join(dir, base)
-		return p, os.WriteFile(p, data, 0600)
-	})
-	// Support bundle on the user's Desktop (works even when the service is down).
-	w.Bind("__diagnostics", func() (string, error) {
-		dir, err := windows.KnownFolderPath(windows.FOLDERID_Desktop, 0)
-		if err != nil {
-			home, _ := os.UserHomeDir()
-			dir = filepath.Join(home, "Desktop")
-		}
-		p := filepath.Join(dir, diag.FileName())
-		return p, os.WriteFile(p, diag.Bundle("desktop", nil), 0600)
-	})
-	w.Bind("__elevate", func() error {
-		exe, _ := os.Executable()
-		verb, _ := syscall.UTF16PtrFromString("runas")
-		file, _ := syscall.UTF16PtrFromString(exe)
-		if err := windows.ShellExecute(0, verb, file, nil, nil, windows.SW_SHOWNORMAL); err != nil {
-			return err // includes the user cancelling UAC
-		}
-		w.Terminate()
-		return nil
-	})
-	w.SetHtml(ui.Page(bridge))
+	go func() { <-quit; w.Dispatch(w.Terminate) }()
+	w.Navigate(url)
 	w.Run()
+}
+
+func saveFile(name, b64 string) (string, error) {
+	data, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return "", err
+	}
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, "Documents", "ENFORIX")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	base := filepath.Base(filepath.Clean("/" + name)) // no path components from the page
+	if base == "." || base == string(filepath.Separator) {
+		return "", errors.New("invalid file name")
+	}
+	p := filepath.Join(dir, base)
+	return p, os.WriteFile(p, data, 0600)
 }
 
 func jsonInt(i int) string { b, _ := json.Marshal(i); return string(b) }
