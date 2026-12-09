@@ -85,7 +85,7 @@ func (b *tb) storage(a Action) *tb {
 var commonLimits = []string{
 	"Device and browser controls are machine-wide; per-user scope is not enforced by these mechanisms.",
 	"Website controls cover managed Google Chrome and Microsoft Edge only. Other browsers must be restricted by application control, which is not yet implemented in this build.",
-	"Application control, Bluetooth transfer, printer and network adapter rules are recorded and reported as NOT VERIFIED/UNSUPPORTED until their enforcement adapters are implemented and validated.",
+	"Bluetooth file transfer (OBEX) and virtual printer rules are recorded and reported as NOT VERIFIED until their enforcement adapters are implemented and validated.",
 	"Google Meet, Teams, Zoom, Webex, SmartDCM and banking portals are not blocked by any category list; their shared Google/Microsoft domains are deliberately excluded.",
 	"No template has been validated against a specific bank's checklist.",
 }

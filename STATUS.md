@@ -56,9 +56,9 @@
 |---|---|---|
 | USB storage / SD / CD-DVD / MTP: block, read-only, audit | IMPL-TESTED | Removable Storage Access GPO registry values |
 | USB functional probe (PASS only on observed denial) | IMPL | needs Windows check whether policy applies to LocalSystem |
-| Approved-device-only (VID/PID/serial) | MODEL-ONLY | Device Installation Restrictions (planned) |
-| Bluetooth transfer / adapters, USB tethering, printers, scanners | MODEL-ONLY | |
-| Webcam / microphone | MODEL-ONLY | |
+| Approved-device-only (VID/PID or instance ID; serial alone cannot be enforced) | IMPL-TESTED + Windows CI (registry values) | Device Installation Restrictions, layered allow/deny |
+| Bluetooth adapters, USB tethering, printers, scanners | IMPL-TESTED + Windows CI (registry values; no real device) | Device Installation Restrictions classes/compatible IDs. Bluetooth file transfer (OBEX): PLANNED |
+| Webcam / microphone | IMPL-TESTED + Windows CI (camera values) | AppPrivacy + device-wide ConsentStore Deny |
 | Application control (block named apps, remote-access tools, MSI installers, WSH scripts) | IMPLEMENTED (Linux tests only, NOT VERIFIED ON WINDOWS) | App Control for Business deny policies (enforce + audit), DisableMSI, WSH Enabled=0. VPN apps and PowerShell not covered |
 | Website block/allow by domain & category (Chrome, Edge) | IMPL-TESTED | URLBlocklist/URLAllowlist |
 | DoH bypass prevention (Chrome, Edge) | IMPL-TESTED | DnsOverHttpsMode=off |

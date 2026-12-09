@@ -24,6 +24,7 @@ function Ctl([string[]]$a, [string]$stdin = '') {
   $o = ($o | Out-String); if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a -join ' ') exit $LASTEXITCODE`: $((Get-Content $err -Raw) -replace '.*Password: ','')" }; $o
 }
 reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-before.reg" /y | Out-Null
+$camBefore = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam' -ErrorAction SilentlyContinue).Value
 # Same mechanism as the client handover pack: a signed licence file next to the MSI is used at first start.
 if ($LicenceFile) { Copy-Item $LicenceFile (Join-Path (Split-Path $Msi) 'enforix-licence.json') -Force }
 
@@ -158,6 +159,35 @@ Check 'Tampered policy package refused' {
   try { Ctl @('import', $tampered) $creds | Out-Null } catch { return 'refused' }; throw 'tampered package accepted'
 }
 
+# ------------------------------- device controls (Device Installation Restrictions + camera)
+$cam = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam'
+$di = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
+Check 'Custom policy: Bluetooth/printer/tethering/camera blocked, approved printer allowed' {
+  $rule = { param($id, $cat, $t, $a) @{ id = $id; category = $cat; target = $t; action = $a; priority = 100; audit = $true } }
+  $p = @{ schema = 1; id = 'CI-DEVICES'; name = 'CI device controls'; version = '1.0.0'; mode = 'enforce'; created_at = (Get-Date).ToUniversalTime().ToString('o')
+    rules = @((& $rule 'CI-BT' 'bluetooth_adapter' @{ any = $true } 'block'), (& $rule 'CI-PRN' 'printer' @{ any = $true } 'block'),
+      (& $rule 'CI-PRN-OK' 'printer' @{ vendor_id = '03F0'; product_id = '0C17' } 'allow'), (& $rule 'CI-NET' 'usb_network' @{ any = $true } 'block'),
+      (& $rule 'CI-CAM' 'webcam' @{ any = $true } 'block')) }
+  $p | ConvertTo-Json -Depth 10 | Set-Content "$Out\ci-devices.json" -Encoding utf8
+  $r = Ctl @('apply', '-file', "$Out\ci-devices.json") $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }
+  $bad = @()
+  if ((RegVal $di 'AllowDenyLayered') -ne 1) { $bad += 'AllowDenyLayered' }
+  if ((RegVal $di 'DenyDeviceClasses') -ne 1) { $bad += 'DenyDeviceClasses' }
+  $cls = @((Get-ItemProperty "$di\DenyDeviceClasses" -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object Name -match '^\d+$' | ForEach-Object Value)
+  foreach ($g in '{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}', '{4d36e979-e325-11ce-bfc1-08002be10318}') { if ($cls -notcontains $g) { $bad += "class $g" } }
+  $ids = @((Get-ItemProperty "$di\DenyDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object Name -match '^\d+$' | ForEach-Object Value)
+  if ($ids -notcontains 'USB\Class_E0&SubClass_01&Prot_03') { $bad += 'RNDIS tethering ID' }
+  $ok = @((Get-ItemProperty "$di\AllowDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object Name -match '^\d+$' | ForEach-Object Value)
+  if ($ok -notcontains 'USB\VID_03F0&PID_0C17') { $bad += 'approved printer' }
+  if ((RegVal 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' 'LetAppsAccessCamera') -ne 2) { $bad += 'LetAppsAccessCamera' }
+  if ((RegVal $cam 'Value') -ne 'Deny') { $bad += 'camera consent' }
+  if ($bad) { throw "missing: $($bad -join ', ')" }; "classes=$($cls.Count) denyIDs=$($ids.Count) allowIDs=$($ok.Count) camera=Deny"
+}
+Check 'Device controls read back by verification (no FAIL)' {
+  $v = Ctl @('verify') | ConvertFrom-Json; $f = Fails $v.controls
+  if ($f) { throw "FAIL: $(($f | ForEach-Object { "$($_.id) $($_.detail)" }) -join '; ')" }; ($v.controls | Group-Object status | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' '
+}
+
 # --------------------------------------------------- Audit Consolidator tamper test
 if ($Consolidator) {
   Check 'Audit Consolidator: valid accepted, tampered rejected' {
@@ -205,6 +235,7 @@ Check 'No leftovers' {
   if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { $left += 'service' }
   foreach ($p in 'C:\Program Files\ENFORIX', 'C:\ProgramData\ENFORIX', 'HKLM:\SOFTWARE\AMETECS\ENFORIX', "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ENFORIX.lnk") { if (Test-Path $p) { $left += $p } }
   if (Get-Process enforix-* -ErrorAction SilentlyContinue) { $left += 'running process' }
+  $camAfter = (Get-ItemProperty $cam -ErrorAction SilentlyContinue).Value; if ($camAfter -ne $camBefore) { $left += "camera consent $camBefore -> $camAfter" }
   if (Test-Path "$env:SystemRoot\System32\CiTool.exe") { $lp = & "$env:SystemRoot\System32\CiTool.exe" -lp 2>&1 | Out-String; if ($lp -match 'ENFORIX') { $left += 'ENFORIX App Control policy still active' } }
   reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-after.reg" /y | Out-Null
   $diff = Compare-Object (Get-Content "$Out\policies-before.reg") (Get-Content "$Out\policies-after.reg") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }

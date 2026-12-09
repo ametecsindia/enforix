@@ -24,6 +24,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
   templates                                list built-in policy templates
   preview  <template>|-file F.enfxpolicy   show impact without changing anything
   apply    <template> [-audit] [-keep]     apply template (-audit: record only; -keep: keep exceptions)
+  apply    -file policy.json [-audit]     apply a custom policy (JSON) written by the ENFORIX administrator
   import   F.enfxpolicy                    apply a policy exported from another PC of your organisation
   export   F.enfxpolicy                    export the current policy
   rollback                                 re-apply the previous approved policy
@@ -91,8 +92,16 @@ func main() {
 		fs := flag.NewFlagSet("apply", flag.ExitOnError)
 		audit := fs.Bool("audit", false, "audit mode")
 		keep := fs.Bool("keep", true, "keep approved exceptions")
+		file := fs.String("file", "", "apply a policy JSON file (unsigned, for the ENFORIX administrator) instead of a template")
 		fs.Parse(reorder(args))
 		src := map[string]any{"template": fs.Arg(0), "keep_exceptions": *keep}
+		if *file != "" {
+			b, err := os.ReadFile(*file)
+			if err != nil {
+				fail(err.Error())
+			}
+			src = map[string]any{"policy": json.RawMessage(b), "keep_exceptions": *keep}
+		}
 		if *audit {
 			src["mode"] = "audit"
 		}
@@ -159,9 +168,14 @@ func main() {
 // reorder lets flags follow the positional argument (apply banking -audit).
 func reorder(a []string) []string {
 	var f, p []string
-	for _, x := range a {
+	for i := 0; i < len(a); i++ {
+		x := a[i]
 		if strings.HasPrefix(x, "-") {
 			f = append(f, x)
+			if (x == "-file" || x == "--file") && i+1 < len(a) { // value flag
+				i++
+				f = append(f, a[i])
+			}
 		} else {
 			p = append(p, x)
 		}
