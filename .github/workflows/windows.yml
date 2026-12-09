@@ -1,0 +1,71 @@
+name: windows
+# Builds ENFORIX, runs the Go tests on Linux (with PostgreSQL) and on real Windows,
+# then installs the MSI on a disposable Windows VM and runs packaging/ci/windows-smoke.ps1.
+# No secrets are used; nothing is signed or published.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: enforix_test }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go vet ./... && GOOS=windows go vet ./...
+      - run: go test -race -count=1 -p 1 ./...
+        env: { ENFX_TEST_PG: "postgres://postgres@localhost:5432/enforix_test" }
+      - name: Windows binaries
+        run: |
+          mkdir -p dist/windows-amd64
+          V=0.1.0-ci.${GITHUB_RUN_NUMBER}
+          for c in enforix-service enforixctl enforix-consolidator; do
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$V" -o dist/windows-amd64/ ./cmd/$c
+          done
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.Version=$V" -o dist/windows-amd64/ ./cmd/enforix-desktop
+      - name: MSI (wixl)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq wixl msitools python3-pil fonts-inter
+          bash packaging/msi/build.sh 0.1.0 dist/windows-amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enforix-windows
+          path: |
+            dist/windows-amd64/*.exe
+            dist/ENFORIX-0.1.0-x64.msi
+          retention-days: 7
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: Go tests on Windows (PostgreSQL tests skip)
+        run: go test -count=1 -p 1 ./...
+      - uses: actions/download-artifact@v4
+        with: { name: enforix-windows, path: artifact }
+      - name: Install / use / uninstall smoke test
+        shell: pwsh
+        run: ./packaging/ci/windows-smoke.ps1 -Msi "$PWD\artifact\ENFORIX-0.1.0-x64.msi" -Out "$PWD\smoke-out"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-logs
+          path: smoke-out
+          retention-days: 7
