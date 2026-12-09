@@ -10,10 +10,11 @@ cp "$MSI" "$P/ENFORIX-$V-x64.msi"
 cp "$LIC" "$P/enforix-licence.json"
 cp "$CONS" "$P/enforix-consolidator.exe"
 cp "$HERE/webview2.ps1" "$P/"
-cp "$HERE/../../docs/TROUBLESHOOTING.md" "$P/TROUBLESHOOTING.md"
-node "$HERE/render-pdf.js" "$HERE/guide.html" "$P/ENFORIX-Installation-Guide.pdf"
+sed "s/0\.1\.0/$V/g" "$HERE/../../docs/TROUBLESHOOTING.md" > "$P/TROUBLESHOOTING.md"
+sed "s/0\.1\.0/$V/g" "$HERE/guide.html" > "$HERE/.guide-$V.html"
+node "$HERE/render-pdf.js" "$HERE/.guide-$V.html" "$P/ENFORIX-Installation-Guide.pdf"; rm -f "$HERE/.guide-$V.html"
 cp "$P/ENFORIX-Installation-Guide.pdf" "$OUT/"
-cp "$HERE/AUDITOR-NOTES.md" "$OUT/"
+sed "s/0\.1\.0/$V/g" "$HERE/AUDITOR-NOTES.md" > "$OUT/AUDITOR-NOTES.md"
 cat > "$P/README.txt" <<TXT
 ENFORIX by AMETECS - Client evaluation package $V   (Enforce. Protect. Comply.)
 ==================================================================================

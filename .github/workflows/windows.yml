@@ -41,7 +41,7 @@ jobs:
       - name: Windows binaries
         run: |
           mkdir -p dist/windows-amd64
-          V=0.1.0-ci.${GITHUB_RUN_NUMBER}
+          V=0.1.1-ci.${GITHUB_RUN_NUMBER}
           for c in enforix-service enforixctl enforix-consolidator; do
             GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$V" -o dist/windows-amd64/ ./cmd/$c
           done
@@ -49,13 +49,15 @@ jobs:
       - name: MSI (wixl)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq wixl msitools python3-pil fonts-inter
-          bash packaging/msi/build.sh 0.1.0 dist/windows-amd64
+          bash packaging/msi/build.sh 0.1.1 dist/windows-amd64
+          bash packaging/msi/build.sh 0.1.0 dist/windows-amd64   # older package, to test in-place upgrade
       - uses: actions/upload-artifact@v4
         with:
           name: enforix-windows
           path: |
             dist/windows-amd64/*.exe
             dist/ENFORIX-0.1.0-x64.msi
+            dist/ENFORIX-0.1.1-x64.msi
             dist/ci/ci-licence.json
             dist/ci/ci-issuer.pem
           retention-days: 7
@@ -75,7 +77,7 @@ jobs:
       - name: Install / use / uninstall smoke test
         shell: pwsh
         run: >
-          ./packaging/ci/windows-smoke.ps1 -Msi "$PWD\artifact\ENFORIX-0.1.0-x64.msi" -Out "$PWD\smoke-out"
+          ./packaging/ci/windows-smoke.ps1 -Msi "$PWD\artifact\ENFORIX-0.1.0-x64.msi" -UpgradeMsi "$PWD\artifact\ENFORIX-0.1.1-x64.msi" -Out "$PWD\smoke-out"
           -LicenceFile "$PWD\artifact\ci\ci-licence.json" -IssuerKeys "$PWD\artifact\ci\ci-issuer.pem"
           -Consolidator "$PWD\artifact\windows-amd64\enforix-consolidator.exe"
       - if: always()

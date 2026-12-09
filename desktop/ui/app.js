@@ -197,7 +197,7 @@ PAGES.device = modulePage('device', 'Device Control', 'USB storage, phones, Blue
     <div class="note">Devices are identified by Windows device instance ID, never by display name. Keyboards, mice and headsets are not affected by storage, printer or tethering rules.</div></div>`;
 });
 PAGES.application = modulePage('application', 'Application Control', 'Allow-listing and block-listing by publisher, hash and path', async () =>
-  `<div class="note w">Application enforcement (Windows App Control for Business) is not yet active in this version. Rules can be prepared and are reported as UNSUPPORTED until the enforcement adapter is validated. Unmanaged browsers are detected by the System Security assessment.</div>`);
+  `<div class="note w">Application rules use Windows App Control for Business. In Audit mode ENFORIX only records what would be blocked; in Enforce mode application block rules are deployed as an App Control policy. Installer (MSI) and script blocking use Windows policies. Checked on a Windows Server test machine; not yet checked on Windows 10/11 client PCs. Unmanaged browsers are detected by the System Security assessment.</div>`);
 PAGES.web = modulePage('web', 'Web & Internet Control', 'Category and domain rules for Google Chrome and Microsoft Edge', async () => {
   const cats = Object.keys((S.current && S.current.policy.web_categories) || {});
   const catRules = rulesFor('web_category');

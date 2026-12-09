@@ -5,7 +5,8 @@
 param([Parameter(Mandatory)][string]$Msi, [string]$Out = "$PWD\smoke-out",
   [string]$LicenceFile = '',   # CI-only evaluation licence signed by a throwaway CI key
   [string]$IssuerKeys = '',    # matching public key, for the Audit Consolidator
-  [string]$Consolidator = '')
+  [string]$Consolidator = '',
+  [string]$UpgradeMsi = '')   # newer package: tested as an in-place upgrade before uninstall
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $results = [System.Collections.Generic.List[object]]::new()
@@ -186,6 +187,23 @@ Check 'Custom policy: Bluetooth/printer/tethering/camera blocked, approved print
 Check 'Device controls read back by verification (no FAIL)' {
   $v = Ctl @('verify') | ConvertFrom-Json; $f = Fails $v.controls
   if ($f) { throw "FAIL: $(($f | ForEach-Object { "$($_.id) $($_.detail)" }) -join '; ')" }; ($v.controls | Group-Object status | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' '
+}
+
+# ------------------------------------------------------- in-place upgrade (0.1.0 -> newer)
+if ($UpgradeMsi) {
+  Check 'In-place upgrade keeps administrator, policy, licence and enforcement' {
+    $before = Ctl @('status') | ConvertFrom-Json; $di = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
+    $c = Msiexec @('/i', "`"$UpgradeMsi`"", '/qn', '/l*v', "`"$Out\upgrade.log`""); if ($c -ne 0) { throw "msiexec exit $c (see upgrade.log)" }
+    $deadline = (Get-Date).AddSeconds(60); while ((Get-Service ENFORIXService).Status -ne 'Running') { if ((Get-Date) -gt $deadline) { throw 'service not running after upgrade' }; Start-Sleep 2 }
+    $after = Ctl @('status') | ConvertFrom-Json; $bad = @()
+    if ($after.installation_id -ne $before.installation_id) { $bad += "installation id $($before.installation_id) -> $($after.installation_id)" }
+    if ($after.policy.id -ne $before.policy.id -or $after.policy.version -ne $before.policy.version) { $bad += "policy $($before.policy.id) $($before.policy.version) -> $($after.policy.id) $($after.policy.version)" }
+    if ((Ctl @('admin', 'status')) -notmatch $user) { $bad += 'administrator lost' }
+    $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -notin 'active', 'expiring_soon') { $bad += "licence $($l.state)" }
+    if ((RegVal $di 'DenyDeviceClasses') -ne 1) { $bad += 'device block values removed by upgrade' }
+    $prods = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'ENFORIX*' }); if ($prods.Count -ne 1) { $bad += "$($prods.Count) ENFORIX entries in Apps" }
+    if ($bad) { throw ($bad -join '; ') }; $script:Msi = $UpgradeMsi; "upgraded to $($prods[0].DisplayVersion); id, admin, policy, licence and enforcement kept"
+  }
 }
 
 # --------------------------------------------------- Audit Consolidator tamper test
