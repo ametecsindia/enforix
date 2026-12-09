@@ -23,8 +23,6 @@ function Ctl([string[]]$a, [string]$stdin = '') {
   $o = if ($stdin) { $stdin | & $ctl @a 2>$err } else { & $ctl @a 2>$err }
   $o = ($o | Out-String); if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a -join ' ') exit $LASTEXITCODE`: $((Get-Content $err -Raw) -replace '.*Password: ','')" }; $o
 }
-  $o = ($o | Out-String); if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a -join ' ') exit $LASTEXITCODE`: $o" }; $o
-}
 reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-before.reg" /y | Out-Null
 # Same mechanism as the client handover pack: a signed licence file next to the MSI is used at first start.
 if ($LicenceFile) { Copy-Item $LicenceFile (Join-Path (Split-Path $Msi) 'enforix-licence.json') -Force }
