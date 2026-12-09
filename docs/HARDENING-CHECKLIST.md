@@ -8,14 +8,14 @@ Tick every line before a customer or production deployment. "Verified by" must b
 |---|---|---|---|
 | E1 | Windows edition is Pro / Enterprise / Education (Home is not supported for device control) | `winver` | |
 | E2 | MSI is Authenticode-signed with the production certificate | `Get-AuthenticodeSignature .\ENFORIX-*.msi` shows Valid | |
-| E3 | Service runs as LocalSystem, start type Automatic | `sc qc EnforixService` | |
+| E3 | Service runs as LocalSystem, start type Automatic | `sc qc ENFORIXService` | |
 | E4 | `C:\ProgramData\ENFORIX` ACL: Administrators + SYSTEM full, Users none | `icacls C:\ProgramData\ENFORIX` | |
 | E5 | `C:\Program Files\ENFORIX` not writable by Users | `icacls "C:\Program Files\ENFORIX"` | |
 | E6 | ENFORIX administrator created; recovery key printed and stored offline (not on the PC) | Settings > Administrator | |
 | E7 | Standard users cannot change policy or uninstall (try from a non-admin account) | Policies page is read-only; `msiexec /x` refused | |
 | E8 | Uninstall needs in-app authorisation or `UNINSTALLKEY` | Event Log, ENFORIX source, id 20 on refusal | |
 | E9 | Licence is a customer licence (not evaluation / dev key) | About page shows licence type and expiry | |
-| E10 | Update public key in the build is the production key (not the dev key) | `enforixctl status` key id | |
+| E10 | Update public key in the build is the production key (not the dev key) | About page or `enforixctl status`; compare with the release record | |
 | E11 | No inbound firewall rule added by ENFORIX | `Get-NetFirewallRule -DisplayName *ENFORIX*` empty | |
 | E12 | Clock is NTP-synchronised (CERT-In 2022 log time accuracy) | `w32tm /query /status` | |
 | E13 | Audit mode first, then enforce, after the customer signs off exceptions | Policies page mode | |
