@@ -28,7 +28,7 @@ const (
 func (AppRestrictions) Name() string         { return "app-restrictions" }
 func (AppRestrictions) Categories() []string { return []string{"app_installers", "scripts"} }
 func (AppRestrictions) Scopes() []Scope {
-	return []Scope{{msiKey, "DisableMSI"}, {wshKey, "Enabled"}}
+	return []Scope{{msiKey, "DisableMSI", nil}, {wshKey, "Enabled", nil}}
 }
 
 func (AppRestrictions) Desired(states map[string]*policy.CategoryState) (Desired, []string) {

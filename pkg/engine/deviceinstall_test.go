@@ -77,3 +77,39 @@ func TestPrivacyDesired(t *testing.T) {
 		t.Fatal("no warning that calls break")
 	}
 }
+
+// Windows ships ConsentStore\webcam Value="Allow". That default must not be
+// treated as a foreign policy (CI found the camera block silently skipped),
+// and must be put back when ENFORIX lets go (recovery/uninstall).
+func TestCameraBlockOverWindowsDefault(t *testing.T) {
+	r := winreg.NewMem()
+	r.Set(consent+`\webcam`, "Value", winreg.SZ("Allow"))
+	r.Set(consent+`\microphone`, "Value", winreg.SZ("Allow"))
+	e := newEngine(t, r)
+	p := tmpl("audit-only")
+	p.Mode = policy.ModeEnforce
+	p.Rules = append(p.Rules, policy.Rule{ID: "CAM-1", Category: "webcam", Target: policy.Target{Any: true}, Action: policy.Block, Priority: 100})
+	if res, err := e.Apply(p, "admin"); err != nil || res.Status != "applied" {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if v, _ := r.Values(consent + `\webcam`); v["Value"].S != "Deny" {
+		t.Fatalf("camera not denied over Windows default: %v", v)
+	}
+	if v, _ := r.Values(consent + `\microphone`); v["Value"].S != "Allow" {
+		t.Fatalf("microphone changed: %v", v)
+	}
+	if err := e.EnterRecovery("admin", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := r.Values(consent + `\webcam`); v["Value"].S != "Allow" {
+		t.Fatalf("Windows default not restored: %v", v)
+	}
+	// someone else's non-default value is still a conflict, not overwritten
+	r2 := winreg.NewMem()
+	r2.Set(consent+`\webcam`, "Value", winreg.SZ("Prompt"))
+	e2 := newEngine(t, r2)
+	e2.Apply(p, "admin")
+	if v, _ := r2.Values(consent + `\webcam`); v["Value"].S != "Prompt" {
+		t.Fatalf("foreign value overwritten: %v", v)
+	}
+}

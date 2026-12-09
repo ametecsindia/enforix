@@ -44,7 +44,7 @@ func (RemovableStorage) Scopes() []Scope {
 		for _, g := range gs {
 			if !seen[g] {
 				seen[g] = true
-				s = append(s, Scope{rsaRoot + `\` + g, "Deny_Read"}, Scope{rsaRoot + `\` + g, "Deny_Write"})
+				s = append(s, Scope{rsaRoot + `\` + g, "Deny_Read", nil}, Scope{rsaRoot + `\` + g, "Deny_Write", nil})
 			}
 		}
 	}
@@ -111,7 +111,7 @@ func (BrowserPolicy) Categories() []string {
 func (BrowserPolicy) Scopes() []Scope {
 	var s []Scope
 	for _, r := range browserRoots {
-		s = append(s, Scope{r + `\URLBlocklist`, "*"}, Scope{r + `\URLAllowlist`, "*"}, Scope{r, "DnsOverHttpsMode"})
+		s = append(s, Scope{r + `\URLBlocklist`, "*", nil}, Scope{r + `\URLAllowlist`, "*", nil}, Scope{r, "DnsOverHttpsMode", nil})
 	}
 	return s
 }

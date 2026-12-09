@@ -13,6 +13,19 @@ import (
 type Scope struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
+	// Default, when set, is the value Windows itself puts there (outside
+	// Policies keys, e.g. ConsentStore "Allow"). That value is not a foreign
+	// policy: ENFORIX may change it, and puts it back when it lets go.
+	Default *winreg.Value `json:"default,omitempty"`
+}
+
+func scopeDefault(scopes []Scope, key, name string) *winreg.Value {
+	for _, s := range scopes {
+		if s.Key == key && s.Name == name {
+			return s.Default
+		}
+	}
+	return nil
 }
 
 // Desired is key -> name -> value.
@@ -158,10 +171,17 @@ func plan(r winreg.Registry, scopes []Scope, want Desired, st RegState) ([]Chang
 		c, hasC := cur[x.k][x.n]
 		d, hasD := want[x.k][x.n]
 		w, hasW := st.Written[x.k][x.n]
+		dflt := scopeDefault(scopes, x.k, x.n)
+		if !hasD && dflt != nil {
+			if !hasW {
+				continue // never ours: leave whatever is there
+			}
+			d, hasD = *dflt, true // letting go: put the Windows default back
+		}
 		if hasC == hasD && c == d {
 			continue
 		}
-		if hasC && !(hasW && w == c) {
+		if hasC && !(hasW && w == c) && !(dflt != nil && !hasW && c == *dflt) {
 			// present value we didn't write (or someone changed ours)
 			var wp *winreg.Value
 			if hasD {

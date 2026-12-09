@@ -39,9 +39,9 @@ func (DeviceInstall) Categories() []string {
 var diLists = []string{"DenyDeviceClasses", "DenyDeviceIDs", "DenyInstanceIDs", "AllowDeviceIDs", "AllowInstanceIDs"}
 
 func (DeviceInstall) Scopes() []Scope {
-	s := []Scope{{diRoot, "AllowDenyLayered"}}
+	s := []Scope{{diRoot, "AllowDenyLayered", nil}}
 	for _, l := range diLists {
-		s = append(s, Scope{diRoot, l}, Scope{diRoot, l + "Retroactive"}, Scope{diRoot + `\` + l, "*"})
+		s = append(s, Scope{diRoot, l, nil}, Scope{diRoot, l + "Retroactive", nil}, Scope{diRoot + `\` + l, "*", nil})
 	}
 	return s
 }
@@ -162,7 +162,9 @@ const consent = `SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManag
 func (Privacy) Name() string         { return "privacy-capabilities" }
 func (Privacy) Categories() []string { return []string{"webcam", "microphone"} }
 func (Privacy) Scopes() []Scope {
-	return []Scope{{appPrivacy, "LetAppsAccessCamera"}, {appPrivacy, "LetAppsAccessMicrophone"}, {consent + `\webcam`, "Value"}, {consent + `\microphone`, "Value"}}
+	allow := winreg.SZ("Allow") // Windows default for the device-wide switch
+	return []Scope{{Key: appPrivacy, Name: "LetAppsAccessCamera"}, {Key: appPrivacy, Name: "LetAppsAccessMicrophone"},
+		{Key: consent + `\webcam`, Name: "Value", Default: &allow}, {Key: consent + `\microphone`, Name: "Value", Default: &allow}}
 }
 
 // Desired: block => store apps force-denied (policy) and the device-wide
