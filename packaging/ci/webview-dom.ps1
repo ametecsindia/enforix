@@ -8,6 +8,17 @@ $dlog = "$env:LOCALAPPDATA\ENFORIX\desktop.log"
 # 1) plain launch, exactly as from the Start menu: does the window stay up?
 Remove-Item $dlog -ErrorAction SilentlyContinue
 $p0 = Start-Process $Exe -PassThru; Start-Sleep 15; $p0.Refresh()
+# Screen capture of the plain launch (what a user sees), printed as base64 JPEG for the job log.
+try {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $bd = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $bd.Width, $bd.Height
+  [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bd.Location, [System.Drawing.Point]::Empty, $bd.Size)
+  $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+  $ep = New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 50L
+  $ms = New-Object IO.MemoryStream; $bmp.Save($ms, $enc, $ep); $bmp.Save("$Out\$Label-screen.png")
+  $d = [Convert]::ToBase64String($ms.ToArray()); Write-Host "=====SCREEN $Label BEGIN====="
+  for ($i = 0; $i -lt $d.Length; $i += 4000) { Write-Host $d.Substring($i, [math]::Min(4000, $d.Length - $i)) }; Write-Host "=====SCREEN $Label END====="
+} catch { Write-Host "screen capture failed: $_" }
 $plain = if ($p0.HasExited) { "EXITED code $($p0.ExitCode)" } else { "running, title '$($p0.MainWindowTitle)'" }
 if (-not $p0.HasExited) { Stop-Process $p0 -Force }; Start-Sleep 3
 Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -15,16 +26,18 @@ Write-Host "PLAIN $Label $plain"
 if (Test-Path $dlog) { Write-Host "DESKTOPLOG $Label $((Get-Content $dlog) -join ' | ')" }
 # 2) same exe with WebView2 remote debugging, to read the page
 $port = Get-Random -Minimum 20000 -Maximum 40000
+$portFile = "$env:LOCALAPPDATA\ENFORIX\WebView2\EBWebView\DevToolsActivePort"; Remove-Item $portFile -ErrorAction SilentlyContinue
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = "1"
 $p = Start-Process $Exe -PassThru
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''; $env:ENFX_DESKTOP_DEBUG = ''
 $target = $null; $deadline = (Get-Date).AddSeconds(30)
 while (-not $target -and (Get-Date) -lt $deadline) {
   Start-Sleep 2
-  try { $target = @(Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page')[0] } catch { }
+  if (Test-Path $portFile) { $port = [int](Get-Content $portFile -First 1) }
+  try { $target = @(Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page')[0] } catch { $cdpErr = "$_" }
 }
 $plainLog = if (Test-Path $dlog) { (Get-Content $dlog) -join ' | ' } else { '' }
-if (-not $target) { if (-not $p.HasExited) { Stop-Process $p -Force }; Write-Host "NOCDP $Label"; return [pscustomobject]@{ nav = -1; plain = $plain; log = $plainLog; cdp = $false } }
+if (-not $target) { if (-not $p.HasExited) { Stop-Process $p -Force }; Write-Host "NOCDP $Label port=$port portfile=$(Test-Path $portFile) err=$cdpErr"; return [pscustomobject]@{ nav = -1; plain = $plain; log = $plainLog; cdp = $false } }
 Start-Sleep $Wait   # let the page start, talk to the service and draw
 $ws = [System.Net.WebSockets.ClientWebSocket]::new(); $ct = [Threading.CancellationToken]::None
 $ws.ConnectAsync([Uri]$target.webSocketDebuggerUrl, $ct).Wait()
