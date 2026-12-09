@@ -79,8 +79,8 @@ func featuresBody() template.HTML {
 
 const home = `<section class="hero"><div class="wrap two"><div><p class="eyebrow">Built for India. Designed for Secure Business.</p><h1>Secure Every Endpoint.<br>Simplify Every Audit.</h1>
 <p class="lead">ENFORIX locks down Windows PCs with USB, application and website control, checks their security posture, and produces audit evidence your auditor can verify. No server to run.</p>
-<p><a class="btn" href="` + portal + `/signup">Start free trial</a> <a class="btn ghost" href="/features.html">See features</a></p></div>
-<div class="heroimg"><img src="/img/ENFORIX_Logo.png" alt="ENFORIX logo" width="420"></div></div></section>
+<p><a class="btn" href="` + portal + `/signup">Start free trial</a> <a class="btn ghost" href="features.html">See features</a></p></div>
+<div class="heroimg"><img src="img/ENFORIX_Logo.png" alt="ENFORIX logo" width="420"></div></div></section>
 <section class="wrap"><div class="grid3">
 <div class="card"><h3>Enforce</h3><p>Block or make read-only USB drives, SD cards and phones. Block remote-access tools, unapproved installers and scripts. Block websites and categories in Chrome and Edge.</p></div>
 <div class="card"><h3>Protect</h3><p>Check updates, antivirus, firewall, BitLocker, Secure Boot and password policy on every PC, with clear fixes for anything that fails.</p></div>
@@ -95,11 +95,11 @@ const home = `<section class="hero"><div class="wrap two"><div><p class="eyebrow
 <li><b>Start in audit mode</b>: ENFORIX records what a policy would block, without blocking.</li>
 <li><b>Preview and enforce</b>: apply the policy once you are happy. Every change is backed up and verified, and rolled back if verification fails.</li>
 <li><b>Report</b>: generate the assessment report and evidence file for your auditor.</li></ol>
-<p><a class="btn" href="/pricing.html">See pricing</a></p></section>`
+<p><a class="btn" href="pricing.html">See pricing</a></p></section>`
 
 const pricing = `<section class="wrap"><h1>Pricing</h1><div class="two">
 <div class="card price"><p class="eyebrow">ENFORIX annual licence</p><p class="big">₹1,500 <small>per PC per year</small></p><p>plus GST. One licence protects one PC. Paid annually in advance.</p>
-<ul class="ticks"><li>All controls marked "Included" on the <a href="/features.html">features</a> page</li><li>Posture assessment, PDF reports and signed evidence</li><li>Audit Consolidator</li><li>Signed updates during the licence term</li><li>Support through the Customer Portal</li></ul>
+<ul class="ticks"><li>All controls marked "Included" on the <a href="features.html">features</a> page</li><li>Posture assessment, PDF reports and signed evidence</li><li>Audit Consolidator</li><li>Signed updates during the licence term</li><li>Support through the Customer Portal</li></ul>
 <p><a class="btn" href="` + portal + `/signup">Start free trial</a> <a class="btn ghost" href="` + portal + `/buy">Buy licences</a></p></div>
 <div><h2>Questions</h2><h3>Is there a free trial?</h3><p>Yes. Sign up in the Customer Portal with your company e-mail address and download ENFORIX with a free trial for your PCs. One trial per PC.</p>
 <h3>Which Windows versions are supported?</h3><p>Windows 11 and Windows 10 22H2 or LTSC 2021, 64-bit, in the Pro, Enterprise or Education editions. Windows Home is not supported for device control.</p>
@@ -125,7 +125,7 @@ func main() {
 		{"pricing.html", "Pricing", "ENFORIX costs ₹1,500 per PC per year plus GST, with a free trial.", pricing},
 		{"privacy.html", "Privacy and data", "What ENFORIX never collects and the machine details the licence server receives.", privacy},
 		{"about.html", "About", "ENFORIX is built by Ametecs India Private Limited, Hyderabad.", about},
-		{"404.html", "Page not found", "Page not found.", `<section class="wrap narrow"><h1>Page not found</h1><p><a href="/">Back to the home page</a></p></section>`},
+		{"404.html", "Page not found", "Page not found.", `<section class="wrap narrow"><h1>Page not found</h1><p><a href="index.html">Back to the home page</a></p></section>`},
 	}
 	tpl := template.Must(template.New("p").Parse(layout))
 	must(os.MkdirAll(filepath.Join(*out, "img"), 0o755))
@@ -166,10 +166,10 @@ func must(err error) {
 
 const layout = `<!doctype html><html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{if eq .P.File "index.html"}}{{.P.Title}}{{else}}{{.P.Title}} · ENFORIX{{end}}</title><meta name="description" content="{{.P.Desc}}">
-<link rel="canonical" href="{{.Canon}}"><link rel="icon" href="/img/ENFORIX_Shield.png"><link rel="stylesheet" href="/style.css">
+<link rel="canonical" href="{{.Canon}}"><link rel="icon" href="img/ENFORIX_Shield.png"><link rel="stylesheet" href="style.css">
 <meta property="og:type" content="website"><meta property="og:title" content="{{.P.Title}}"><meta property="og:description" content="{{.P.Desc}}"><meta property="og:url" content="{{.Canon}}"><meta property="og:image" content="https://enforix.in/img/ENFORIX_Logo.png">
-{{.LD}}</head><body><header><div class="wrap nav"><a href="/" class="brand"><img src="/img/ENFORIX_Shield.png" alt="" width="34" height="34"><span>ENFORIX</span></a>
-<nav><a href="/features.html">Features</a><a href="/pricing.html">Pricing</a><a href="/privacy.html">Privacy</a><a href="/about.html">About</a><a class="btn sm" href="{{.Portal}}/signin">Customer Portal</a></nav></div></header>
+{{.LD}}</head><body><header><div class="wrap nav"><a href="index.html" class="brand"><img src="img/ENFORIX_Shield.png" alt="" width="34" height="34"><span>ENFORIX</span></a>
+<nav><a href="features.html">Features</a><a href="pricing.html">Pricing</a><a href="privacy.html">Privacy</a><a href="about.html">About</a><a class="btn sm" href="{{.Portal}}/signin">Customer Portal</a></nav></div></header>
 <main>{{.P.Body}}</main>
 <footer><div class="wrap"><p><b>ENFORIX by AMETECS</b> · Enforce. Protect. Comply.</p><p>Ametecs India Private Limited · {{.Address}}</p><p><a href="https://enforix.in">enforix.in</a> · <a href="https://ametecsindia.com" rel="noopener">ametecsindia.com</a> · © {{.Year}} Ametecs India Private Limited</p>
 <p class="muted">ENFORIX reports are technical evidence of configuration, not a regulatory certification. Windows is a trademark of Microsoft Corporation.</p></div></footer></body></html>`
