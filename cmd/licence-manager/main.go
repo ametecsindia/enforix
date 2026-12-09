@@ -7,6 +7,11 @@
 //	ENFX_LICENCE_KEY_FILE  path to the Ed25519 licence signing key (0600, owned by the service user)
 //	ENFX_ADMIN_TOKEN_FILE  interim Central API token (replaced by Central auth + MFA)
 //	ENFX_LISTEN            default 127.0.0.1:8081
+//	ENFX_CENTRAL_LISTEN    ENFORIX Central staff console, e.g. 127.0.0.1:8082 (private network / VPN only)
+//	ENFX_CENTRAL_INSECURE  1 = allow non-HTTPS cookies (local testing only)
+//	ENFX_SMTP_PASSWORD_FILE Google Workspace app password for do-notreply@enforix.in
+//
+// First Central owner:  licence-manager staff-add -email you@ametecsindia.com -name "Your Name" -role owner
 package main
 
 import (
@@ -21,7 +26,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"flag"
+	"fmt"
+
 	"enforix.in/enforix/pkg/sign"
+	"enforix.in/enforix/server/central"
 	"enforix.in/enforix/server/licensing"
 )
 
@@ -32,6 +41,22 @@ func main() {
 			log.Error(what, "err", err)
 			os.Exit(1)
 		}
+	}
+	if len(os.Args) > 1 && os.Args[1] == "staff-add" {
+		fs := flag.NewFlagSet("staff-add", flag.ExitOnError)
+		email := fs.String("email", "", "staff e-mail")
+		name := fs.String("name", "", "full name")
+		role := fs.String("role", "support", "owner, admin or support")
+		fs.Parse(os.Args[2:])
+		ctx := context.Background()
+		db, err := pgxpool.New(ctx, os.Getenv("ENFX_DB_DSN"))
+		must(err, "connect database")
+		must(licensing.Migrate(ctx, db), "migrate")
+		must(central.Migrate(ctx, db), "migrate central")
+		pw, err := central.AddStaff(ctx, db, *email, *name, central.Role(*role))
+		must(err, "add staff")
+		fmt.Printf("Central account %s (%s) created.\nOne-time password (shown once): %s\nSet a new password and an authenticator app at first sign-in.\n", *email, *role, pw)
+		return
 	}
 	keyPEM, err := os.ReadFile(os.Getenv("ENFX_LICENCE_KEY_FILE"))
 	must(err, "read licence key")
@@ -67,6 +92,21 @@ func main() {
 		defer c()
 		hs.Shutdown(sc)
 	}()
+	if ca := os.Getenv("ENFX_CENTRAL_LISTEN"); ca != "" {
+		must(central.Migrate(ctx, db), "migrate central")
+		c := &central.Central{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: os.Getenv("ENFX_CENTRAL_INSECURE") != "1"}
+		cs := &http.Server{Addr: ca, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+		go func() {
+			<-ctx.Done()
+			cs.Close()
+		}()
+		go func() {
+			log.Info("ENFORIX Central listening", "addr", ca)
+			if err := cs.ListenAndServe(); err != http.ErrServerClosed {
+				must(err, "central")
+			}
+		}()
+	}
 	log.Info("licence manager listening", "addr", addr, "key_id", sign.KeyID(key.Public()))
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		must(err, "serve")

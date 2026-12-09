@@ -140,7 +140,7 @@ func (s *Server) handleSMTPSettings(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(r.Context(), `UPDATE settings SET value=$1, updated_at=now() WHERE key='smtp'`, in); err != nil {
 			return err
 		}
-		return s.audit(r.Context(), tx, "central-admin", "settings.smtp", "settings", "smtp", in)
+		return s.audit(r.Context(), tx, actor(r), "settings.smtp", "settings", "smtp", in)
 	})
 	s.respond(w, in, err)
 }

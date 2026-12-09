@@ -160,6 +160,15 @@ func decode(r *http.Request, v any) error {
 	return nil
 }
 
+// actor names the Central staff member behind an admin API call. The header
+// is only read on routes that already passed the admin-token check.
+func actor(r *http.Request) string {
+	if a := r.Header.Get("X-Enfx-Actor"); a != "" && len(a) < 200 {
+		return "central:" + a
+	}
+	return "central-admin"
+}
+
 func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -428,7 +437,7 @@ func (s *Server) handleTrialSettings(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(r.Context(), `UPDATE settings SET value=$1, updated_at=now() WHERE key='trial'`, in); err != nil {
 			return err
 		}
-		return s.audit(r.Context(), tx, "central-admin", "settings.trial", "settings", "trial", in)
+		return s.audit(r.Context(), tx, actor(r), "settings.trial", "settings", "trial", in)
 	})
 	s.respond(w, in, err)
 }
@@ -613,7 +622,7 @@ func (s *Server) handleCreateCustomer(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(r.Context(), `INSERT INTO customers(id,name,gstin,state_code,email,phone) VALUES($1,$2,$3,$4,$5,$6)`, id, in.Name, in.GSTIN, in.StateCode, in.Email, in.Phone); err != nil {
 			return fail(400, "invalid", "customer rejected: "+pgMsg(err))
 		}
-		return s.audit(r.Context(), tx, "central-admin", "customer.created", "customer", id, map[string]string{"name": in.Name})
+		return s.audit(r.Context(), tx, actor(r), "customer.created", "customer", id, map[string]string{"name": in.Name})
 	})
 	s.respond(w, map[string]string{"id": id}, err)
 }
@@ -673,7 +682,7 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 		if _, err := tx.Exec(r.Context(), `INSERT INTO activation_codes(code_hash,subscription_id) VALUES($1,$2)`, hash, id); err != nil {
 			return err
 		}
-		return s.audit(r.Context(), tx, "central-admin", "subscription.created", "subscription", id, in)
+		return s.audit(r.Context(), tx, actor(r), "subscription.created", "subscription", id, in)
 	})
 	s.respond(w, map[string]string{"id": id, "activation_code": code}, err)
 }
@@ -716,7 +725,7 @@ func (s *Server) handleSubState(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(r.Context(), `UPDATE subscriptions SET state=$2 WHERE id=$1`, id, in.State); err != nil {
 			return err
 		}
-		return s.audit(r.Context(), tx, "central-admin", "subscription."+in.State, "subscription", id, in)
+		return s.audit(r.Context(), tx, actor(r), "subscription."+in.State, "subscription", id, in)
 	})
 	s.respond(w, map[string]string{"state": in.State}, err)
 }
@@ -766,7 +775,7 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(r.Context(), `UPDATE subscriptions SET term_end=$2 WHERE id=$1`, id, newEnd); err != nil {
 			return err
 		}
-		return s.audit(r.Context(), tx, "central-admin", "subscription.renewed", "subscription", id, map[string]any{"old_end": sub.TermEnd, "new_end": newEnd, "reference": in.Reference})
+		return s.audit(r.Context(), tx, actor(r), "subscription.renewed", "subscription", id, map[string]any{"old_end": sub.TermEnd, "new_end": newEnd, "reference": in.Reference})
 	})
 	s.respond(w, map[string]any{"term_end": newEnd}, err)
 }
@@ -788,7 +797,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	if in.Transfer {
 		to = licence.ActTransferred
 	}
-	err := s.endActivation(r.Context(), r.PathValue("id"), "", to, "central-admin", in.Reason)
+	err := s.endActivation(r.Context(), r.PathValue("id"), "", to, actor(r), in.Reason)
 	s.respond(w, map[string]string{"state": string(to), "note": "an offline device keeps its signed licence until it expires; revocation is enforced at its next online refresh"}, err)
 }
 

@@ -91,7 +91,7 @@
 | Renewal (+co-termination), revoke, transfer | IMPL-TESTED |
 | GSTIN checksum, CGST/SGST/IGST in paise | IMPL-TESTED |
 | Orders, invoices, credit notes, payment gateway, webhooks | NOT STARTED |
-| Central Admin web app (RBAC, MFA) | NOT STARTED — interim bearer-token admin API |
+| ENFORIX Central staff console (password + TOTP MFA, roles owner/admin/support, CSRF, lockout; customers, subscriptions, activation/trial codes, revoke, renew, trial + SMTP settings, audit log, staff accounts) | IMPLEMENTED, tested on Linux + PostgreSQL. Orders, GST invoices and support tickets come with the Customer Portal. Not deployed |
 | Customer Portal | NOT STARTED |
 | Public website enforix.in | NOT STARTED |
 | Update service & signed manifests | NOT STARTED (`TypeUpdateManifest` reserved) |

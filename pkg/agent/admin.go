@@ -8,10 +8,7 @@ package agent
 
 import (
 	"context"
-	"crypto/pbkdf2"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
@@ -27,11 +24,11 @@ import (
 
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/licence"
+	"enforix.in/enforix/pkg/passwd"
 	"enforix.in/enforix/pkg/sign"
 )
 
 const (
-	pbkdfIter      = 600_000 // OWASP 2023 guidance for PBKDF2-HMAC-SHA256
 	sessionIdle    = 15 * time.Minute
 	resetCodeTTL   = 15 * time.Minute
 	maxFreeFails   = 5
@@ -57,30 +54,8 @@ type adminSessions struct {
 	m  map[string]*session
 }
 
-func hashSecret(secret string) string {
-	salt := make([]byte, 16)
-	rand.Read(salt)
-	k, _ := pbkdf2.Key(sha256.New, secret, salt, pbkdfIter, 32)
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdfIter, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(k))
-}
-
-func checkSecret(stored, secret string) bool {
-	var iter int
-	p := strings.Split(stored, "$")
-	if len(p) != 4 || p[0] != "pbkdf2-sha256" {
-		return false
-	}
-	if _, err := fmt.Sscan(p[1], &iter); err != nil || iter < 100_000 {
-		return false
-	}
-	salt, e1 := base64.RawStdEncoding.DecodeString(p[2])
-	want, e2 := base64.RawStdEncoding.DecodeString(p[3])
-	if e1 != nil || e2 != nil {
-		return false
-	}
-	got, _ := pbkdf2.Key(sha256.New, secret, salt, iter, len(want))
-	return subtle.ConstantTimeCompare(got, want) == 1
-}
+func hashSecret(s string) string             { return passwd.Hash(s) }
+func checkSecret(stored, secret string) bool { return passwd.Check(stored, secret) }
 
 // NewRecoveryKey: 125 random bits, printed as 5 groups of 5 (Crockford-ish base32).
 func NewRecoveryKey() string {
