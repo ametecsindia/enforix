@@ -89,6 +89,7 @@
 |---|---|
 | Signed device-bound licence, client verification, states, reminders, grace | IMPL-TESTED |
 | Licence Manager API: activation, refresh, release, offline activation/renewal/release | IMPL-TESTED (PostgreSQL) |
+| Plan feature locking on the PC (signed licence field `plan`: Starter = device/web control, posture, PDF reports; Business adds application control, banking templates, Consolidator evidence, offline activation; Enterprise adds policy import/export as own templates; no plan or trial = Business, unknown = Starter). Locked features show "Available in the … plan" | IMPL-TESTED (tests/e2e/plan_test.go, pkg/licence); CI licence is Enterprise |
 | Concurrency-safe seat allocation (40 parallel → exactly 10 of 10) | IMPL-TESTED |
 | Replay protection, idempotent retry, device-key proof | IMPL-TESTED |
 | Subscription/activation state machine | IMPL-TESTED |

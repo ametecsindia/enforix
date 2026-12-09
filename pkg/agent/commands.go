@@ -109,7 +109,10 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		p, pv, _ := a.Engine.Current()
 		ls := a.LicenceStatus()
 		out := map[string]any{"version": a.cfg.Version, "caller": c.User, "role": c.Role.String(), "licence_state": ls.State,
-			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
+			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "plan_features": ls.PlanFeatures(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
+		if ls.Licence != nil {
+			out["plan"] = licence.PlanNames[ls.Licence.EffectivePlan()]
+		}
 		if p != nil {
 			out["policy"] = map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "mode": p.Mode, "applied_at": pv.CreatedAt}
 			var vr []evidence.ControlResult
@@ -128,10 +131,15 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			Limitations                      []string
 			Rules                            int
 			Mode                             policy.Mode
+			Locked                           string // plan needed, when this licence's plan lacks it
 		}
 		var out []t
 		for _, x := range policy.Templates() {
-			out = append(out, t{x.ID, x.Name, x.Version, x.Applicability, x.Limitations, len(x.Policy.Rules), x.Policy.Mode})
+			v := t{x.ID, x.Name, x.Version, x.Applicability, x.Limitations, len(x.Policy.Rules), x.Policy.Mode, ""}
+			if bankingTemplate(x.ID) && !a.LicenceStatus().PlanAllows(licence.FeatBankingTemplates) {
+				v.Locked = licence.LowestPlanWith(licence.FeatBankingTemplates)
+			}
+			out = append(out, v)
 		}
 		return out, nil
 	})
@@ -183,11 +191,24 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		if err != nil {
 			return nil, err
 		}
+		if len(src.Package) > 0 {
+			if err := a.planError(licence.FeatCustomTemplates, "Importing your own policy templates"); err != nil {
+				return nil, err
+			}
+		}
 		p, err := a.resolve(src)
 		if err != nil {
 			return nil, err
 		}
-		return a.Engine.Preview(p)
+		note, err := a.planFilter(p)
+		if err != nil {
+			return nil, err
+		}
+		pv, err := a.Engine.Preview(p)
+		if err == nil && note != "" {
+			pv.Notes = append(pv.Notes, note)
+		}
+		return pv, err
 	})
 	d.Register("policy.apply", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
 		if !a.LicenceStatus().Entitled(licence.FeatPolicyAuthoring) {
@@ -200,8 +221,16 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		if len(src.Package) > 0 && !a.LicenceStatus().Entitled(licence.FeatPolicyImport) {
 			return nil, errors.New("licence is not active: policy import unavailable")
 		}
+		if len(src.Package) > 0 {
+			if err := a.planError(licence.FeatCustomTemplates, "Importing your own policy templates"); err != nil {
+				return nil, err
+			}
+		}
 		p, err := a.resolve(src)
 		if err != nil {
+			return nil, err
+		}
+		if _, err := a.planFilter(p); err != nil {
 			return nil, err
 		}
 		if cur, _, _ := a.Engine.Current(); cur != nil && cur.ID == p.ID && cur.Version == p.Version && src.Template == "" {
@@ -215,7 +244,12 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		return a.Engine.Apply(p, c.User)
 	})
 	d.Register("policy.rollback", S, func(c ipc.Caller, _ json.RawMessage) (any, error) { return a.Engine.Rollback(c.User) })
-	d.Register("policy.export", S, func(c ipc.Caller, _ json.RawMessage) (any, error) { return a.ExportPolicy(c.User) })
+	d.Register("policy.export", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		if err := a.planError(licence.FeatCustomTemplates, "Saving the policy as your own template"); err != nil {
+			return nil, err
+		}
+		return a.ExportPolicy(c.User)
+	})
 
 	d.Register("exception.add", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
 		x, err := parse[exceptionArgs](raw)
@@ -303,7 +337,11 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			Kind string `json:"kind"`
 		}
 		json.Unmarshal(raw, &x)
-		return a.GenerateReport(context.Background(), c.User, x.Kind)
+		r, err := a.GenerateReport(context.Background(), c.User, x.Kind)
+		if err == nil && !a.LicenceStatus().PlanAllows(licence.FeatConsolidator) {
+			r.Evidence = nil // evidence for the Audit Consolidator is a Business plan feature
+		}
+		return r, err
 	})
 	d.Register("diagnostics", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.Diagnostics(), nil })
 	d.Register("report.kinds", E, func(ipc.Caller, json.RawMessage) (any, error) { return evidence.Kinds, nil })
@@ -381,6 +419,9 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		if err != nil {
 			return nil, err
 		}
+		if err := a.planError(licence.FeatOfflineActivation, "Offline activation"); err != nil {
+			return nil, err
+		}
 		env, err := a.activationRequest(x.Code, true)
 		if err == nil {
 			a.logAdmin(c, "licence.offline_request_created", "ok", nil)
@@ -391,6 +432,9 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		s := a.LicenceStatus()
 		if s.Licence == nil {
 			return nil, errors.New("not activated")
+		}
+		if err := a.planError(licence.FeatOfflineActivation, "Offline renewal"); err != nil {
+			return nil, err
 		}
 		return licence.SignRefresh(licence.RefreshRequest{LicenceID: s.Licence.LicenceID, AppVersion: a.cfg.Version, Nonce: nonce(), CreatedAt: time.Now().UTC()}, a.key)
 	})

@@ -27,6 +27,7 @@ type Licence struct {
 	DeviceFingerprint string    `json:"device_fp"`
 	Product           string    `json:"product"`
 	Trial             bool      `json:"trial,omitempty"`
+	Plan              string    `json:"plan,omitempty"`
 	IssuedAt          time.Time `json:"issued_at"`
 	ValidFrom         time.Time `json:"valid_from"`
 	ValidUntil        time.Time `json:"valid_until"`

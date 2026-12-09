@@ -172,6 +172,51 @@ const statusTag = (c) => c.Status === 'implemented_unverified' ? '<span class="t
   : c.Status === 'verified' ? '<span class="tag impl">Verified</span>' : c.Status === 'planned' ? '<span class="tag plan">Not enforced in this version</span>' : '<span class="tag unsup">Unsupported</span>';
 const methodName = { directly_enforced: 'Directly enforced', windows_integration: 'Windows integration', browser_integration: 'Browser integration', third_party_service_policy: 'Third-party service policy', audit_only: 'Audit only', unsupported: 'Unsupported' };
 const actionLabel = { allow: 'Allow', block: 'Block', readonly: 'Read-only', audit: 'Audit only' };
+// What each setting does, in plain words (tester feedback 0.1.3: "what does Audit only mean?").
+const ACTION_HELP = {
+  allow: 'Works normally. ENFORIX does not stop it.',
+  block: 'Stopped on this PC. Staff cannot use it unless you approve an exception.',
+  readonly: 'Files on the device can be opened, but nothing can be copied or saved onto it.',
+  audit: 'Not stopped. Shown as REVIEW in reports, and use is recorded where Windows reports it (for example pen drives and blocked programs). Use it to see who needs something before you choose Block.',
+};
+// Licence plan (Starter / Business / Enterprise). No licence or no plan info: nothing is shown as locked;
+// the service still decides.
+const hasFeat = (f) => !S.status || !S.status.plan || (S.status.plan_features || []).includes(f);
+const FEAT_PLAN = { app_control: 'Business', banking_templates: 'Business', consolidator: 'Business', offline_activation: 'Business', custom_templates: 'Enterprise' };
+const planLock = (f, what) => `<div class="note w"><b>Available in the ${FEAT_PLAN[f]} plan.</b> ${esc(what)} This PC's licence is the ${esc(S.status.plan)} plan. To upgrade, contact Ametecs or use the customer portal.</div>`;
+const actionNote = (a) => `<small class="ah">${esc(ACTION_HELP[a] || '')}</small>`;
+const actionLegend = (acts) => `<div class="note"><b>What the settings mean</b><ul class="clean" style="margin:6px 0 0">${acts.map((a) => `<li><b>${actionLabel[a]}</b>: ${esc(ACTION_HELP[a])}</li>`).join('')}</ul></div>`;
+const actionSelect = (attr, acts, cur) => `<select ${attr}>${acts.map((a) => `<option value="${a}" title="${esc(ACTION_HELP[a])}" ${a === cur ? 'selected' : ''}>${actionLabel[a]}</option>`).join('')}</select>${actionNote(cur)}`;
+// Plain explanation of each control. The Windows/browser setting it uses stays under Details.
+const CONTROL_HELP = {
+  usb_storage: 'Pen drives and external hard disks plugged into USB. Block stops copying files to or from them; Read-only lets staff open files but not copy company data out. Approved company drives can be added on this page.',
+  sd_card: 'Memory cards (SD, microSD) in the built-in or USB card reader. Windows treats them like pen drives, so they follow the USB storage setting.',
+  cd_dvd: 'CD and DVD drives, including writing discs.',
+  mobile_mtp: 'Copying photos and files to or from mobile phones connected by cable. The phone still charges when this is blocked.',
+  bluetooth_transfer: 'Sending files to or from phones over Bluetooth.',
+  bluetooth_adapter: 'The Bluetooth radio of this PC. Blocking it also stops Bluetooth headsets, mice and keyboards.',
+  usb_network: 'Getting internet through a phone (USB tethering) or a USB network dongle, which could bypass the office network.',
+  printer: 'Connecting new printers. Printers already installed and approved printers keep working.',
+  virtual_printer: '"Print to PDF" and similar, which save documents as files instead of paper.',
+  scanner: 'Connecting scanners.',
+  webcam: 'The camera of this PC for all apps and websites. Blocking it stops video in Meet, Teams, Zoom and SmartDCM calls, because Windows cannot allow it for just one app.',
+  microphone: 'The microphone of this PC for all apps and websites. Blocking it stops voice in Meet, Teams, Zoom and SmartDCM calls; block a website instead if possible.',
+  app_execution: 'Programs that staff may not run, listed by name or publisher. Add the programs to block below.',
+  app_installers: 'Installing new software. Block stops setup files (MSI) unless IT installs them; named setup programs can be added as application rules.',
+  scripts: 'Old Windows script files (.vbs, .js) often used by viruses in e-mail attachments. PowerShell is not affected.',
+  remote_access_apps: 'Remote-control programs such as AnyDesk and TeamViewer, which fraudsters use to take over a PC. Approved tools can be allowed.',
+  web_domain: 'Individual websites in Google Chrome and Microsoft Edge. Other browsers are not covered.',
+  web_category: 'Groups of websites such as social media or gaming in Chrome and Edge.',
+  encrypted_dns: 'A browser setting ("secure DNS") that can be used to get round website blocking. Block keeps website rules working.',
+  media_streaming: 'Entertainment sites such as Netflix and Hotstar in Chrome and Edge. Business video (Meet, Teams, YouTube for training if approved) is not affected.',
+  screen_share: 'Sharing the screen from Chrome or Edge in web meetings.',
+  personal_cloud: 'Personal file-sharing sites such as personal Google Drive, Dropbox or WeTransfer, used to send company files outside.',
+  screen_capture: 'Stopping screenshots. Not offered: Windows has no reliable way to do it for the whole PC. ENFORIX itself never takes screenshots.',
+  clipboard: 'Stopping copy and paste between apps. Not offered: it would need reading what staff copy, which ENFORIX never does.',
+  firewall_state: 'Checks that Windows Firewall is on. ENFORIX reports it but does not change firewall settings.',
+  vpn_proxy_apps: 'VPN and proxy programs that hide internet use from the office network.',
+};
+
 function categoryAction(cat) { const r = rulesFor(cat).find((x) => x.target.any); return r ? r.action : 'allow'; }
 function resultFor(cat) {
   const ids = rulesFor(cat).map((r) => r.id);
@@ -179,13 +224,12 @@ function resultFor(cat) {
 }
 const targetText = (t) => Object.entries(t || {}).filter(([k, v]) => v && k !== 'any').map(([k, v]) => `${k.replace('_', ' ')}: ${v}`).join(', ') || (t && t.any ? 'all' : '-');
 
-function categoryTable(module) {
+function categoryTable(module, locked) {
   const cats = S.catalog.filter((c) => c.Module === module);
-  return `<table><tr><th>Control</th><th>Setting</th><th>Enforcement</th><th>Last verification</th></tr>${cats.map((c) => {
+  return `${actionLegend([...new Set(cats.flatMap((c) => c.Actions))])}<table><tr><th>Control</th><th>Setting</th><th>Enforcement</th><th>Last verification</th></tr>${cats.map((c) => {
     const act = categoryAction(c.ID); const res = resultFor(c.ID);
-    const sel = isAdmin() ? `<select data-cat="${c.ID}">${c.Actions.map((a) => `<option value="${a}" ${a === act ? 'selected' : ''}>${actionLabel[a]}</option>`).join('')}</select>`
-      : `<b>${actionLabel[act]}</b>`;
-    return `<tr><td><b>${esc(c.Title)}</b><small>${esc(c.Mechanism)}</small>${c.Limitation ? `<small>⚠ ${esc(c.Limitation)}</small>` : ''}</td>
+    const sel = locked ? `<span class="tag plan">${FEAT_PLAN.app_control} plan</span>` : isAdmin() ? actionSelect(`data-cat="${c.ID}"`, c.Actions, act) : `<b>${actionLabel[act]}</b>${actionNote(act)}`;
+    return `<tr><td><b>${esc(c.Title)}</b><small>${esc(CONTROL_HELP[c.ID] || '')}</small><details><summary class="muted"><small>Details</small></summary><small>How it works: ${esc(c.Mechanism)}</small>${c.Limitation ? `<small>Limits: ${esc(c.Limitation)}</small>` : ''}</details></td>
       <td>${sel}</td><td>${esc(methodName[c.Method])}<br>${statusTag(c)}</td>
       <td>${res ? badge(res.status) + `<small>${esc(res.detail).slice(0, 220)}</small>` : '<span class="muted">—</span>'}</td></tr>`;
   }).join('')}</table>`;
@@ -278,7 +322,8 @@ function modulePage(module, title, sub, extra = async () => '') {
     await loadCurrent(); await loadVerify();
     return head(title, sub, isAdmin() ? '' : '<span class="lock">Read-only — run as administrator to change</span>') + `<div class="wrap">
       ${!S.current ? '<div class="note w">No policy is applied yet. Changes here start a new custom policy in enforcement mode — consider applying a template in audit mode first (Security Policies).</div>' : ''}
-      <div class="card">${categoryTable(module)}</div>${await extra()}</div>`;
+      ${module === 'application' && !hasFeat('app_control') ? planLock('app_control', 'Application Control blocks programs such as remote-access tools and unapproved installers.') : ''}
+      <div class="card">${categoryTable(module, module === 'application' && !hasFeat('app_control'))}</div>${await extra()}</div>`;
   };
 }
 async function itemList(cats, label) {
@@ -306,7 +351,7 @@ PAGES.web = modulePage('web', 'Web & Internet Control', 'Category and domain rul
   const actOf = (c) => { const r = catRules.find((x) => x.target.web_category === c); return r ? r.action : 'allow'; };
   return `<div class="card" style="margin-top:16px"><h3>Website categories</h3><table><tr><th>Category</th><th>Example sites</th><th>Setting</th></tr>
     ${all.map((c) => `<tr><td><b>${esc(c.replace(/_/g, ' '))}</b></td><td><small>${esc((tmpl.policy.web_categories[c] || []).slice(0, 6).join(', '))}…</small></td>
-    <td>${isAdmin() ? `<select data-webcat="${c}">${['allow', 'block', 'audit'].map((a) => `<option value="${a}" ${actOf(c) === a ? 'selected' : ''}>${actionLabel[a]}</option>`).join('')}</select>` : actionLabel[actOf(c)]}</td></tr>`).join('')}</table>
+    <td>${isAdmin() ? actionSelect(`data-webcat="${c}"`, ['allow', 'block', 'audit'], actOf(c)) : actionLabel[actOf(c)] + actionNote(actOf(c))}</td></tr>`).join('')}</table>
     <div class="note">Business services such as Google Meet, Google Workspace, Microsoft Teams, Zoom, Webex, SmartDCM and banking portals are not in any category list. Shared Google/Microsoft/CDN domains are never blocked.</div></div>
     ${await itemList(['web_domain', 'media_streaming', 'personal_cloud'], 'Specific websites')}
     ${isAdmin() ? `<div class="card" style="margin-top:16px"><h3>Add a website rule</h3><div class="row"><input id="dom" placeholder="example.com" style="flex:1"><select id="domact"><option value="block">Block</option><option value="allow">Allow (approved business site)</option></select><button class="p" id="adddom">Add</button></div></div>` : ''}`;
@@ -332,13 +377,13 @@ PAGES.system = async () => {
       : '<div class="card empty">Run an assessment to read the current Windows security configuration. It is read-only: ENFORIX never disables antivirus and never enables BitLocker without your approval.</div>'}</div>`;
 };
 PAGES.policies = async () => {
-  await loadCurrent(); const ts = await api('templates.list'); let hist = []; try { hist = await api('policy.history'); } catch { }
+  await loadCurrent(); const ts = await api('templates.list'); let hist = []; try { hist = (await api('policy.history')) || []; } catch { }
   const cur = S.current && S.current.policy;
   return head('Security Policies', 'Built-in templates, version history and rollback', isAdmin() && hist.length > 1 ? '<button id="rollback">Roll back to previous version</button>' : '') + `<div class="wrap">
   <div class="card"><h3>Effective policy</h3>${cur ? `<p><b>${esc(cur.name)}</b> v${esc(cur.version)} · mode <b>${esc(cur.mode)}</b> · ${cur.rules.length} rules · ${(cur.exceptions || []).length} exceptions ${S.current.next_change ? `· next scheduled change ${IST(S.current.next_change)}` : ''}</p>` : '<p class="muted">No policy applied.</p>'}</div>
   <div class="grid g2" style="margin-top:16px">${ts.map((t) => `<div class="card"><h3>${esc(t.Name)} <span class="tag">v${esc(t.Version)}</span></h3><p>${esc(t.Applicability)}</p>
     <p class="muted">${t.Rules} rules · default mode ${esc(t.Mode)}</p><details><summary class="muted">Known limitations</summary><ul class="clean">${t.Limitations.map((l) => `<li><small>${esc(l)}</small></li>`).join('')}</ul></details>
-    ${isAdmin() ? `<div class="row" style="margin-top:10px"><button data-tmpl="${t.ID}" data-mode="audit">Preview in audit mode</button><button class="p" data-tmpl="${t.ID}" data-mode="enforce">Review and enforce</button></div>` : ''}</div>`).join('')}</div>
+    ${t.Locked ? `<div class="row" style="margin-top:10px"><span class="tag plan">Available in the ${esc(t.Locked)} plan</span></div>` : isAdmin() ? `<div class="row" style="margin-top:10px"><button data-tmpl="${t.ID}" data-mode="audit">Preview in audit mode</button><button class="p" data-tmpl="${t.ID}" data-mode="enforce">Review and enforce</button></div>` : ''}</div>`).join('')}</div>
   <div class="card" style="margin-top:16px"><h3>Version history</h3><table><tr><th>#</th><th>Policy</th><th>Status</th><th>By</th><th>When</th></tr>${hist.map((h) => `<tr><td>${h.seq}</td><td>${esc(h.policy_id)} v${esc(h.version)}</td><td>${esc(h.status)}</td><td>${esc(h.actor)}</td><td>${IST(h.created_at)}</td></tr>`).join('')}</table></div></div>`;
 };
 function exceptionPage(temp) {
@@ -363,9 +408,9 @@ function exceptionPage(temp) {
 }
 PAGES.approved = exceptionPage(false);
 PAGES.temporary = exceptionPage(true);
-PAGES.importexport = async () => head('Policy Import & Export', 'Configure one PC, deploy the signed policy to others in your organisation') + `<div class="wrap"><div class="grid g2">
+PAGES.importexport = async () => head('Policy Import & Export', 'Configure one PC, deploy the signed policy to others in your organisation') + (!hasFeat('custom_templates') ? `<div class="wrap">${planLock('custom_templates', 'Saving a policy as your own template and loading it on other PCs is part of Enterprise. Built-in templates and every protection page work as usual.')}</div>` : '') + (!hasFeat('custom_templates') ? '' : `<div class="wrap"><div class="grid g2">
   <div class="card"><h3>Export</h3><p>Creates a <b>.enfxpolicy</b> file signed by this computer. It contains rules and exceptions only — never passwords, keys, activation codes or documents.</p>${isAdmin() ? '<button class="p" id="export">Export current policy</button>' : ''}</div>
-  <div class="card"><h3>Import</h3><p>Only policies exported by a licensed ENFORIX computer of <b>your own organisation</b> are accepted. You will see a full impact preview before anything changes.</p>${isAdmin() ? '<input type="file" id="impfile" accept=".enfxpolicy,.json"> <button class="p" id="import">Preview import</button>' : ''}</div></div></div>`;
+  <div class="card"><h3>Import</h3><p>Only policies exported by a licensed ENFORIX computer of <b>your own organisation</b> are accepted. You will see a full impact preview before anything changes.</p>${isAdmin() ? '<input type="file" id="impfile" accept=".enfxpolicy,.json"> <button class="p" id="import">Preview import</button>' : ''}</div></div></div>`);
 async function eventsPage(kind, title, sub) {
   const evs = await api('events.list', { kind, days: 90, limit: 500 });
   return head(title, sub, kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + `<div class="wrap"><div class="card">${evs && evs.length ? `<table><tr><th>Time</th><th>Event</th><th>Control</th><th>Outcome</th><th>Actor</th><th>Detail</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(e.type)}</b></td><td>${esc(e.control_id || '')}</td><td>${esc(e.outcome || '')}</td><td>${esc(e.actor || '')}</td><td><small class="mono">${esc(JSON.stringify(e.detail || {})).slice(0, 260)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No events in the last 90 days.</div>'}</div>
@@ -375,7 +420,8 @@ PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, con
 PAGES.auditlog = () => eventsPage('admin', 'Audit Logs', 'Every administrator action with Windows identity');
 PAGES.reports = async () => { let kinds = []; try { kinds = await api('report.kinds'); } catch (e) { }
   return head('Audit Reports', 'Signed endpoint evidence for auditors') + `<div class="wrap"><div class="card"><h3>Generate a report</h3>
-  <p>Each report runs verification and the Windows posture assessment, then saves a branded PDF, a CSV and a signed <b>.enfxevidence</b> file to <span class="mono">Documents\\ENFORIX</span>. Give the <b>Endpoint Security Assessment</b> evidence file to the ENFORIX Audit Consolidator; the other reports are focused views for your auditor.</p>
+  ${hasFeat('consolidator') ? `<p>Each report runs verification and the Windows posture assessment, then saves a branded PDF, a CSV and a signed <b>.enfxevidence</b> file to <span class="mono">Documents\\ENFORIX</span>. Give the <b>Endpoint Security Assessment</b> evidence file to the ENFORIX Audit Consolidator; the other reports are focused views for your auditor.</p>`
+    : `<p>Each report runs verification and the Windows posture assessment, then saves a branded PDF and a CSV to <span class="mono">Documents\\ENFORIX</span>.</p>${planLock('consolidator', 'The signed evidence file for the ENFORIX Audit Consolidator, which combines and checks the reports of many PCs, is part of Business.')}`}
   <label>Report type</label><select id="repkind" style="min-width:360px">${kinds.map((k) => `<option value="${esc(k.ID)}" title="${esc(k.Purpose)}">${esc(k.Title)}</option>`).join('')}</select>
   ${isAuditor() ? '<div style="margin-top:12px"><button class="p" id="genreport">Generate report</button></div>' : ''}<div id="repout"></div></div>
   <div class="card"><h3>Report types</h3><table>${kinds.map((k) => `<tr><td><b>${esc(k.Title)}</b></td><td class="muted">${esc(k.Purpose)}</td></tr>`).join('')}</table></div></div>`; };
@@ -393,10 +439,10 @@ PAGES.licence = async () => {
   const l = await api('licence.status'); const L = l.licence;
   return head('Licence Management', 'Annual ENFORIX licence for this computer') + `<div class="wrap"><div class="grid g2">
   <div class="card"><h3>Status</h3><p><b style="font-size:18px">${esc(l.state.replace(/_/g, ' ').toUpperCase())}</b> ${l.reason ? `<br><span class="muted">${esc(l.reason)}</span>` : ''}</p>
-    ${L ? `<table>${[['Organisation', L.customer_name], ['Valid from', IST(L.valid_from)], ['Valid until', IST(L.valid_until)], ['Grace period ends', IST(l.grace_ends)], ['Days remaining', l.days_remaining], ['Activation', L.offline ? 'Offline file' : 'Online'], ['Licence ID', L.licence_id], ['Next online check', L.offline ? '—' : IST(L.refresh_after)]].map(([k, v]) => `<tr><td class="muted">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : '<p class="muted">This computer is not activated. Protection features can be configured after activation.</p>'}
+    ${L ? `<table>${[['Plan', S.status.plan || '—'], ['Organisation', L.customer_name], ['Valid from', IST(L.valid_from)], ['Valid until', IST(L.valid_until)], ['Grace period ends', IST(l.grace_ends)], ['Days remaining', l.days_remaining], ['Activation', L.offline ? 'Offline file' : 'Online'], ['Licence ID', L.licence_id], ['Next online check', L.offline ? '—' : IST(L.refresh_after)]].map(([k, v]) => `<tr><td class="muted">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : '<p class="muted">This computer is not activated. Protection features can be configured after activation.</p>'}
     <div class="note">If the licence expires, ENFORIX keeps enforcing your last verified policy. Exceptions, rollback, recovery, reports and uninstall always remain available.</div></div>
   <div class="card"><h3>Activate or renew</h3>${isAdmin() ? `<label>Activation code (from the customer portal)</label><div class="row"><input id="code" placeholder="ENFX-XXXX-XXXX-XXXX-XXXX-XXXX" style="flex:1"><button class="p" id="activate">Activate online</button></div>
-    <h4>No internet on this PC?</h4><div class="row"><button id="offreq">Create offline activation request</button><button id="offren" ${L ? '' : 'disabled'}>Create offline renewal request</button></div>
+    <h4>No internet on this PC?</h4>${hasFeat('offline_activation') ? `<div class="row"><button id="offreq">Create offline activation request</button><button id="offren" ${L ? '' : 'disabled'}>Create offline renewal request</button></div>` : planLock('offline_activation', 'Offline activation and renewal by file are for PCs without internet.')}
     <label>Import licence file from the portal</label><div class="row"><input type="file" id="licfile"><button id="licimp">Import</button></div>
     <h4>Other</h4><div class="row"><button id="licref" ${L && !L.offline ? '' : 'disabled'}>Check for renewal now</button><button class="d" id="licrel" ${L ? '' : 'disabled'}>Release licence (move to another PC)</button></div>` : `<p class="muted">Only the ENFORIX administrator can activate or renew the licence.</p>${S.admin.configured ? '<button class="p" id="signin2">Sign in as ENFORIX administrator</button>' : ''}`}</div></div></div>`;
 };
@@ -451,10 +497,11 @@ async function applyPolicyEdit(mut, title) {
   catch (e) { toast(e.message, true); }
 }
 async function saveFiles(files) {
-  const saved = []; for (const [name, b64] of files) saved.push(await window.saveFile(name, b64)); return saved;
+  const saved = []; for (const [name, b64] of files) if (b64) saved.push(await window.saveFile(name, b64)); return saved;
 }
 
 function bind(page) {
+  document.querySelectorAll('select + small.ah').forEach((n) => n.previousElementSibling.addEventListener('change', (e) => { n.textContent = ACTION_HELP[e.target.value] || ''; }));
   document.querySelectorAll('select[data-cat]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => setCategory(p, s.dataset.cat, s.value), `${s.dataset.cat} → ${s.value}`));
   document.querySelectorAll('select[data-webcat]').forEach((s) => s.onchange = async () => {
     const t = await api('templates.get', { id: 'banking-recovery-agency' });
@@ -626,5 +673,5 @@ async function saveDiagnostics() {
   } catch (e) { toast('Could not save diagnostics: ' + e.message, true); }
 }
 function main() { window.onhashchange = route; route(); }
-window.ENFX = { STATUS_HELP, statusLegend, MODE_HELP, POSTURE_HELP, postureRows, DEVICE_HELP, deviceCategory, normDomain, validDomain, shrinkLogo, api, esc, IST, badge, toast, modal, S, previewAndApply, saveFiles, route, refreshStatus, start, main, fileToB64, head, showRecoveryKey, signIn, certificate };
+window.ENFX = { hasFeat, STATUS_HELP, statusLegend, MODE_HELP, POSTURE_HELP, postureRows, DEVICE_HELP, deviceCategory, normDomain, validDomain, shrinkLogo, api, esc, IST, badge, toast, modal, S, previewAndApply, saveFiles, route, refreshStatus, start, main, fileToB64, head, showRecoveryKey, signIn, certificate };
 document.addEventListener('DOMContentLoaded', start);
