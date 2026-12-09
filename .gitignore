@@ -13,3 +13,4 @@
 !cmd/enforix-consolidator/issuer_keys.pem
 packaging/msi/build/
 /enforixctl
+website/dist/
