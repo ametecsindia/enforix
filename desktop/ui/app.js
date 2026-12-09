@@ -490,8 +490,18 @@ async function certificate() {
 }
 
 // ---------------------------------------------------------------- start
+// The service may still be finishing its first start right after the installer
+// (or after boot): never wait forever and never leave the window blank.
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(what + ': no answer from the ENFORIX service after ' + (ms / 1000) + ' seconds')), ms))]);
 async function start() {
-  try { await refreshStatus(); }
+  window.__appstarted = true;
+  const boot = (t) => { const b = document.getElementById('enfxboot'); if (b) b.innerHTML = `<span class="spin"></span> ${esc(t)}`; };
+  let err = null;
+  for (let i = 0; i < 6; i++) {
+    try { await withTimeout(refreshStatus(), 15000, 'Status'); err = null; break; }
+    catch (e) { err = e; boot(`Waiting for the ENFORIX service (attempt ${i + 2} of 6)… ${e.message}`); await new Promise((ok) => setTimeout(ok, 5000)); }
+  }
+  try { if (err) throw err; }
   catch (e) {
     document.body.innerHTML = `<main style="display:grid;place-items:center"><div class="card" style="max-width:620px;text-align:center"><img src="${window.ENFX_LOGO}" style="height:120px">
       <h2 style="color:var(--navy)">ENFORIX service is not running</h2><p>${esc(e.message)}</p>
@@ -500,9 +510,10 @@ async function start() {
     $('#diagbtn').onclick = saveDiagnostics;
     return;
   }
-  const s = await api('setup.state');
+  let s = {};
+  try { s = await withTimeout(api('setup.state'), 15000, 'Setup state'); } catch (e) { toast(e.message, true); s = { completed_at: 'unknown' }; }
   const wizard = !s.completed_at && !sessionStorage.getItem('skipwiz');
-  if (wizard && isAdmin()) return window.ENFX_WIZARD(s);
+  if (wizard && isAdmin() && window.ENFX_WIZARD) return window.ENFX_WIZARD(s);
   main();
   if (wizard && S.admin.configured) { window.__afterSignIn = async () => window.ENFX_WIZARD(await api('setup.state')); signIn('Setup is not finished on this PC. Sign in to continue the setup wizard.'); }
 }
