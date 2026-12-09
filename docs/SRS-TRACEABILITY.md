@@ -27,12 +27,12 @@ passes it on a real PC (docs/windows-test/).
 | R19 | Licence Manager receives machine details only; employee/asset data stays local | pkg/agent (activation request) | none yet (code review: request struct has no asset fields) | NO |
 | R20 | ENFORIX administrator separate from Windows; others read-only; lockout; recovery key then e-mail code | pkg/agent/admin.go | TestAdminAccount | NO |
 | R21 | Uninstall only when ENFORIX admin authorises (15 min, single use) or with recovery key | pkg/agent/uninstall.go, MSI EnfxAuthUninstall | TestUninstallAllowed, TestAdminAccount | NO |
-| R22 | Installation certificate PDF, never containing password or recovery key | pkg/agent/certificate.go | none yet (code review) | NO |
+| R22 | Installation certificate PDF, never containing password or recovery key | pkg/agent/certificate.go | by construction: `report.Installation` has no password or recovery-key field (only `RecoveryKeyCreated bool`) | NO |
 | R23 | Signed updates: manifest signature, SHA-256 + size pinned, no downgrade | pkg/update | TestManifest, TestSignedUpdate | NO |
 | R24 | Central: staff sign-in with TOTP MFA | server/central | TestCentralSignInAndLicences, TestTOTP | n/a (server) |
 | R25 | Portal: verified sign-up, one org per domain, GST (CGST/SGST vs IGST), sandbox payment via signed webhook, idempotent, tenant isolation | server/portal, server/licensing/gst | TestPortalFlow, TestQuoteGST, TestComputeGST, TestGSTIN | n/a (server) |
 | R26 | Support diagnostics contain no personal data | pkg/diag, pkg/agent/diagnostics.go | TestScrubAndBundle | NO |
 | R27 | No surveillance features (screenshots, keylogging, webcam, browsing history, etc.) | absence; reviewed in SECURITY-REVIEW.md | code review only | n/a |
 
-Gaps with no automated test yet: R19, R22, MSI custom actions (only Windows can run them), WebView2 host, named-pipe
+Gaps with no automated test yet: R19, MSI custom actions (only Windows can run them), WebView2 host, named-pipe
 caller identification, Windows event log writes. These are covered by the manual Windows checklist.
