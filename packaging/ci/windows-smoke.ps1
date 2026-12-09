@@ -282,9 +282,11 @@ Check 'First run in the desktop app: sign-in, recovery key, all setup wizard ste
 }
 Check 'Recovery key saved from the app (Documents\ENFORIX)' { $k = Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\ENFORIX-recovery-key-*.txt" -ErrorAction SilentlyContinue; if (-not $k) { throw 'no recovery key file' }; "$($k[0].Name), $((Get-Content $k[0].FullName -Raw).Length) bytes" }
 Check 'Initial audit report saved from the wizard (Documents\ENFORIX)' { $r = Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\*.pdf" -ErrorAction SilentlyContinue; if (-not $r) { throw 'no report PDF' }; ($r | ForEach-Object { "$($_.Name) $($_.Length) bytes" }) -join '; ' }
-Check 'Installation certificate PDF (ProgramData + Desktop), no password or recovery key inside' {
-  $c = @(Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -Filter *.pdf -ErrorAction SilentlyContinue) + @(Get-ChildItem "$env:USERPROFILE\Desktop" -Filter '*ertificate*.pdf' -ErrorAction SilentlyContinue)
-  if (-not $c) { throw 'no certificate PDF' }
+Check 'Installation certificate PDF (ProgramData + Documents\ENFORIX), no password or recovery key inside' {
+  $pd = @(Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -Filter *.pdf -ErrorAction SilentlyContinue); $ud = @(Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\ENFORIX" -Filter '*ertificate*.pdf' -ErrorAction SilentlyContinue)
+  if (-not $pd -or -not $ud) { throw "ProgramData copies: $($pd.Count); Documents\ENFORIX copies: $($ud.Count)" }
+  if (Get-ChildItem "$env:USERPROFILE\Desktop" -Filter '*ertificate*.pdf' -ErrorAction SilentlyContinue) { throw 'a certificate was still saved on the Desktop' }
+  $c = $pd + $ud
   $key = (Get-Content (Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\ENFORIX-recovery-key-*.txt")[0].FullName | Select-String '^[A-Z0-9]{5}-').Line
   foreach ($x in $c) { $t = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($x.FullName)); if ($t.Contains($pw) -or ($key -and $t.Contains($key))) { throw "$($x.FullName) contains the password or recovery key" } }
   ($c | ForEach-Object { "$($_.FullName) $($_.Length) bytes" }) -join '; '

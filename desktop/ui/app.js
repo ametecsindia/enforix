@@ -17,10 +17,23 @@ async function api(cmd, args) {
   }
   return r.data;
 }
+// Messages with a saved file path, and all errors, stay until closed (tester feedback):
+// each path is shown on its own line, selectable, with Copy and Open folder buttons.
+const PATH_RE = /[A-Za-z]:\\[^\n:*?"<>|]*?\.(pdf|csv|enfxevidence|txt|zip|json|enfxpolicy|enfxlicence)\b/gi;
 function toast(msg, err) {
-  const t = document.createElement('div'); t.className = 'toast' + (err ? ' e' : ''); t.textContent = msg;
-  document.body.appendChild(t); setTimeout(() => t.remove(), err ? 7000 : 3500);
+  msg = String(msg); const paths = msg.match(PATH_RE) || []; const sticky = err || paths.length > 0;
+  const t = document.createElement('div'); t.className = 'toast' + (err ? ' e' : '') + (sticky ? ' sticky' : ''); t.setAttribute('role', err ? 'alert' : 'status');
+  const text = paths.length ? msg.replace(PATH_RE, '').replace(/\s+and\s*\.?\s*$|\s+and\s+(?=\.|$)/g, '').replace(/\s+\./g, '.').replace(/:\s*\.?\s*$/, ':').trim() : msg;
+  t.innerHTML = `${sticky ? '<button class="tx" title="Close" aria-label="Close">×</button>' : ''}<div>${esc(text)}</div>${paths.map((p, i) => `<span class="tp">${esc(p)}</span><div>${window.openFile && /\\Documents\\/i.test(p) ? `<button class="tb" data-op="${i}">Open folder</button>` : ''}<button class="tb" data-cp="${i}">Copy path</button></div>`).join('')}`;
+  document.querySelectorAll('.toast:not(.sticky)').forEach((o) => o.remove());
+  document.body.appendChild(t);
+  const stack = [...document.querySelectorAll('.toast')]; let y = 20; for (let k = stack.length - 1; k >= 0; k--) { stack[k].style.top = y + 'px'; y += stack[k].offsetHeight + 10; }
+  if (sticky) t.querySelector('.tx').onclick = () => t.remove(); else setTimeout(() => t.remove(), 4000);
+  t.querySelectorAll('[data-op]').forEach((b) => b.onclick = () => window.openFile(paths[+b.dataset.op]).catch((e) => alertLine(t, e.message)));
+  t.querySelectorAll('[data-cp]').forEach((b) => b.onclick = async () => { try { await navigator.clipboard.writeText(paths[+b.dataset.cp]); b.textContent = 'Copied'; } catch { const r = document.createRange(); r.selectNodeContents(t.querySelectorAll('.tp')[+b.dataset.cp]); getSelection().removeAllRanges(); getSelection().addRange(r); b.textContent = 'Selected: press Ctrl+C'; } });
+  return t;
 }
+const alertLine = (t, m) => { const d = document.createElement('div'); d.style.marginTop = '6px'; d.textContent = m; t.appendChild(d); };
 function modal(html) {
   const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = `<div class="card">${html}</div>`;
   m.addEventListener('click', (e) => { if (e.target === m || e.target.dataset.close !== undefined) m.remove(); });
@@ -146,7 +159,9 @@ async function route() {
   try { $('main').innerHTML = await fn(); bind(page); }
   catch (e) { $('main').innerHTML = head('Error', '') + `<div class="wrap"><div class="note e">${esc(e.message)}</div></div>`; }
 }
-const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>`;
+const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + recoveryBanner();
+// Shown on every page while emergency recovery is on, so nobody wonders why rules do not apply.
+const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON.</b> ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '';
 
 // ---------------------------------------------------------------- helpers
 async function loadCurrent() { try { S.current = await api('policy.current'); } catch { S.current = null; } return S.current; }

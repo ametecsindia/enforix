@@ -57,6 +57,17 @@
         await until(() => document.querySelectorAll('nav a').length > 0, 'the main window after Finish');
         await sleep(1500);
         L('certificate: ' + ([...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ') || 'no message'));
+        const ct = [...document.querySelectorAll('.toast')].find((t) => /certificate/i.test(t.textContent));
+        if (!ct) throw new Error('no installation certificate message');
+        await sleep(5000); // must still be there: messages with a saved file stay until closed
+        if (!document.body.contains(ct) || !ct.classList.contains('sticky')) throw new Error('certificate message closed by itself');
+        const paths = [...ct.querySelectorAll('.tp')].map((p) => p.textContent);
+        if (!paths.some((p) => /\\Documents\\ENFORIX\\/i.test(p))) throw new Error('certificate not saved in Documents\\ENFORIX: ' + paths.join(' ; '));
+        const op = ct.querySelector('[data-op]'); if (!op) throw new Error('no Open folder button');
+        op.click(); await sleep(2500);
+        if (ct.children.length && /only files|error|cannot/i.test(ct.lastChild.textContent)) throw new Error('Open folder failed: ' + ct.lastChild.textContent);
+        L(`certificate message stays until closed; ${paths.length} paths shown; Open folder clicked`);
+        ct.querySelector('.tx').click(); if (document.body.contains(ct)) throw new Error('close button did not close the message');
         L(`PASS: main window after setup, ${document.querySelectorAll('nav a').length} menu items, page '${text($('main')).slice(0, 80)}'`);
         return;
       }

@@ -66,6 +66,7 @@ window.enfx=function(cmd,args){return post('/api',{cmd:cmd,args:args==null?null:
 function val(r){if(r&&r.error)throw new Error(r.error);return r.value}
 window.saveFile=function(n,b){return post('/save',{name:n,b64:b}).then(val)};
 window.diagnostics=function(){return post('/diagnostics',{}).then(val)};
+window.openFile=function(p){return post('/open',{path:p}).then(val)};
 window.elevate=function(){return post('/elevate',{}).then(val)};
 window.rendered=function(n){post('/rendered',{nav:n}).catch(function(){})};
 window.enfxLog=function(kind,msg){post('/log',{kind:String(kind),msg:String(msg).slice(0,2000)}).catch(function(){})};})();`

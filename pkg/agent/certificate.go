@@ -17,7 +17,7 @@ import (
 
 // InstallationCertificate renders the certificate, keeps a copy in the data
 // folder (SYSTEM + Administrators only) and, where the platform supports it,
-// saves one on the caller's Desktop.
+// saves one in the caller's Documents\ENFORIX folder.
 func (a *Agent) InstallationCertificate(ctx context.Context, c ipc.Caller) (pdf []byte, saved []string, err error) {
 	r, err := a.BuildReport(ctx)
 	if err != nil {
@@ -72,11 +72,11 @@ func (a *Agent) InstallationCertificate(ctx context.Context, c ipc.Caller) (pdf 
 		return nil, nil, err
 	}
 	saved = append(saved, p)
-	if a.cfg.SaveToDesktop != nil && c.SID != "" && c.SID != systemSID {
-		if dp, err := a.cfg.SaveToDesktop(c.SID, name, buf.Bytes()); err == nil {
+	if a.cfg.SaveForUser != nil && c.SID != "" && c.SID != systemSID {
+		if dp, err := a.cfg.SaveForUser(c.SID, name, buf.Bytes()); err == nil {
 			saved = append(saved, dp)
 		} else {
-			a.logAdmin(c, "certificate.desktop_copy", "error", map[string]any{"error": err.Error()})
+			a.logAdmin(c, "certificate.documents_copy", "error", map[string]any{"error": err.Error()})
 		}
 	}
 	a.logAdmin(c, "certificate.generated", "ok", map[string]any{"files": saved})

@@ -28,7 +28,7 @@ Sign in from the sidebar; the session ends after 15 minutes without activity. Fi
 - **Recovery key**: shown once after the administrator is created. Print it or save it off the PC. It resets the password without internet and authorises uninstall.
 - **Organisation and PC details**: type the organisation name identically on every PC. Upload the company logo (PNG/JPG up to 512 KB); reports show it with the company name at the top and "Powered by ENFORIX" at the bottom.
 - **Policy**: choose a template, keep **Audit** mode first (records, never blocks), tick the business websites and devices, preview, then **Back up, apply and verify**. Switch to **Enforce** only after reviewing what Audit recorded.
-- **Installation Certificate**: saved to the administrator's Desktop and `C:\ProgramData\ENFORIX\certificates`. It never contains the password or recovery key.
+- **Installation Certificate**: saved to the administrator's `Documents\ENFORIX` folder and `C:\ProgramData\ENFORIX\certificates`. It never contains the password or recovery key.
 
 ## 5. Day to day
 - **Exceptions**: Approved / Temporary Exceptions pages; temporary ones expire automatically (15 minutes to 24 hours or a custom date).

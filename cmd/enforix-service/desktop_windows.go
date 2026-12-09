@@ -11,10 +11,11 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// saveToDesktop writes data to the Desktop of the Windows user with this SID
-// (the person who completed setup), honouring a redirected (e.g. OneDrive)
-// Desktop. The file is readable by that user, SYSTEM and Administrators only.
-func saveToDesktop(sid, name string, data []byte) (string, error) {
+// saveForUser writes data to Documents\ENFORIX of the Windows user with this
+// SID (the person who completed setup), honouring a redirected (e.g. OneDrive)
+// Documents folder. The file is readable by that user, SYSTEM and
+// Administrators only. (Tester feedback 2026-12-09: Documents, not Desktop.)
+func saveForUser(sid, name string, data []byte) (string, error) {
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\`+sid, registry.QUERY_VALUE)
 	if err != nil {
 		return "", err
@@ -25,17 +26,21 @@ func saveToDesktop(sid, name string, data []byte) (string, error) {
 		return "", err
 	}
 	profile, _ = registry.ExpandString(profile)
-	desk := filepath.Join(profile, "Desktop")
+	docs := filepath.Join(profile, "Documents")
 	if u, err := registry.OpenKey(registry.USERS, sid+`\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders`, registry.QUERY_VALUE); err == nil {
-		if v, _, err := u.GetStringValue("Desktop"); err == nil && v != "" {
-			desk = strings.NewReplacer("%USERPROFILE%", profile, "%userprofile%", profile).Replace(v)
+		if v, _, err := u.GetStringValue("Personal"); err == nil && v != "" { // "Personal" = Documents
+			docs = strings.NewReplacer("%USERPROFILE%", profile, "%userprofile%", profile).Replace(v)
 		}
 		u.Close()
 	}
-	if fi, err := os.Stat(desk); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(docs); err != nil || !fi.IsDir() {
 		return "", os.ErrNotExist
 	}
-	p := filepath.Join(desk, filepath.Base(name))
+	dir := filepath.Join(docs, "ENFORIX") // same folder the app saves reports to
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, filepath.Base(name))
 	if err := os.WriteFile(p, data, 0600); err != nil {
 		return "", err
 	}

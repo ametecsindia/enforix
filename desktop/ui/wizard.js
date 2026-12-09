@@ -154,7 +154,7 @@
       <li><b>.enfxevidence</b>: a digitally signed evidence package. Auditors open it in the ENFORIX Audit Consolidator to prove the report was not edited, and to combine the reports of many PCs.</li></ul><button class="p" id="wrep">Generate report</button><div id="wrepout">${W.report ? `<div class="note">Saved:<ul class="clean">${W.report.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul></div>` : ''}</div>`],
     ['Finish', async () => `<h2>Setup complete</h2><p>ENFORIX is now protecting this PC ${W.mode === 'audit' ? 'in <b>Audit mode</b>: it records what it would block but does not block anything yet.' : 'in <b>Enforce mode</b>: the template rules are active.'}</p>
       ${W.mode === 'audit' ? `<div class="note w">${MODE_HELP}</div>` : ''}
-      <p>When you click <b>Open ENFORIX</b>, an <b>installation certificate</b> (PDF) is saved on your Desktop as a record of this setup. It never contains your password or recovery key.</p>
+      <p>When you click <b>Open ENFORIX</b>, an <b>installation certificate</b> (PDF) is saved in your <b>Documents\\ENFORIX</b> folder as a record of this setup. It never contains your password or recovery key.</p>
       <table><tr><th>To do this</th><th>Go to</th></tr>
       <tr><td>See if this PC is protected</td><td>Overview</td></tr><tr><td>Block or allow a device type, website or application</td><td>Device Control, Web &amp; Internet Control, Application Control</td></tr>
       <tr><td>Switch between Audit and Enforce, or change template</td><td>Security Policies</td></tr><tr><td>Let someone use a blocked device or site for a few hours</td><td>Temporary Exceptions</td></tr>

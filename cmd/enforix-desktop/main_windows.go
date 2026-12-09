@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -179,18 +180,36 @@ func main() {
 		p, err := saveFile(x.Name, x.B64)
 		reply(w, p, err)
 	})
-	// Support bundle on the user's Desktop (works even when the service is down).
+	// Support bundle in Documents\ENFORIX (works even when the service is down).
 	mux.HandleFunc("/diagnostics", func(w http.ResponseWriter, r *http.Request) {
 		if !ok(w, r, true) {
 			return
 		}
-		dir, err := windows.KnownFolderPath(windows.FOLDERID_Desktop, 0)
-		if err != nil {
-			home, _ := os.UserHomeDir()
-			dir = filepath.Join(home, "Desktop")
-		}
+		dir := userDir()
+		os.MkdirAll(dir, 0700)
 		p := filepath.Join(dir, diag.FileName())
 		reply(w, p, os.WriteFile(p, diag.Bundle("desktop", nil), 0600))
+	})
+	// Shows a file the app saved in Explorer (only files inside Documents\ENFORIX).
+	mux.HandleFunc("/open", func(w http.ResponseWriter, r *http.Request) {
+		if !ok(w, r, true) {
+			return
+		}
+		var x struct{ Path string }
+		json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&x)
+		p := filepath.Clean(x.Path)
+		rel, err := filepath.Rel(userDir(), p)
+		if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+			reply(w, "", errors.New("only files in Documents\\ENFORIX can be opened from here"))
+			return
+		}
+		if _, err := os.Stat(p); err != nil {
+			reply(w, "", err)
+			return
+		}
+		args, _ := syscall.UTF16PtrFromString(`/select,"` + p + `"`)
+		exe, _ := syscall.UTF16PtrFromString("explorer.exe")
+		reply(w, "", windows.ShellExecute(0, nil, exe, args, nil, windows.SW_SHOWNORMAL))
 	})
 	mux.HandleFunc("/elevate", func(w http.ResponseWriter, r *http.Request) {
 		if !ok(w, r, true) {
@@ -258,13 +277,22 @@ func main() {
 	w.Run()
 }
 
+// userDir is Documents\ENFORIX of the person running the app (follows OneDrive redirection).
+func userDir() string {
+	docs, err := windows.KnownFolderPath(windows.FOLDERID_Documents, 0)
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		docs = filepath.Join(home, "Documents")
+	}
+	return filepath.Join(docs, "ENFORIX")
+}
+
 func saveFile(name, b64 string) (string, error) {
 	data, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		return "", err
 	}
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, "Documents", "ENFORIX")
+	dir := userDir()
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}

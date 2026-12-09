@@ -48,9 +48,9 @@ type Config struct {
 	HTTP           *http.Client
 	Retention      time.Duration // log retention, default 365 days
 	HardwareID     func() string // hashed firmware/Machine ID, sent only for trial anti-reset
-	// SaveToDesktop writes a file to the Windows user's Desktop, readable by
-	// that user, SYSTEM and Administrators only (installation certificate).
-	SaveToDesktop func(sid, name string, data []byte) (string, error)
+	// SaveForUser writes a file to the Windows user's Documents\ENFORIX folder, readable by
+	// that user, SYSTEM and Administrators only (Windows); nil elsewhere.
+	SaveForUser   func(sid, name string, data []byte) (string, error)
 	UpdateKeysPEM []byte                     // Ametecs update-manifest verification keys (public)
 	UpdateURL     string                     // https://updates.enforix.in/v1/stable/manifest.json
 	RunInstaller  func(msiPath string) error // starts msiexec detached (Windows)
