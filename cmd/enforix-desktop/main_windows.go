@@ -77,6 +77,10 @@ func main() {
 	}
 	host := ln.Addr().String()
 	page, scripts := ui.External(k, bridge)
+	if u, pw := os.Getenv("ENFX_DESKTOP_SELFTEST_USER"), os.Getenv("ENFX_DESKTOP_SELFTEST_PASSWORD"); u != "" && pw != "" {
+		page = ui.WithSelfTest(page, scripts, u, pw) // CI only: clicks through sign-in and the setup wizard
+		log.Printf("CI first-run self-test enabled")
+	}
 	var quit = make(chan struct{}, 1)
 	last := time.Now()
 	mux := http.NewServeMux()

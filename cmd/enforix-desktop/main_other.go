@@ -65,6 +65,9 @@ func main() {
 	if *external {
 		var scripts map[string]string
 		page, scripts = ui.External("dev", ui.HTTPBridge)
+		if u, pw := os.Getenv("ENFX_DESKTOP_SELFTEST_USER"), os.Getenv("ENFX_DESKTOP_SELFTEST_PASSWORD"); u != "" && pw != "" {
+			page = ui.WithSelfTest(page, scripts, u, pw)
+		}
 		for p, js := range scripts {
 			js := js
 			http.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {

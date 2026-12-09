@@ -245,7 +245,22 @@ Check 'Desktop app draws its menu inside WebView2 (DOM check + screenshot)' {
   if ($s.cdp -and $s.nav -lt 1 -and "$($s.main)" -notmatch 'Setup|Step') { throw "DevTools view: no menu or wizard. main='$($s.main)'" }
   "WebView2 $wv; $(($s.log -split ' \| ' | Select-String 'page rendered|page wizard' | Select-Object -First 2) -join '; '); devtools nav=$($s.nav) ($($s.navText)); main starts '$(($s.main -replace '\s+',' ').Substring(0, [math]::Min(80, "$($s.main)".Length)))'"
 }
-Check 'Installation certificate saved in ProgramData' { if (-not (Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -ErrorAction SilentlyContinue)) { 'none yet (created by the setup wizard, not by silent install)' } else { 'present' } }
+Check 'First run in the desktop app: sign-in, recovery key, all setup wizard steps, Finish' {
+  $f = & "$PSScriptRoot\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out
+  if ($f.result -notmatch 'selftest: PASS:') { throw "$($f.result). Steps: $(($f.lines | Select-Object -Last 4) -join ' | ')" }
+  if ($f.lines -match 'page jserr|CSP violation') { throw "page errors: $($f.lines -match 'jserr|CSP')" }
+  $steps = @($f.lines | Select-String 'Step \d+ of \d+').Count
+  "$steps wizard steps shown; $(($f.result -split 'selftest: ')[1])"
+}
+Check 'Recovery key saved from the app (Documents\ENFORIX)' { $k = Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\ENFORIX-recovery-key-*.txt" -ErrorAction SilentlyContinue; if (-not $k) { throw 'no recovery key file' }; "$($k[0].Name), $((Get-Content $k[0].FullName -Raw).Length) bytes" }
+Check 'Initial audit report saved from the wizard (Documents\ENFORIX)' { $r = Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\*.pdf" -ErrorAction SilentlyContinue; if (-not $r) { throw 'no report PDF' }; ($r | ForEach-Object { "$($_.Name) $($_.Length) bytes" }) -join '; ' }
+Check 'Installation certificate PDF (ProgramData + Desktop), no password or recovery key inside' {
+  $c = @(Get-ChildItem 'C:\ProgramData\ENFORIX\certificates' -Filter *.pdf -ErrorAction SilentlyContinue) + @(Get-ChildItem "$env:USERPROFILE\Desktop" -Filter '*ertificate*.pdf' -ErrorAction SilentlyContinue)
+  if (-not $c) { throw 'no certificate PDF' }
+  $key = (Get-Content (Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\ENFORIX-recovery-key-*.txt")[0].FullName | Select-String '^[A-Z0-9]{5}-').Line
+  foreach ($x in $c) { $t = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($x.FullName)); if ($t.Contains($pw) -or ($key -and $t.Contains($key))) { throw "$($x.FullName) contains the password or recovery key" } }
+  ($c | ForEach-Object { "$($_.FullName) $($_.Length) bytes" }) -join '; '
+}
 Check 'Uninstall refused without authorisation' {
   $c = Msiexec @('/x', "`"$Msi`"", '/qn', '/l*v', "`"$Out\uninstall-refused.log`"")
   if ($c -eq 0) { throw 'uninstalled without authorisation' }

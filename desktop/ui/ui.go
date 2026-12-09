@@ -5,6 +5,7 @@ package ui
 import (
 	_ "embed"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 
 	"enforix.in/enforix/assets/brand"
@@ -17,6 +18,8 @@ var (
 	appJS string
 	//go:embed wizard.js
 	wizardJS string
+	//go:embed selftest.js
+	selfTestJS string
 )
 
 // Page returns the complete HTML. bridge is host-specific JS that defines
@@ -66,3 +69,11 @@ window.diagnostics=function(){return post('/diagnostics',{}).then(val)};
 window.elevate=function(){return post('/elevate',{}).then(val)};
 window.rendered=function(n){post('/rendered',{nav:n}).catch(function(){})};
 window.enfxLog=function(kind,msg){post('/log',{kind:String(kind),msg:String(msg).slice(0,2000)}).catch(function(){})};})();`
+
+// WithSelfTest adds the CI-only first-run self-test (selftest.js) to an External
+// page. Only called when the CI sets ENFX_DESKTOP_SELFTEST_USER/_PASSWORD.
+func WithSelfTest(page string, scripts map[string]string, user, password string) string {
+	j, _ := json.Marshal(map[string]string{"user": user, "password": password})
+	scripts["/selftest.js"] = "window.ENFX_SELFTEST=" + string(j) + ";\n" + selfTestJS
+	return strings.Replace(page, "</body>", `<script src="/selftest.js"></script></body>`, 1)
+}
