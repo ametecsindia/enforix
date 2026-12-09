@@ -68,7 +68,7 @@ func (p *Portal) resetUser(r *http.Request) (id, email string, ok bool) {
 
 func resetForm(t, email, msg string) string {
 	return note(msg, true) + `<h2>Set a new password</h2><p>For <b>` + e(email) + `</b></p><form method="post" action="/reset"><input type="hidden" name="t" value="` + e(t) + `">
-<label>New password (12+ characters)</label><input name="password" type="password" required minlength="12" style="width:100%" autocomplete="new-password">
+<label>New password (at least 8 characters)</label><input name="password" type="password" required minlength="8" maxlength="128" style="width:100%" autocomplete="new-password">
 <label>Repeat it</label><input name="password2" type="password" required style="width:100%" autocomplete="new-password"><div style="margin-top:12px"><button class="p">Save password</button></div></form>`
 }
 
@@ -88,7 +88,7 @@ func (p *Portal) reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pw := r.FormValue("password")
-	if msg := pwProblem(pw, r.FormValue("password2")); msg != "" {
+	if msg := PasswordProblem(pw, r.FormValue("password2"), email); msg != "" {
 		p.bare(w, "Set password", resetForm(r.FormValue("t"), email, msg))
 		return
 	}
@@ -98,24 +98,16 @@ func (p *Portal) reset(w http.ResponseWriter, r *http.Request) {
 	p.bare(w, "Sign in", signinOK("Password saved. Sign in with your new password."))
 }
 
-func pwProblem(pw, again string) string {
-	switch {
-	case len([]rune(pw)) < 12:
-		return "Use a password of at least 12 characters."
-	case pw != again:
-		return "The two passwords are different."
-	}
-	return ""
-}
-
 // ---- account & team -------------------------------------------------------------
 
-func (p *Portal) accountPage(w http.ResponseWriter, r *http.Request, u *user) { p.accountWith(w, r, u, "") }
+func (p *Portal) accountPage(w http.ResponseWriter, r *http.Request, u *user) {
+	p.accountWith(w, r, u, "")
+}
 
 func (p *Portal) accountWith(w http.ResponseWriter, r *http.Request, u *user, msg string) {
 	b := msg + `<div class="g"><div class="card"><h2>Change your password</h2><form method="post" action="/account/password">` + csrf(u) + `
 <label>Current password</label><input name="current" type="password" required style="width:100%" autocomplete="current-password">
-<label>New password (12+ characters)</label><input name="password" type="password" required minlength="12" style="width:100%" autocomplete="new-password">
+<label>New password (at least 8 characters)</label><input name="password" type="password" required minlength="8" maxlength="128" style="width:100%" autocomplete="new-password">
 <label>Repeat new password</label><input name="password2" type="password" required style="width:100%" autocomplete="new-password"><div style="margin-top:12px"><button class="p">Change password</button></div></form></div>
 <div class="card"><h2>Add a colleague</h2><p class="muted">They get an e-mail with a link to set their own password, and then see everything in this portal for ` + e(u.Company) + `.</p><form method="post" action="/team">` + csrf(u) + `
 <label>Name</label><input name="name" required maxlength="100" style="width:100%"><label>E-mail</label><input name="email" type="email" required style="width:100%"><div style="margin-top:12px"><button class="p">Send invitation</button></div></form></div></div>
@@ -151,7 +143,7 @@ func (p *Portal) changePassword(w http.ResponseWriter, r *http.Request, u *user)
 		return
 	}
 	pw := r.FormValue("password")
-	if msg := pwProblem(pw, r.FormValue("password2")); msg != "" {
+	if msg := PasswordProblem(pw, r.FormValue("password2"), u.Email); msg != "" {
 		p.accountWith(w, r, u, note(msg, true))
 		return
 	}

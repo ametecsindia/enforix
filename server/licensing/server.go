@@ -653,6 +653,7 @@ type SubscriptionIn struct {
 	State         string          `json:"state"` // created | payment_pending | paid
 	TermStart     time.Time       `json:"term_start"`
 	Years         int             `json:"years"`
+	Months        int             `json:"months,omitempty"` // monthly plans: term in months instead of years
 	GraceDays     *int            `json:"grace_days,omitempty"`
 	Trial         bool            `json:"trial,omitempty"`
 	TrialDays     int             `json:"trial_days,omitempty"`
@@ -670,7 +671,7 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 	if in.TermStart.IsZero() {
 		in.TermStart = s.Now()
 	}
-	end := in.TermStart.AddDate(in.Years, 0, 0)
+	end := in.TermStart.AddDate(in.Years, in.Months, 0)
 	if in.Trial {
 		end = in.TermStart.AddDate(0, 0, in.TrialDays)
 	}
@@ -750,6 +751,7 @@ func (s *Server) handleSubState(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Years       int        `json:"years"`
+		Months      int        `json:"months,omitempty"` // monthly plans
 		CoTerminate *time.Time `json:"co_terminate,omitempty"`
 		Reference   string     `json:"reference"` // order / payment id
 	}
@@ -777,10 +779,12 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 				return fail(400, "bad_date", "co-termination date must be after the current end date")
 			}
 			newEnd = *in.CoTerminate
-		case in.Years >= 1 && in.Years <= 5:
+		case in.Years >= 1 && in.Years <= 5 && in.Months == 0:
 			newEnd = base.AddDate(in.Years, 0, 0)
+		case in.Years == 0 && in.Months >= 1 && in.Months <= 36:
+			newEnd = base.AddDate(0, in.Months, 0)
 		default:
-			return fail(400, "bad_years", "years must be 1-5")
+			return fail(400, "bad_years", "renew by 1-5 years or 1-36 months")
 		}
 		if in.Reference == "" {
 			return fail(400, "reference_required", "order or payment reference required")

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -46,7 +47,7 @@ func note(msg string, bad bool) string {
 	return `<div class="note">` + e(msg) + `</div>`
 }
 
-const footer = `<p class="muted" style="margin-top:30px;font-size:12px">Ametecs India Private Limited · Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India · enforix.in · ametecsindia.com</p>`
+const footer = `<p class="muted" style="margin-top:30px;font-size:12px"><a href="https://enforix.in/privacy-policy.html" target="_blank" rel="noopener">Privacy policy</a> · <a href="https://enforix.in/terms.html" target="_blank" rel="noopener">Terms and conditions</a> · <a href="https://enforix.in/refund-policy.html" target="_blank" rel="noopener">Refund and cancellation</a> · <a href="https://enforix.in/subscription-billing-policy.html" target="_blank" rel="noopener">Subscription and billing</a> · <a href="https://enforix.in/shipping-delivery-policy.html" target="_blank" rel="noopener">Delivery policy</a> · <a href="https://enforix.in/contact.html" target="_blank" rel="noopener">Contact</a><br>Ametecs India Private Limited · Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India · enforix.in · ametecsindia.com</p>`
 
 var nav = [][2]string{{"/", "Overview"}, {"/download", "Download & free trial"}, {"/buy", "Buy licences"}, {"/pcs", "PCs & licences"}, {"/invoices", "Orders & invoices"}, {"/offline", "Offline activation"}, {"/support", "Support"}, {"/account", "Account & team"}}
 
@@ -54,7 +55,7 @@ func (p *Portal) page(w http.ResponseWriter, u *user, title, body string) {
 	var b strings.Builder
 	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Customer Portal</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX</b><small>Customer Portal</small></div></div>`)
 	b.WriteString(Nav(u.Path, nav, nil, map[string]string{"/orders/": "/invoices", "/pay/": "/buy", "/subscriptions/": "/invoices"}))
-	b.WriteString(`<div class="me">` + e(u.Company) + `<br>` + e(u.Email) + `<form method="post" action="/signout">` + csrf(u) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + footer + `</main></html>`)
+	b.WriteString(`<div class="me">` + e(u.Company) + `<br>` + e(u.Email) + `<form method="post" action="/signout">` + csrf(u) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + footer + `</main>` + pwScript + `</html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write([]byte(b.String()))
 }
@@ -73,7 +74,7 @@ func AuthPage(product, title string, points []string, body, foot string) string 
 	}
 	return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ` + e(product) + `</title><style>` + CSS + `</style>
 <div class="auth"><div class="brand"><img src="` + shieldURI + `" alt="ENFORIX"><h1>` + e(product) + `</h1><p class="tl">Enforce. Protect. Comply.</p><ul>` + li + `</ul><p class="f">ENFORIX by Ametecs India Private Limited · enforix.in</p></div>
-<div class="side"><div class="card">` + body + `</div>` + foot + `</div></div></html>`
+<div class="side"><div class="card">` + body + `</div>` + foot + `</div></div>` + pwScript + `</html>`
 }
 
 // Nav marks the sidebar link for the current path.
@@ -121,24 +122,26 @@ var freeMail = map[string]bool{"gmail.com": true, "googlemail.com": true, "yahoo
 func domainOf(email string) string { return strings.ToLower(email[strings.LastIndex(email, "@")+1:]) }
 
 func signupForm(msg string, v map[string]string) string {
-	return note(msg, true) + `<h2>Create your organisation account</h2><form method="post" action="/signup">
+	return note(msg, true) + `<h2>Create your organisation account</h2><form method="post" action="/signup"><input type="hidden" name="next" value="` + e(safeNext(v["next"])) + `">
 <label>Organisation (legal name)</label><input name="company" required value="` + e(v["company"]) + `" style="width:100%">
 <label>GSTIN (optional; needed for a GST invoice with input tax credit)</label><input name="gstin" maxlength="15" value="` + e(v["gstin"]) + `" style="width:100%;text-transform:uppercase">
 <label>State (where the organisation is GST-registered or located)</label>` + StateSelect("state_code", v["state_code"], true, "") + `
 <label>Your name</label><input name="name" required value="` + e(v["name"]) + `" style="width:100%">
 <label>Work e-mail</label><input name="email" type="email" required value="` + e(v["email"]) + `" style="width:100%">
-<label>Password (12+ characters)</label><input name="password" type="password" required style="width:100%">
+<label>Password (at least 8 characters)</label><input name="password" type="password" required minlength="8" maxlength="128" style="width:100%" autocomplete="new-password">
+<label>Repeat password</label><input name="password2" type="password" required style="width:100%" autocomplete="new-password">
+<label style="font-size:13px;color:#1f2d3d"><input type="checkbox" name="agree" value="1" required> I agree to the <a href="` + TermsURL + `" target="_blank" rel="noopener">terms and conditions</a> and the <a href="` + PrivacyURL + `" target="_blank" rel="noopener">privacy policy</a>.</label>
 <p class="muted">The free trial needs a company e-mail address (not Gmail, Yahoo, Outlook and similar). One organisation per company domain.</p>
 <button class="p">Create account</button> <a href="/signin" style="margin-left:10px">I already have an account</a></form>`
 }
 
 func (p *Portal) signupPage(w http.ResponseWriter, r *http.Request) {
-	p.bare(w, "Sign up", signupForm("", nil))
+	p.bare(w, "Sign up", signupForm("", map[string]string{"next": r.FormValue("next")}))
 }
 
 func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
 	v := map[string]string{}
-	for _, k := range []string{"company", "gstin", "state_code", "name", "email"} {
+	for _, k := range []string{"company", "gstin", "state_code", "name", "email", "next"} {
 		v[k] = strings.TrimSpace(r.FormValue(k))
 	}
 	v["gstin"] = strings.ToUpper(v["gstin"])
@@ -148,8 +151,11 @@ func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
 	case err != nil || addr.Name != "":
 		p.bare(w, "Sign up", signupForm("Enter a valid e-mail address.", v))
 		return
-	case len([]rune(pw)) < 12:
-		p.bare(w, "Sign up", signupForm("Use a password of at least 12 characters.", v))
+	case PasswordProblem(pw, r.FormValue("password2"), addr.Address) != "":
+		p.bare(w, "Sign up", signupForm(PasswordProblem(pw, r.FormValue("password2"), addr.Address), v))
+		return
+	case r.FormValue("agree") != "1":
+		p.bare(w, "Sign up", signupForm("Please accept the terms and conditions and the privacy policy.", v))
 		return
 	case v["gstin"] != "" && !licensing.ValidGSTIN(v["gstin"]):
 		p.bare(w, "Sign up", signupForm("That GSTIN is not valid (format or check digit).", v))
@@ -189,18 +195,36 @@ func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.startSession(w, r, uid)
-	http.Redirect(w, r, "/verify", http.StatusSeeOther)
+	dest := "/verify"
+	if n := safeNext(r.FormValue("next")); n != "" {
+		dest += "?next=" + url.QueryEscape(n)
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
-func signinForm(msg string) string {
-	return note(msg, true) + `<h2>Sign in</h2><form method="post" action="/signin"><label>E-mail</label><input name="email" type="email" required style="width:100%" autocomplete="username">
-<label>Password</label><input name="password" type="password" required style="width:100%" autocomplete="current-password"><div style="margin-top:12px"><button class="p">Sign in</button> <a href="/signup" style="margin-left:10px">Create an account</a></div></form><p style="margin-top:12px"><a href="/forgot">Forgot your password?</a></p>`
+func signinForm(msg string) string { return signinNext(msg, "") }
+
+// safeNext keeps a post-sign-in destination only if it is a local path.
+func safeNext(n string) string {
+	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.ContainsAny(n, "\\\r\n") {
+		return ""
+	}
+	return n
+}
+
+func signinNext(msg, next string) string {
+	return note(msg, true) + `<h2>Sign in</h2><form method="post" action="/signin"><input type="hidden" name="next" value="` + e(safeNext(next)) + `"><label>E-mail</label><input name="email" type="email" required style="width:100%" autocomplete="username">
+<label>Password</label><input name="password" type="password" required minlength="8" style="width:100%" autocomplete="current-password"><div style="margin-top:12px"><button class="p">Sign in</button> <a href="/signup` + map[bool]string{true: "?next=" + url.QueryEscape(safeNext(next))}[safeNext(next) != ""] + `" style="margin-left:10px">Create an account</a></div></form><p style="margin-top:12px"><a href="/forgot">Forgot your password?</a></p>`
 }
 
 func signinOK(msg string) string { return note(msg, false) + signinForm("") }
 
 func (p *Portal) signinPage(w http.ResponseWriter, r *http.Request) {
-	p.bare(w, "Sign in", signinForm(""))
+	msg := ""
+	if strings.HasPrefix(safeNext(r.FormValue("next")), "/buy") {
+		msg = "Sign in (or create an account) to buy ENFORIX licences."
+	}
+	p.bare(w, "Sign in", note(msg, false)+signinNext("", r.FormValue("next")))
 }
 
 func (p *Portal) signin(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +252,11 @@ func (p *Portal) signin(w http.ResponseWriter, r *http.Request) {
 	}
 	p.DB.Exec(r.Context(), `UPDATE portal_users SET fails=0, locked_until=NULL WHERE id=$1`, id)
 	p.startSession(w, r, id)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	dest := safeNext(r.FormValue("next"))
+	if dest == "" {
+		dest = "/"
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 func (p *Portal) signout(w http.ResponseWriter, r *http.Request, u *user) {
@@ -255,7 +283,11 @@ func (p *Portal) verify(w http.ResponseWriter, r *http.Request, u *user) {
 			if dom := domainOf(u.Email); !freeMail[dom] {
 				p.DB.Exec(r.Context(), `UPDATE customers SET email_domain=$2 WHERE id=$1 AND email_domain IS NULL AND NOT EXISTS(SELECT 1 FROM customers WHERE email_domain=$2)`, u.CustomerID, dom)
 			}
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			dest := safeNext(r.FormValue("next"))
+			if dest == "" {
+				dest = "/"
+			}
+			http.Redirect(w, r, dest, http.StatusSeeOther)
 			return
 		}
 		if r.FormValue("action") == "check" {
@@ -529,10 +561,12 @@ func (p *Portal) offline(w http.ResponseWriter, r *http.Request, u *user) {
 
 // ---- support tickets ----------------------------------------------------------------
 
-func (p *Portal) supportPage(w http.ResponseWriter, r *http.Request, u *user) { p.supportWith(w, r, u, "") }
+func (p *Portal) supportPage(w http.ResponseWriter, r *http.Request, u *user) {
+	p.supportWith(w, r, u, "")
+}
 
 func (p *Portal) supportWith(w http.ResponseWriter, r *http.Request, u *user, msg string) {
-	rows, _ := p.DB.Query(r.Context(), `SELECT id, subject, status, updated_at FROM tickets WHERE customer_id=$1 ORDER BY updated_at DESC LIMIT 200`, u.CustomerID)
+	rows, _ := p.DB.Query(r.Context(), `SELECT id, category || ': ' || subject, status, updated_at FROM tickets WHERE customer_id=$1 ORDER BY updated_at DESC LIMIT 200`, u.CustomerID)
 	body := msg + `<div class="card"><table><tr><th>Ticket</th><th>Status</th><th>Updated</th></tr>`
 	for rows != nil && rows.Next() {
 		var id, s, st string
@@ -543,7 +577,7 @@ func (p *Portal) supportWith(w http.ResponseWriter, r *http.Request, u *user, ms
 	if rows != nil {
 		rows.Close()
 	}
-	body += `</table></div><div class="card"><h2>New ticket</h2><form method="post" action="/support" enctype="multipart/form-data">` + csrf(u) + `<label>Subject</label><input name="subject" required maxlength="200" style="width:100%"><label>How can we help? (Do not paste passwords or recovery keys.)</label><textarea name="body" required rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea>` + attachField + `<div style="margin-top:10px"><button class="p">Send</button></div></form></div>`
+	body += `</table></div><div class="card"><h2>New ticket</h2><form method="post" action="/support" enctype="multipart/form-data">` + csrf(u) + `<label>Category</label><select name="category" style="width:100%">` + catOptions + `</select><p class="muted" style="margin:4px 0 0">Billing questions and refund requests: choose Billing. Complaints (grievance officer): choose Grievance.</p><label>Subject</label><input name="subject" required maxlength="200" style="width:100%"><label>How can we help? (Do not paste passwords or recovery keys.)</label><textarea name="body" required rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea>` + attachField + `<div style="margin-top:10px"><button class="p">Send</button></div></form></div>`
 	p.page(w, u, "Support", body)
 }
 
@@ -557,9 +591,13 @@ func (p *Portal) newTicket(w http.ResponseWriter, r *http.Request, u *user) {
 		p.supportWith(w, r, u, note(err.Error(), true))
 		return
 	}
+	cat := r.FormValue("category")
+	if !ticketCats[cat] {
+		cat = "Technical"
+	}
 	id := "tkt_" + randToken(9)
 	err = pgx.BeginFunc(r.Context(), p.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), `INSERT INTO tickets(id,customer_id,subject) VALUES($1,$2,$3)`, id, u.CustomerID, subj); err != nil {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO tickets(id,customer_id,subject,category) VALUES($1,$2,$3,$4)`, id, u.CustomerID, subj, cat); err != nil {
 			return err
 		}
 		return AddMessage(r.Context(), tx, id, "customer:"+u.Email, body, a)
@@ -568,11 +606,32 @@ func (p *Portal) newTicket(w http.ResponseWriter, r *http.Request, u *user) {
 		p.supportWith(w, r, u, note(ErrText(err), true))
 		return
 	}
-	p.notifyStaff(r.Context(), "New ENFORIX support ticket: "+subj, u.Company+" ("+u.Email+") opened a support ticket:\n\n"+subj+"\n\nOpen Central to answer it: https://central.enforix.in/tickets/"+id)
+	p.notifyStaff(r.Context(), "New ENFORIX "+cat+" ticket: "+subj, u.Company+" ("+u.Email+") opened a support ticket:\n\n"+subj+"\n\nOpen Central to answer it: https://central.enforix.in/tickets/"+id)
 	http.Redirect(w, r, "/support/"+id, http.StatusSeeOther)
 }
 
-func (p *Portal) ticketPage(w http.ResponseWriter, r *http.Request, u *user) { p.ticketWith(w, r, u, "") }
+// TicketCategories: Billing and Grievance are named in the published policies.
+var TicketCategories = []string{"Technical", "Licence and activation", "Billing", "Grievance", "Other"}
+
+var ticketCats = func() map[string]bool {
+	m := map[string]bool{}
+	for _, c := range TicketCategories {
+		m[c] = true
+	}
+	return m
+}()
+
+var catOptions = func() string {
+	b := ""
+	for _, c := range TicketCategories {
+		b += `<option>` + c + `</option>`
+	}
+	return b
+}()
+
+func (p *Portal) ticketPage(w http.ResponseWriter, r *http.Request, u *user) {
+	p.ticketWith(w, r, u, "")
+}
 
 func (p *Portal) ticketWith(w http.ResponseWriter, r *http.Request, u *user, msg string) {
 	id := r.PathValue("id")
@@ -627,7 +686,8 @@ func (p *Portal) ticketFile(w http.ResponseWriter, r *http.Request, u *user) {
 }
 
 // CSS is the shared ENFORIX console style (Portal and Central).
-const CSS = `*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Segoe UI",Inter,Arial,sans-serif;color:#1f2d3d;background:#f4f7fa}
+const CSS = `.pw{position:relative;display:block}.pw input{width:100%;padding-right:42px}.eye{position:absolute;right:3px;top:50%;transform:translateY(-50%);border:0;background:none;padding:4px 8px;color:#6b7c8f;line-height:0}.eye:hover{color:#102A43}.pwhint{display:block;color:#b91c1c;min-height:0}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Segoe UI",Inter,Arial,sans-serif;color:#1f2d3d;background:#f4f7fa}
 a{color:#0f8f7c}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#102A43;color:#cfe0ee;padding:18px 14px;display:flex;flex-direction:column;overflow-y:auto}
 aside .b{display:flex;gap:10px;align-items:center;margin-bottom:24px}aside .b img{height:38px;background:#fff;border-radius:8px;padding:3px}
 aside .b b{color:#fff;font-size:17px;display:block}aside .b small{color:#24C7AD}aside a{display:block;color:#cfe0ee;text-decoration:none;padding:7px 10px;border-radius:7px}

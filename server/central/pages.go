@@ -31,7 +31,7 @@ func when(t *time.Time) string {
 // CSS is shared with the Customer Portal.
 const CSS = portal.CSS
 
-var nav = [][2]string{{"/", "Dashboard"}, {"/customers", "Customers"}, {"/licences", "Licences"}, {"/pcs", "PCs"}, {"/trials", "Free trials"}, {"/orders", "Orders & invoices"},
+var nav = [][2]string{{"/", "Dashboard"}, {"/customers", "Customers"}, {"/licences", "Licences"}, {"/pcs", "PCs"}, {"/trials", "Free trials"}, {"/orders", "Orders & invoices"}, {"/plans", "Plans & pricing"},
 	{"/tickets", "Support tickets"}, {"/offline", "Offline activation"}, {"/releases", "Releases & updates"}, {"/reports", "Reports & exports"}, {"/audit", "Audit log"},
 	{"/settings", "Settings & system"}, {"/staff", "Staff accounts"}, {"/password", "Change password"}}
 
@@ -41,7 +41,7 @@ func (c *Central) page(w http.ResponseWriter, s *sess, title, body string) {
 	b.WriteString(portal.Nav(s.Path, nav, func(p string) bool {
 		return (p == "/staff" && s.Role != Owner) || (p == "/offline" && rank[s.Role] < rank[Admin])
 	}, map[string]string{"/subscriptions/": "/customers", "/activations/": "/customers", "/portal-users/": "/customers", "/invoices/": "/orders", "/export/": "/reports"}))
-	b.WriteString(`<div class="me">` + e(s.Name) + ` · ` + e(s.Role) + `<br>` + e(s.Email) + `<form method="post" action="/logout">` + csrf(s) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + `</main></html>`)
+	b.WriteString(`<div class="me">` + e(s.Name) + ` · ` + e(s.Role) + `<br>` + e(s.Email) + `<form method="post" action="/logout">` + csrf(s) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + `</main><script src="/static/pw.js" defer></script></html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write([]byte(b.String()))
 }
@@ -59,7 +59,7 @@ func loginForm(msg string) string {
 		m = `<div class="note e">` + e(msg) + `</div>`
 	}
 	return m + `<form method="post" action="/login"><label>E-mail</label><input name="email" type="email" required style="width:100%" autocomplete="username">
-<label>Password</label><input name="password" type="password" required style="width:100%" autocomplete="current-password"><div style="margin-top:14px"><button class="p">Continue</button></div></form>`
+<label>Password</label><input name="password" type="password" required minlength="8" style="width:100%" autocomplete="current-password"><div style="margin-top:14px"><button class="p">Continue</button></div></form>`
 }
 
 func mfaForm(s *sess, msg string) string {
@@ -82,7 +82,7 @@ func passwordForm(s *sess, msg string) string {
 		m = `<div class="note">Choose your own password before continuing.</div>`
 	}
 	return m + `<div class="card" style="max-width:460px"><form method="post">` + csrf(s) + `<label>Current password</label><input name="old" type="password" required style="width:100%">
-<label>New password (12+ characters)</label><input name="new1" type="password" required style="width:100%"><label>Repeat new password</label><input name="new2" type="password" required style="width:100%"><div style="margin-top:12px"><button class="p">Change password</button></div></form></div>`
+<label>New password (at least 8 characters, with three of: capitals, small letters, numbers, symbols)</label><input name="new1" type="password" required minlength="8" maxlength="128" style="width:100%" autocomplete="new-password"><label>Repeat new password</label><input name="new2" type="password" required style="width:100%" autocomplete="new-password"><div style="margin-top:12px"><button class="p">Change password</button></div></form></div>`
 }
 
 // ---- pages ------------------------------------------------------------------

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -93,9 +94,9 @@ func TestCentralAdminPages(t *testing.T) {
 		return b
 	}
 	// every page opens
-	for path, want := range map[string]string{"/": "Orders awaiting payment", "/licences": "Licences", "/pcs": "PCs", "/trials": "Free trials", "/orders": "no online payment gateway",
+	for path, want := range map[string]string{"/": "Orders awaiting payment", "/licences": "Licences", "/pcs": "PCs", "/trials": "Free trials", "/orders": "Razorpay",
 		"/tickets": "Support tickets", "/offline": "Release receipt", "/releases": "No update is published", "/reports": "Total invoiced (incl. GST)", "/audit": "Audit log",
-		"/settings": "Prices", "/staff": "Add staff member"} {
+		"/settings": "GST", "/staff": "Add staff member"} {
 		must(path, nil, want)
 	}
 
@@ -103,7 +104,7 @@ func TestCentralAdminPages(t *testing.T) {
 	must("/customers", url.Values{"name": {"=HYPERLINK(\"x\") Bank Ltd"}, "state_code": {"36"}, "email": {"it@bank.example"}}, "Customer")
 	var cid string
 	db.QueryRow(ctx, `SELECT id FROM customers`).Scan(&cid)
-	must("/customers/"+cid+"/orders", url.Values{"seats": {"10"}, "years": {"1"}, "unit": {"1000"}}, "created. Record the payment")
+	must("/customers/"+cid+"/orders", url.Values{"plan": {"business"}, "term": {"1y"}, "seats": {"10"}, "unit": {"1000"}}, "created. Record the payment")
 	var oid string
 	var total int64
 	db.QueryRow(ctx, `SELECT id, total_paise FROM orders`).Scan(&oid, &total)
@@ -140,7 +141,7 @@ func TestCentralAdminPages(t *testing.T) {
 	must("/orders", nil, `class="tag ok">paid`)
 
 	// a second order is cancelled
-	must("/customers/"+cid+"/orders", url.Values{"seats": {"1"}, "years": {"1"}}, "created")
+	must("/customers/"+cid+"/orders", url.Values{"plan": {"starter"}, "term": {"1y"}, "seats": {"1"}}, "created")
 	var oid2 string
 	db.QueryRow(ctx, `SELECT id FROM orders WHERE state='created'`).Scan(&oid2)
 	must("/orders/"+oid2+"/cancel", url.Values{}, "Order cancelled")
@@ -195,8 +196,28 @@ func TestCentralAdminPages(t *testing.T) {
 	must("/audit?q=order.payment_recorded", nil, oid)
 
 	// pricing validation and save
-	must("/settings/pricing", url.Values{"price": {"0"}, "gst": {"18"}, "supplier_state": {"36"}}, "between ₹1")
-	must("/settings/pricing", url.Values{"price": {"1200"}, "gst": {"18"}, "supplier_state": {"36"}}, "Prices saved")
+	must("/settings/pricing", url.Values{"gst": {"40"}, "supplier_state": {"36"}}, "between 0 and 28")
+	must("/settings/pricing", url.Values{"gst": {"18"}, "supplier_state": {"36"}}, "GST settings saved")
+	// plans editor: validation, save, shown in the portal price list
+	pf := url.Values{}
+	for i, x := range portal.DefaultPlans {
+		n := fmt.Sprint(i)
+		pf.Set("id"+n, x.ID)
+		pf.Set("name"+n, x.Name)
+		pf.Set("monthly"+n, "149")
+		pf.Set("yearly"+n, "1499")
+		pf.Set("min"+n, "1")
+		pf.Set("max"+n, "100")
+		pf.Set("features"+n, "A\nB")
+	}
+	pf.Set("max0", "0")
+	must("/plans", pf, "PC limits")
+	pf.Set("max0", "25")
+	pf.Set("yearly1", "2222")
+	must("/plans", pf, "Plans saved")
+	if pl := p.Plans(ctx); pl[1].Yearly != 222200 || len(pl[1].Features) != 2 {
+		t.Fatal("plans not saved", pl[1])
+	}
 
 	// a manifest signed with any key other than the production update key is flagged
 	env, _ := sign.SignJSON(sign.TypeUpdateManifest, update.Manifest{Product: "enforix", Version: "9.9.9", File: "x.msi", SHA256: strings.Repeat("0", 64), Size: 1}, priv, false)

@@ -33,7 +33,7 @@ const (
 	sessionIdle = 30 * time.Minute
 	sessionMax  = 12 * time.Hour
 	cookieName  = "enfx_central"
-	minPassword = 12
+	minPassword = portal.MinPassword
 )
 
 type Role string
@@ -215,6 +215,7 @@ func (c *Central) auditAs(ctx context.Context, actor, action, entity, id string,
 
 func (c *Central) Handler() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /static/pw.js", portal.ServePasswordJS)
 	m.HandleFunc("GET /login", c.loginPage)
 	m.HandleFunc("POST /login", c.login)
 	m.HandleFunc("GET /mfa", c.mfaPage)
@@ -246,7 +247,7 @@ func (c *Central) Handler() http.Handler {
 
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
@@ -351,10 +352,8 @@ func (c *Central) password(w http.ResponseWriter, r *http.Request, s *sess) {
 		switch {
 		case !passwd.Check(hash, r.FormValue("old")):
 			msg = "Current password is incorrect."
-		case n1 != n2:
-			msg = "The new passwords do not match."
-		case len([]rune(n1)) < minPassword:
-			msg = fmt.Sprintf("Use at least %d characters.", minPassword)
+		case portal.PasswordProblem(n1, n2, s.Email) != "":
+			msg = portal.PasswordProblem(n1, n2, s.Email)
 		case weakPassword(n1, s.Email):
 			msg = "Use a mix of at least three of: capital letters, small letters, numbers and symbols, and do not include your e-mail name."
 		case passwd.Check(hash, n1):

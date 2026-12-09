@@ -46,6 +46,9 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("POST /orders/{id}/pay", c.guard(Admin, c.recordPayment))
 	m.HandleFunc("POST /orders/{id}/cancel", c.guard(Admin, c.cancelOrder))
 	m.HandleFunc("POST /orders/{id}/refund", c.guard(Admin, c.refundOrder))
+	m.HandleFunc("POST /autopay/{id}/cancel", c.guard(Admin, c.cancelAutopay))
+	m.HandleFunc("GET /plans", c.guard(Support, c.plansPage))
+	m.HandleFunc("POST /plans", c.guard(Admin, c.savePlans))
 	m.HandleFunc("GET /credit-notes/{id}/pdf", c.guard(Support, c.creditNotePDF))
 	m.HandleFunc("GET /invoices/{id}/pdf", c.guard(Support, c.invoicePDF))
 	m.HandleFunc("GET /tickets", c.guard(Support, c.tickets))
@@ -233,10 +236,14 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 	if c.Portal != nil {
 		b += `<div class="card"><h2>Orders</h2>` + c.orderTable(ctx, s, "WHERE o.customer_id=$1", id, id) + `</div>`
 		if admin {
-			pr := c.pricing(ctx)
+			po := ""
+			for _, x := range c.Portal.Plans(ctx) {
+				po += `<option value="` + e(x.ID) + `">` + e(x.Name) + ` (₹` + portal.Rupees(x.Monthly) + `/month, ₹` + portal.Rupees(x.Yearly) + `/year per PC)</option>`
+			}
 			b += `<div class="card"><h2>New order (offline sale)</h2><p class="muted">Creates an unpaid order with GST worked out from this customer's state code. Record the payment on the order when the money arrives: that creates the licences and a numbered GST invoice.</p><form method="post" action="/customers/` + e(id) + `/orders">` + csrf(s) + `<div class="row">
-<label>PCs <input name="seats" type="number" min="1" max="100000" value="10" required></label><label>Years <select name="years"><option>1</option><option>2</option><option>3</option></select></label>
-<label>Price per PC per year, ₹ (list ₹` + portal.Rupees(pr.Unit) + `) <input name="unit" type="number" min="0" step="0.01" placeholder="list price"></label><button class="p">Create order</button></div></form></div>`
+<label>Plan <select name="plan">` + po + `</select></label><label>Term <select name="term"><option value="1y">1 year</option><option value="2y">2 years</option><option value="3y">3 years</option><option value="monthly">1 month</option></select></label>
+<label>PCs <input name="seats" type="number" min="1" max="100000" value="10" required style="width:90px"></label>
+<label>Negotiated price per PC per year (or month), ₹ <input name="unit" type="number" min="0" step="0.01" placeholder="plan price" style="width:120px"></label><button class="p">Create order</button></div></form></div>`
 		}
 	}
 	if c.Portal != nil {
@@ -438,7 +445,7 @@ func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo st
 			inv += `<br><small>credit note <a href="/credit-notes/` + e(cnID) + `/pdf">` + e(cnNo) + `</a></small>`
 		}
 		if admin && st == "paid" && invID != "" {
-			act = `<details><summary>Refund (credit note)</summary><form method="post" action="/orders/` + e(id) + `/refund">` + csrf(s) + back(backTo) + `<label>Reason (printed on the credit note)</label><input name="reason" required minlength="5" maxlength="300" style="width:100%"><label>Refund bank / UTR reference (optional)</label><input name="refund_ref" maxlength="100" style="width:100%">
+			act = `<details><summary>Refund (credit note)</summary><p class="muted">Policy: full refund within 7 days of the first purchase only (no pro-rata). Razorpay payments are refunded to the customer automatically.</p><form method="post" action="/orders/` + e(id) + `/refund">` + csrf(s) + back(backTo) + `<label>Reason (printed on the credit note)</label><input name="reason" required minlength="5" maxlength="300" style="width:100%"><label>Refund bank / UTR reference (optional)</label><input name="refund_ref" maxlength="100" style="width:100%">
 <label><input type="checkbox" name="confirm" value="1" required> Refund the full amount and revoke this order's licences (PCs lose them at their next check-in)</label><button class="d" style="margin-top:6px">Issue credit note</button></form></details>`
 		}
 		if admin && (st == "created" || st == "failed") {
@@ -476,7 +483,7 @@ func (c *Central) ordersWith(w http.ResponseWriter, r *http.Request, s *sess, ms
 	b := msg + c.sumBar(r.Context(), st, `SELECT state, count(*) FROM orders GROUP BY 1`,
 		sumItem{"warn", "created", "Awaiting payment", "/orders?state=created"}, sumItem{"ok", "paid", "Paid", "/orders?state=paid"}, sumItem{"bad", "failed", "Failed", "/orders?state=failed"},
 		sumItem{"info", "cancelled", "Cancelled", "/orders?state=cancelled"}, sumItem{"bad", "refunded", "Refunded", "/orders?state=refunded"}) + `<div class="card filters"><form class="row" method="get"><select name="state">` + opts + `</select><button>Filter</button> <a href="/export/orders">Orders CSV</a> · <a href="/export/invoices">Invoices CSV</a> · <a href="/export/credit_notes">Credit notes CSV</a></form>
-<p class="muted">There is no online payment gateway. When a customer pays by bank transfer, UPI or cheque, record the payment on their order: that creates their licences and a numbered GST invoice. Create orders for offline sales from the customer's page.</p></div>`
+<p class="muted">Portal orders are paid online through Razorpay (when configured) and become paid automatically. For bank transfers, UPI outside Razorpay or cheques, record the payment on the order: that creates the licences and a numbered GST invoice. Create orders for offline sales from the customer's page.</p></div>` + c.razorpayCard(r.Context(), s)
 	if c.Sandbox {
 		b += `<div class="note e">Sandbox payments are switched ON on this server (ENFX_PAYMENT_SANDBOX=1): customers can get licences without paying. Switch it off on production.</div>`
 	}
@@ -563,9 +570,9 @@ func (c *Central) createOrder(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 		unit = int64(f*100 + 0.5)
 	}
-	oid, err := c.Portal.CreateOrder(r.Context(), id, atoi(r.FormValue("seats")), atoi(r.FormValue("years")), unit)
+	oid, err := c.Portal.CreateOrder(r.Context(), id, r.FormValue("plan"), r.FormValue("term"), atoi(r.FormValue("seats")), unit)
 	if err == nil {
-		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": id, "seats": r.FormValue("seats"), "years": r.FormValue("years"), "unit_paise": unit})
+		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": id, "plan": r.FormValue("plan"), "term": r.FormValue("term"), "seats": r.FormValue("seats"), "unit_paise": unit})
 	}
 	c.toCustomer(w, r, s, err, "Order "+oid+" created. Record the payment on it when the money arrives.")
 }
@@ -588,7 +595,7 @@ func (c *Central) invoicePDF(w http.ResponseWriter, r *http.Request, s *sess) {
 // ---- support tickets -----------------------------------------------------------------
 
 func (c *Central) ticketTable(ctx context.Context, where, arg string) string {
-	rows, err := c.DB.Query(ctx, `SELECT t.id, t.subject, t.status, coalesce(t.assigned_to,''), c.id, c.name, t.updated_at
+	rows, err := c.DB.Query(ctx, `SELECT t.id, t.category || ': ' || t.subject, t.status, coalesce(t.assigned_to,''), c.id, c.name, t.updated_at
 		FROM tickets t JOIN customers c ON c.id=t.customer_id `+where+` ORDER BY (t.status='open') DESC, t.updated_at DESC LIMIT 300`, arg)
 	if err != nil {
 		return `<div class="note e">` + e(portal.ErrText(err)) + `</div>`
@@ -852,7 +859,7 @@ var exports = map[string]exportDef{
 		(n.snapshot->>'taxable_paise')::bigint/100.0 AS taxable_inr, (n.snapshot->>'cgst_paise')::bigint/100.0 AS cgst_inr, (n.snapshot->>'sgst_paise')::bigint/100.0 AS sgst_inr,
 		(n.snapshot->>'igst_paise')::bigint/100.0 AS igst_inr, (n.snapshot->>'total_paise')::bigint/100.0 AS total_inr, n.snapshot->>'reason' AS reason, n.snapshot->>'refund_ref' AS refund_ref, n.issued_by, n.sandbox, n.order_id
 		FROM credit_notes n JOIN customers c ON c.id=n.customer_id`, "n.issued_at", "c.id", "n.issued_at"},
-	"tickets": {"Support tickets", `SELECT t.id, c.name AS customer, t.subject, t.status, t.assigned_to, t.created_at, t.updated_at FROM tickets t JOIN customers c ON c.id=t.customer_id`, "t.created_at", "c.id", "t.created_at"},
+	"tickets": {"Support tickets", `SELECT t.id, c.name AS customer, t.category, t.subject, t.status, t.assigned_to, t.created_at, t.updated_at FROM tickets t JOIN customers c ON c.id=t.customer_id`, "t.created_at", "c.id", "t.created_at"},
 	"audit":   {"Audit log", `SELECT id, ts, actor, action, entity, entity_id, detail FROM audit_log`, "ts", "entity_id", "id"},
 }
 
@@ -1114,25 +1121,22 @@ func warn(n int) string {
 // ---- settings: pricing ---------------------------------------------------------------
 
 func (c *Central) savePricing(w http.ResponseWriter, r *http.Request, s *sess) {
-	rupees, err1 := strconv.ParseFloat(strings.TrimSpace(r.FormValue("price")), 64)
 	gst, err2 := strconv.ParseFloat(strings.TrimSpace(r.FormValue("gst")), 64)
 	st := strings.TrimSpace(r.FormValue("supplier_state"))
 	var err error
 	switch {
-	case err1 != nil || rupees < 1 || rupees > 1e6:
-		err = fmt.Errorf("price per PC must be between ₹1 and ₹10,00,000")
 	case err2 != nil || gst < 0 || gst > 28:
 		err = fmt.Errorf("GST must be between 0 and 28 percent")
 	case licensing.StateName(st) == "":
 		err = fmt.Errorf("choose the Ametecs state (Telangana is 36)")
 	default:
-		p := priceCfg{int64(rupees*100 + 0.5), int64(gst*100 + 0.5), st}
+		p := priceCfg{c.pricing(r.Context()).Unit, int64(gst*100 + 0.5), st}
 		_, err = c.DB.Exec(r.Context(), `INSERT INTO settings(key,value,updated_at) VALUES('pricing',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1, updated_at=now()`, p)
 		if err == nil {
 			c.auditAs(r.Context(), s.Email, "settings.pricing", "settings", "pricing", p)
 		}
 	}
-	c.settingsDone(w, r, s, err, "Prices saved. New orders use them; existing orders and invoices keep their amounts.")
+	c.settingsDone(w, r, s, err, "GST settings saved. New orders use them; existing orders and invoices keep their amounts.")
 }
 
 func (c *Central) settingsExtras(ctx context.Context, s *sess) string {
@@ -1141,11 +1145,10 @@ func (c *Central) settingsExtras(ctx context.Context, s *sess) string {
 		dis = " disabled"
 	}
 	p := c.pricing(ctx)
-	b := `<div class="g"><div class="card"><h2>Prices (portal and staff orders)</h2><form method="post" action="/settings/pricing">` + csrf(s) + `
-<label>Price per PC per year (₹, before GST)</label><input name="price" type="number" step="0.01" min="1" value="` + fmt.Sprintf("%.2f", float64(p.Unit)/100) + `" style="width:100%"` + dis + `>
+	b := `<div class="g"><div class="card"><h2>GST</h2><p class="muted">Plan prices are under <a href="/plans">Plans &amp; pricing</a>.</p><form method="post" action="/settings/pricing">` + csrf(s) + `
 <label>GST rate (%)</label><input name="gst" type="number" step="0.01" min="0" max="28" value="` + fmt.Sprintf("%g", float64(p.GSTbp)/100) + `" style="width:100%"` + dis + `>
 <label>Ametecs state (CGST+SGST when the buyer is in the same state)</label>` + portal.StateSelect("supplier_state", p.Supplier, true, dis) + `
-<div style="margin-top:12px"><button class="p"` + dis + `>Save prices</button></div></form></div>`
+<div style="margin-top:12px"><button class="p"` + dis + `>Save GST settings</button></div></form></div>`
 	// system health
 	var dbNow time.Time
 	dbErr := c.DB.QueryRow(ctx, `SELECT now()`).Scan(&dbNow)
@@ -1166,6 +1169,7 @@ func (c *Central) settingsExtras(ctx context.Context, s *sess) string {
 <tr><td>Database</td><td>` + yes(dbErr == nil, "connected, PostgreSQL "+dbVer, "error") + `</td></tr>
 <tr><td>Outgoing e-mail</td><td>` + yes(smtpOK, "configured", "not configured") + `</td></tr>
 <tr><td>Customer Portal</td><td>` + yes(c.Portal != nil, "enabled", "not enabled") + `</td></tr>
+<tr><td>Razorpay payments</td><td>` + rzpState(c.Portal) + `</td></tr>
 <tr><td>Supplier GSTIN on invoices</td><td>` + yes(gstin, "set", "not set (ENFX_SUPPLIER_GSTIN)") + `</td></tr>
 <tr><td>Sandbox payments</td><td>` + yes(!c.Sandbox, "off", "ON: switch off on production") + `</td></tr>
 <tr><td>Portal download MSI</td><td>` + yes(msiErr == nil, "present", "missing") + `</td></tr>

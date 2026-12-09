@@ -109,6 +109,26 @@ func (p *Portal) SendReminders(ctx context.Context) (int, error) {
 			body:    fmt.Sprintf("The ENFORIX free trial of %s ends on %s for %d PC(s).\n\nBuy licences in the Customer Portal to keep them protected: %s/buy\n", name, end.In(ist).Format("02 Jan 2006 15:04")+" IST", n, PublicURL)})
 	}
 	rows.Close()
+	// pre-debit notice (RBI e-mandate rules): 24 hours before each automatic renewal charge
+	rows, err = p.DB.Query(ctx, `SELECT r.id, r.customer_id, c.name, r.plan, r.cycle, r.seats, r.unit_paise, r.charge_at FROM rzp_subscriptions r JOIN customers c ON c.id=r.customer_id
+		WHERE r.status='active' AND r.charge_at BETWEEN $1::timestamptz AND $1::timestamptz + interval '26 hours'`, now)
+	if err != nil {
+		return 0, err
+	}
+	gst := p.pricing(ctx).GSTbp
+	for rows.Next() {
+		var id, cid, name, plan, cyc string
+		var seats int
+		var unit int64
+		var at time.Time
+		rows.Scan(&id, &cid, &name, &plan, &cyc, &seats, &unit, &at)
+		amt := unitWithGST(unit, gst) * int64(seats)
+		list = append(list, due{key: "predebit:" + id + ":" + at.UTC().Format(time.RFC3339), cid: cid,
+			subject: "ENFORIX renewal: ₹" + rupees(amt) + " will be charged on " + at.In(ist).Format("02 Jan 2006"),
+			body: fmt.Sprintf("This is advance notice of the automatic renewal of %s's ENFORIX %s plan (%d PCs, %s billing).\n\nAmount: Rs. %s including GST\nCharge date: %s IST\nRazorpay subscription: %s\n\nTo stop it, cancel the automatic renewal under Orders & invoices in the Customer Portal before that time: %s/invoices\n",
+				name, planName(plan), seats, cyc, rupees(amt), at.In(ist).Format("02 Jan 2006 15:04"), id, PublicURL)})
+	}
+	rows.Close()
 	sent := 0
 	for _, d := range list {
 		tag, err := p.DB.Exec(ctx, `INSERT INTO reminders_sent(key) VALUES($1) ON CONFLICT DO NOTHING`, d.key)

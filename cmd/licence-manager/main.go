@@ -114,6 +114,12 @@ func main() {
 		}
 		p = &portal.Portal{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: !dev, DevShowCodes: dev,
 			MSIPath: os.Getenv("ENFX_PORTAL_MSI"), WebhookSecret: whs, SandboxPayments: os.Getenv("ENFX_PAYMENT_SANDBOX") == "1", SupplierGSTIN: os.Getenv("ENFX_SUPPLIER_GSTIN")}
+		if f := os.Getenv("ENFX_RAZORPAY_FILE"); f != "" {
+			z, err := portal.LoadRazorpay(f)
+			must(err, "razorpay keys")
+			p.RZP = z
+			log.Info("Razorpay payments enabled", "mode", z.Mode(), "key_id", z.KeyID)
+		}
 		go p.RunReminders(ctx)
 		ps := &http.Server{Addr: pa, Handler: p.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute}
 		go func() {

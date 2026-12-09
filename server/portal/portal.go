@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"time"
 
@@ -32,11 +33,12 @@ type Portal struct {
 	API             http.Handler
 	AdminToken      string
 	Secure          bool
-	MSIPath         string // current ENFORIX MSI served in downloads
-	WebhookSecret   []byte // payment gateway webhook HMAC key
-	SupplierGSTIN   string // Ametecs GSTIN printed on invoices (empty = not configured)
-	DevShowCodes    bool   // show e-mail verification codes on screen (local testing only)
-	SandboxPayments bool   // enable the test checkout (no real money); never on a public production server
+	MSIPath         string    // current ENFORIX MSI served in downloads
+	WebhookSecret   []byte    // payment gateway webhook HMAC key
+	SupplierGSTIN   string    // Ametecs GSTIN printed on invoices (empty = not configured)
+	DevShowCodes    bool      // show e-mail verification codes on screen (local testing only)
+	SandboxPayments bool      // enable the test checkout (no real money); never on a public production server
+	RZP             *Razorpay // nil = Razorpay not configured (manual payments only)
 	Now             func() time.Time
 }
 
@@ -140,6 +142,31 @@ CREATE TABLE IF NOT EXISTS credit_notes (
   snapshot    jsonb NOT NULL,
   issued_by   text NOT NULL
 );
+-- subscription plans and Razorpay
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS plan text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cycle text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS term_months int NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS gateway_ref text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_ref text;
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_years_check;
+ALTER TABLE orders ADD CONSTRAINT orders_years_check CHECK (years BETWEEN 0 AND 3);
+CREATE TABLE IF NOT EXISTS rzp_subscriptions (
+  id             text PRIMARY KEY,
+  customer_id    text NOT NULL REFERENCES customers(id),
+  order_id       text NOT NULL REFERENCES orders(id),
+  plan           text NOT NULL,
+  cycle          text NOT NULL,
+  seats          int NOT NULL,
+  unit_paise     bigint NOT NULL,
+  licence_sub_id text,
+  status         text NOT NULL,
+  short_url      text,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE rzp_subscriptions ADD COLUMN IF NOT EXISTS charge_at timestamptz;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category text NOT NULL DEFAULT 'Technical';
+CREATE TABLE IF NOT EXISTS rzp_events (id text PRIMARY KEY, event text NOT NULL, received_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS reminders_sent (key text PRIMARY KEY, sent_at timestamptz NOT NULL DEFAULT now());`
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
@@ -207,7 +234,11 @@ func (p *Portal) guard(h func(http.ResponseWriter, *http.Request, *user)) http.H
 	return func(w http.ResponseWriter, r *http.Request) {
 		u := p.session(r)
 		if u == nil {
-			http.Redirect(w, r, "/signin", http.StatusSeeOther)
+			dest := "/signin"
+			if r.Method == http.MethodGet && r.URL.Path != "/" {
+				dest += "?next=" + url.QueryEscape(r.URL.RequestURI())
+			}
+			http.Redirect(w, r, dest, http.StatusSeeOther)
 			return
 		}
 		if !u.Verified && r.URL.Path != "/verify" {
@@ -257,6 +288,7 @@ func (p *Portal) api(ctx context.Context, actor, method, path string, body any) 
 
 func (p *Portal) Handler() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /static/pw.js", ServePasswordJS)
 	m.HandleFunc("GET /signup", p.signupPage)
 	m.HandleFunc("POST /signup", p.signup)
 	m.HandleFunc("GET /signin", p.signinPage)
@@ -279,6 +311,10 @@ func (p *Portal) Handler() http.Handler {
 	m.HandleFunc("GET /pay/{id}", p.guard(p.payPage))
 	m.HandleFunc("POST /pay/{id}/sandbox", p.guard(p.sandboxPay))
 	m.HandleFunc("POST /webhooks/payment", p.webhook)
+	m.HandleFunc("POST /webhooks/razorpay", p.rzpWebhook)
+	m.HandleFunc("POST /pay/{id}/razorpay", p.guard(p.payRazorpay))
+	m.HandleFunc("GET /pay/{id}/return", p.guard(p.payReturn))
+	m.HandleFunc("POST /autopay/{id}/cancel", p.guard(p.cancelAutopay))
 	m.HandleFunc("GET /orders/{id}", p.guard(p.orderPage))
 	m.HandleFunc("POST /subscriptions/{id}/code", p.guard(p.newCode))
 	m.HandleFunc("GET /invoices", p.guard(p.invoicesPage))
@@ -299,7 +335,7 @@ func (p *Portal) Handler() http.Handler {
 
 func headers(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Cache-Control", "no-store")

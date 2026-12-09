@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -104,7 +106,7 @@ func TestPortalFlow(t *testing.T) {
 	}
 	signup := func(company, email, state string) func(string, url.Values) (int, string) {
 		do := client()
-		_, b := do("/signup", url.Values{"company": {company}, "state_code": {state}, "name": {"Tester"}, "email": {email}, "password": {"correct-horse-battery"}})
+		_, b := do("/signup", url.Values{"company": {company}, "state_code": {state}, "name": {"Tester"}, "email": {email}, "password": {"correct-horse-battery"}, "password2": {"correct-horse-battery"}, "agree": {"1"}})
 		if !strings.Contains(b, "Verify your e-mail") {
 			t.Fatalf("signup did not lead to verification: %.300s", b)
 		}
@@ -121,7 +123,7 @@ func TestPortalFlow(t *testing.T) {
 
 	// an unverified sign-up must not claim the domain
 	squat := client()
-	squat("/signup", url.Values{"company": {"Squatter"}, "state_code": {"36"}, "name": {"S"}, "email": {"x@alpha.example"}, "password": {"correct-horse-battery"}})
+	squat("/signup", url.Values{"company": {"Squatter"}, "state_code": {"36"}, "name": {"S"}, "email": {"x@alpha.example"}, "password": {"correct-horse-battery"}, "password2": {"correct-horse-battery"}, "agree": {"1"}})
 	squat("/verify", url.Values{"action": {"send"}})
 	for i := 0; i < 5; i++ {
 		squat("/verify", url.Values{"action": {"check"}, "code": {"111111"}})
@@ -136,16 +138,16 @@ func TestPortalFlow(t *testing.T) {
 		t.Fatal("state dropdown missing")
 	}
 	for st, want := range map[string]string{"TG": "Choose your state from the list", "28": "Choose your state from the list"} {
-		if _, b := client()("/signup", url.Values{"company": {"Beta Ltd"}, "state_code": {st}, "name": {"X"}, "email": {"it@beta.example"}, "password": {"correct-horse-battery"}}); !strings.Contains(b, want) || strings.Contains(b, "constraint") {
+		if _, b := client()("/signup", url.Values{"company": {"Beta Ltd"}, "state_code": {st}, "name": {"X"}, "email": {"it@beta.example"}, "password": {"correct-horse-battery"}, "password2": {"correct-horse-battery"}, "agree": {"1"}}); !strings.Contains(b, want) || strings.Contains(b, "constraint") {
 			t.Fatalf("state %s: %q not shown", st, want)
 		}
 	}
-	if _, b := client()("/signup", url.Values{"company": {"Beta Ltd"}, "gstin": {"29AAGCB7383J1Z4"}, "state_code": {"36"}, "name": {"X"}, "email": {"it@beta.example"}, "password": {"correct-horse-battery"}}); !strings.Contains(b, "belongs to Karnataka") {
+	if _, b := client()("/signup", url.Values{"company": {"Beta Ltd"}, "gstin": {"29AAGCB7383J1Z4"}, "state_code": {"36"}, "name": {"X"}, "email": {"it@beta.example"}, "password": {"correct-horse-battery"}, "password2": {"correct-horse-battery"}, "agree": {"1"}}); !strings.Contains(b, "belongs to Karnataka") {
 		t.Fatal("GSTIN/state mismatch not explained")
 	}
 	a := signup("Alpha Finance Pvt Ltd", "it@alpha.example", "36")
 	// one organisation per domain
-	if _, b := client()("/signup", url.Values{"company": {"Alpha 2"}, "state_code": {"36"}, "name": {"X"}, "email": {"ceo@alpha.example"}, "password": {"correct-horse-battery"}}); !strings.Contains(b, "already registered") {
+	if _, b := client()("/signup", url.Values{"company": {"Alpha 2"}, "state_code": {"36"}, "name": {"X"}, "email": {"ceo@alpha.example"}, "password": {"correct-horse-battery"}, "password2": {"correct-horse-battery"}, "agree": {"1"}}); !strings.Contains(b, "already registered") {
 		t.Fatal("second org on the same domain allowed")
 	}
 
@@ -179,8 +181,11 @@ func TestPortalFlow(t *testing.T) {
 	}
 
 	// buy 10 PCs (Telangana buyer -> CGST+SGST), pay in sandbox, get an invoice
-	_, b := a("/buy", url.Values{"seats": {"10"}, "years": {"1"}})
-	if !strings.Contains(b, "17,700.00") || !strings.Contains(b, "CGST 9%") || !strings.Contains(b, "SANDBOX") {
+	if _, b := a("/buy", url.Values{"plan": {"business"}, "cycle": {"yearly"}, "seats": {"2"}}); !strings.Contains(b, "for 5 to 500 PCs") {
+		t.Fatal("plan PC limits not enforced")
+	}
+	_, b := a("/buy", url.Values{"plan": {"starter"}, "cycle": {"yearly"}, "seats": {"10"}})
+	if !strings.Contains(b, "17,688.20") || !strings.Contains(b, "CGST 9%") || !strings.Contains(b, "SANDBOX") {
 		t.Fatalf("checkout: %.500s", b)
 	}
 	var oid string
@@ -236,7 +241,7 @@ func TestPortalFlow(t *testing.T) {
 		t.Fatal("other tenant's order listed")
 	}
 	// inter-state buyer -> IGST
-	if _, b := bt("/buy", url.Values{"seats": {"3"}, "years": {"2"}}); !strings.Contains(b, "IGST 18%") || !strings.Contains(b, "10,620.00") {
+	if _, b := bt("/buy", url.Values{"plan": {"starter"}, "cycle": {"monthly"}, "seats": {"3"}}); !strings.Contains(b, "IGST 18%") || !strings.Contains(b, "527.46") || !strings.Contains(b, "1 month") {
 		t.Fatalf("igst checkout: %.500s", b)
 	}
 	// support ticket
@@ -278,7 +283,7 @@ func TestPortalFlow(t *testing.T) {
 	if _, b := rc("/reset?t="+m[1], nil); !strings.Contains(b, "Set a new password") {
 		t.Fatal("reset page")
 	}
-	if _, b := rc("/reset", url.Values{"t": {m[1]}, "password": {"new-password-123"}, "password2": {"other-password-1"}}); !strings.Contains(b, "different") {
+	if _, b := rc("/reset", url.Values{"t": {m[1]}, "password": {"new-password-123"}, "password2": {"other-password-1"}}); !strings.Contains(b, "do not match") {
 		t.Fatal("mismatched passwords accepted")
 	}
 	if _, b := rc("/reset", url.Values{"t": {m[1]}, "password": {"new-password-123"}, "password2": {"new-password-123"}}); !strings.Contains(b, "Password saved") {
@@ -365,8 +370,168 @@ func TestPortalFlow(t *testing.T) {
 		t.Fatal("1-day reminder not sent")
 	}
 
+	// ---- Razorpay (fake API): payment link, autopay subscription, webhook, refund ----
+	var rzpCalls []string
+	var linkPaid bool
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, pw, _ := r.BasicAuth(); u != "rzp_test_abc" || pw != "secret" {
+			w.WriteHeader(401)
+			return
+		}
+		rzpCalls = append(rzpCalls, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/payment_links":
+			w.Write([]byte(`{"id":"plink_1","short_url":"https://rzp.io/i/x1"}`))
+		case r.URL.Path == "/v1/payment_links/plink_1":
+			if linkPaid {
+				var total int64
+				db.QueryRow(ctx, `SELECT total_paise FROM orders WHERE gateway_ref='plink_1'`).Scan(&total)
+				fmt.Fprintf(w, `{"status":"paid","amount_paid":%d,"payments":[{"payment_id":"pay_L1","status":"captured"}]}`, total)
+			} else {
+				w.Write([]byte(`{"status":"created","payments":[]}`))
+			}
+		case r.URL.Path == "/v1/plans":
+			w.Write([]byte(`{"id":"plan_B1"}`))
+		case r.URL.Path == "/v1/subscriptions":
+			w.Write([]byte(`{"id":"sub_R1","short_url":"https://rzp.io/i/s1","status":"created"}`))
+		case r.URL.Path == "/v1/subscriptions/sub_R1/cancel":
+			w.Write([]byte(`{"status":"active"}`))
+		case strings.HasSuffix(r.URL.Path, "/refund"):
+			w.Write([]byte(`{"id":"rfnd_1"}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer fake.Close()
+	p.RZP = &Razorpay{KeyID: "rzp_test_abc", KeySecret: "secret", WebhookSecret: "whs", BaseURL: fake.URL}
+	hook := func(event, evID, body string) int {
+		body = `{"event":"` + event + `","payload":` + body + `}`
+		req, _ := http.NewRequest("POST", ts.URL+"/webhooks/razorpay", strings.NewReader(body))
+		req.Header.Set("X-Razorpay-Signature", hmacHex([]byte("whs"), []byte(body)))
+		req.Header.Set("X-Razorpay-Event-Id", evID)
+		res, _ := http.DefaultClient.Do(req)
+		res.Body.Close()
+		return res.StatusCode
+	}
+	// one-time payment link: /buy?plan=...&cycle=... deep link, checkout needs policy consent
+	if _, b := client()("/buy?plan=business&cycle=monthly", nil); !strings.Contains(b, "Sign in (or create an account) to buy") {
+		t.Fatal("deep link did not ask to sign in")
+	}
+	if _, b := a("/buy?plan=business&cycle=monthly", nil); !strings.Contains(b, `<option value="business" selected>`) || !strings.Contains(b, `<option value="monthly" selected>`) {
+		t.Fatal("deep link did not preselect plan and cycle")
+	}
+	_, b = a("/buy", url.Values{"plan": {"starter"}, "cycle": {"yearly"}, "seats": {"2"}})
+	if !strings.Contains(b, "securely with Razorpay") || !strings.Contains(b, "TEST MODE") || !strings.Contains(b, "refund-policy.html") {
+		t.Fatalf("razorpay checkout: %.400s", b)
+	}
+	var ro string
+	db.QueryRow(ctx, `SELECT id FROM orders WHERE state='created' AND plan='starter' AND seats=2`).Scan(&ro)
+	if _, b := a("/pay/"+ro+"/razorpay", url.Values{}); !strings.Contains(b, "accept the terms") {
+		t.Fatal("checkout without consent")
+	}
+	if _, b := a("/pay/"+ro+"/razorpay", url.Values{"agree": {"1"}}); !strings.Contains(b, "https://rzp.io/i/x1") {
+		t.Fatalf("not sent to Razorpay: %.300s", b)
+	}
+	if _, b := a("/pay/"+ro+"/return", nil); !strings.Contains(b, "Confirming your payment") {
+		t.Fatal("unpaid link treated as paid")
+	}
+	linkPaid = true
+	if _, b := a("/pay/"+ro+"/return", nil); !strings.Contains(b, "Payment received") {
+		t.Fatalf("paid link not fulfilled: %.300s", b)
+	}
+	var gw, invNo string
+	db.QueryRow(ctx, `SELECT o.gateway, i.snapshot->>'number' FROM orders o JOIN invoices i ON i.order_id=o.id WHERE o.id=$1`, ro).Scan(&gw, &invNo)
+	if gw != "razorpay_test" || !strings.HasPrefix(invNo, "SBX/") {
+		t.Fatal("test-mode payment must give a sandbox invoice", gw, invNo)
+	}
+	// webhook replay of the same payment: signature checked, no second subscription
+	if c := hook("payment_link.paid", "evt_1", `{"payment_link":{"entity":{"id":"plink_1","reference_id":"`+ro+`"}},"payment":{"entity":{"id":"pay_L1","amount":1}}}`); c != 200 {
+		t.Fatal("replay", c)
+	}
+	req, _ := http.NewRequest("POST", ts.URL+"/webhooks/razorpay", strings.NewReader(`{"event":"payment_link.paid"}`))
+	req.Header.Set("X-Razorpay-Signature", "bad")
+	if res, _ := http.DefaultClient.Do(req); res.StatusCode != 401 {
+		t.Fatal("unsigned webhook accepted")
+	}
+	// autopay: business monthly, 5 PCs
+	a("/buy", url.Values{"plan": {"business"}, "cycle": {"monthly"}, "seats": {"5"}, "autopay": {"1"}})
+	var so string
+	var sTotal int64
+	db.QueryRow(ctx, `SELECT id, total_paise FROM orders WHERE state='created' AND plan='business'`).Scan(&so, &sTotal)
+	if _, b := a("/pay/"+so+"/razorpay", url.Values{"agree": {"1"}, "autopay": {"1"}}); !strings.Contains(b, "https://rzp.io/i/s1") {
+		t.Fatalf("subscription not started: %.300s", b)
+	}
+	if hook("subscription.charged", "evt_2", fmt.Sprintf(`{"subscription":{"entity":{"id":"sub_R1","status":"active","charge_at":%d}},"payment":{"entity":{"id":"pay_S1","amount":%d}}}`, time.Now().Add(20*time.Hour).Unix(), sTotal)) != 200 {
+		t.Fatal("first charge")
+	}
+	var licSub string
+	var end1 time.Time
+	db.QueryRow(ctx, `SELECT r.licence_sub_id, s.term_end FROM rzp_subscriptions r JOIN subscriptions s ON s.id=r.licence_sub_id WHERE r.id='sub_R1'`).Scan(&licSub, &end1)
+	if licSub == "" || end1.Sub(time.Now()) > 32*24*time.Hour {
+		t.Fatal("monthly licence not created", licSub, end1)
+	}
+	hook("subscription.charged", "evt_2", `{}`) // same event id: ignored
+	if hook("subscription.charged", "evt_3", fmt.Sprintf(`{"subscription":{"entity":{"id":"sub_R1","status":"active"}},"payment":{"entity":{"id":"pay_S2","amount":%d}}}`, sTotal)) != 200 {
+		t.Fatal("renewal charge")
+	}
+	var end2 time.Time
+	var paidOrders int
+	db.QueryRow(ctx, `SELECT term_end FROM subscriptions WHERE id=$1`, licSub).Scan(&end2)
+	db.QueryRow(ctx, `SELECT count(*) FROM orders WHERE gateway_ref='sub_R1' AND state='paid'`).Scan(&paidOrders)
+	if end2.Sub(end1) < 27*24*time.Hour || paidOrders != 2 { // first + renewal
+		t.Fatal("renewal did not extend by a month / create an order", end1, end2, paidOrders)
+	}
+	// pre-debit notice 24h before the next charge
+	lastMail = ""
+	p.SendReminders(ctx)
+	if !strings.Contains(lastMail, "advance notice of the automatic renewal") {
+		t.Fatal("no pre-debit notice:", lastMail)
+	}
+	// customer cancels autopay
+	if _, b := a("/invoices", nil); !strings.Contains(b, "Cancel automatic renewal") {
+		t.Fatal("autopay not listed")
+	}
+	if _, b := a("/autopay/sub_R1/cancel", url.Values{}); !strings.Contains(b, "Automatic renewal cancelled") {
+		t.Fatal("cancel autopay")
+	}
+	if _, b := bt("/autopay/sub_R1/cancel", url.Values{}); strings.Contains(b, "Automatic renewal cancelled") {
+		t.Fatal("other tenant cancelled autopay")
+	}
+	// refund of a Razorpay order calls the Razorpay refund API
+	if _, err := p.IssueCreditNote(ctx, ro, "within 7 days of first purchase", "", "owner@ametecsindia.com"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(rzpCalls, ","), "POST /v1/payments/pay_L1/refund") {
+		t.Fatal("razorpay refund not requested", rzpCalls)
+	}
+	// ticket categories
+	if _, b := a("/support", url.Values{"category": {"Grievance"}, "subject": {"Complaint"}, "body": {"Please call back"}}); !strings.Contains(b, "Please call back") {
+		t.Fatal("grievance ticket")
+	}
+	var cat string
+	db.QueryRow(ctx, `SELECT category FROM tickets WHERE subject='Complaint'`).Scan(&cat)
+	if cat != "Grievance" {
+		t.Fatal("category", cat)
+	}
+	// password rules: 8 characters, repeat must match, clear messages
+	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"short"}, "password2": {"short"}, "agree": {"1"}}); !strings.Contains(b, "at least 8 characters") {
+		t.Fatal("short password accepted")
+	}
+	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightchr"}, "password2": {"eightchx"}, "agree": {"1"}}); !strings.Contains(b, "do not match") {
+		t.Fatal("mismatch accepted")
+	}
+	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightchr"}, "password2": {"eightchr"}}); !strings.Contains(b, "accept the terms") {
+		t.Fatal("sign-up without consent")
+	}
+	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightchr"}, "password2": {"eightchr"}, "agree": {"1"}}); !strings.Contains(b, "Verify your e-mail") {
+		t.Fatal("8-character password refused")
+	}
+	if c, js := client()("/static/pw.js", nil); c != 200 || !strings.Contains(js, "Show password") {
+		t.Fatal("password script")
+	}
+
 	// signed-out buy goes to sign-in, no order created
-	if _, b := client()("/buy", url.Values{"seats": {"1"}, "years": {"1"}}); !strings.Contains(b, "Sign in") {
+	if _, b := client()("/buy", url.Values{"plan": {"starter"}, "cycle": {"yearly"}, "seats": {"1"}}); !strings.Contains(b, "Sign in") {
 		t.Fatal("unauthenticated buy allowed")
 	}
 }

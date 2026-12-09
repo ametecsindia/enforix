@@ -36,6 +36,23 @@ func (p *Portal) IssueCreditNote(ctx context.Context, orderID, reason, refundRef
 	if state != "paid" || invID == "" {
 		return "", fmt.Errorf("only a paid order with an invoice can be refunded")
 	}
+	var gw string
+	var payID *string
+	var prevRefund *string
+	p.DB.QueryRow(ctx, `SELECT gateway, payment_id, refund_ref FROM orders WHERE id=$1`, orderID).Scan(&gw, &payID, &prevRefund)
+	if strings.HasPrefix(gw, "razorpay") && payID != nil && strings.HasPrefix(*payID, "rzp:") && prevRefund == nil {
+		if p.RZP == nil {
+			return "", fmt.Errorf("this order was paid through Razorpay, but Razorpay is not configured on this server")
+		}
+		rid, err := p.rzpRefund(ctx, strings.TrimPrefix(*payID, "rzp:"))
+		if err != nil {
+			return "", fmt.Errorf("the Razorpay refund failed: %v", err)
+		}
+		p.DB.Exec(ctx, `UPDATE orders SET refund_ref=$2 WHERE id=$1`, orderID, rid)
+		if refundRef == "" {
+			refundRef = "Razorpay refund " + rid
+		}
+	}
 	if subID != nil && subState == "paid" {
 		if _, err := p.api(ctx, "central:"+staffEmail, "POST", "/api/v1/admin/subscriptions/"+*subID+"/state", map[string]string{"state": "revoked", "reason": "refund: " + reason}); err != nil {
 			return "", fmt.Errorf("the licences could not be revoked: %v", err)
@@ -57,13 +74,13 @@ func (p *Portal) IssueCreditNote(ctx context.Context, orderID, reason, refundRef
 		var snap map[string]any
 		json.Unmarshal(raw, &snap)
 		fy := fiscalYear(p.now())
-		var n int
-		if err := tx.QueryRow(ctx, `INSERT INTO invoice_seq(fy,n) VALUES($1,1) ON CONFLICT(fy) DO UPDATE SET n=invoice_seq.n+1 RETURNING n`, "CN-"+fy).Scan(&n); err != nil {
-			return err
-		}
-		prefix := "ENFX-CN"
+		prefix, seq := "ENFX-CN", "CN-"+fy
 		if sbx {
-			prefix = "SBX-CN"
+			prefix, seq = "SBX-CN", "SBX-CN-"+fy
+		}
+		var n int
+		if err := tx.QueryRow(ctx, `INSERT INTO invoice_seq(fy,n) VALUES($1,1) ON CONFLICT(fy) DO UPDATE SET n=invoice_seq.n+1 RETURNING n`, seq).Scan(&n); err != nil {
+			return err
 		}
 		snap["against"] = snap["number"]
 		snap["against_date"] = at
