@@ -313,16 +313,34 @@ func (p *Portal) downloadWith(w http.ResponseWriter, r *http.Request, u *user, m
 	p.DB.QueryRow(r.Context(), `SELECT value FROM settings WHERE key='trial'`).Scan(&t)
 	var paid int
 	p.DB.QueryRow(r.Context(), `SELECT count(*) FROM subscriptions WHERE customer_id=$1 AND state='paid' AND NOT trial AND term_end>now()`, u.CustomerID).Scan(&paid)
-	trial := `<p class="muted">The free trial needs an organisation registered with a company e-mail domain. You can still buy licences.</p>`
-	if dom != nil {
-		trial = `<form method="post">` + csrf(u) + `<input type="hidden" name="kind" value="trial"><button class="p">Download with free trial</button></form>`
+	var trialUsed bool
+	p.DB.QueryRow(r.Context(), `SELECT exists(SELECT 1 FROM subscriptions WHERE customer_id=$1 AND trial)`, u.CustomerID).Scan(&trialUsed)
+	btn := func(kind, label string, primary bool) string {
+		cls := ""
+		if primary {
+			cls = ` class="p"`
+		}
+		return `<form class="i" method="post" action="/download">` + csrf(u) + `<input type="hidden" name="kind" value="` + kind + `"><button` + cls + `>` + label + `</button></form> `
 	}
-	paidBtn := ""
-	if paid > 0 {
-		paidBtn = `<div class="card"><h2>Download with your licence</h2><p>The package includes a new activation code for your paid subscription; each PC uses one licence when it activates.</p><form method="post">` + csrf(u) + `<input type="hidden" name="kind" value="paid"><button class="p">Download with licence</button></form></div>`
+	var main, why string
+	switch {
+	case paid > 0:
+		main = btn("paid", "Download ENFORIX with your licence", true)
+		why = `<p>The package holds the installer and a new activation code for your paid subscription. Each PC uses one licence when it activates.</p>`
+	case dom != nil:
+		main = btn("trial", "Download ENFORIX with free trial", true)
+		why = `<p>The package holds the installer and your trial activation file. Each PC gets <b>` + e(t.Days) + ` days</b> from its first activation, up to <b>` + e(t.Seats) + ` PCs</b>. One trial per PC: reinstalling does not restart it.</p>`
+		if trialUsed {
+			why += `<p class="muted">Your organisation's trial is already running: this download adds more PCs to it (up to the limit above).</p>`
+		}
+	default:
+		why = `<div class="note e">The free trial is not available for this account because <b>` + e(u.Email) + `</b> is a personal e-mail address. Trials are given to organisations that sign up with their company e-mail (for example you@yourcompany.com), one trial per company.</div>
+<p><b>What you can do:</b></p><ol><li>Sign out (bottom left) and sign up again with your company e-mail to get the free trial, or</li><li><a href="/buy">Buy licences</a> on this account; the download then includes your licence, or</li><li>Download the installer now and activate it later with a licence code.</li></ol>`
 	}
-	body := note(msg, bad) + `<div class="g"><div class="card"><h2>Free trial</h2><p>Each PC gets <b>` + e(t.Days) + ` days</b> from its first activation, up to <b>` + e(t.Seats) + ` PCs</b> for your organisation. One trial per PC: reinstalling does not restart it.</p>` + trial + `</div>` + paidBtn + `
-<div class="card"><h2>What you get</h2><ul><li>ENFORIX installer (MSI, Windows 10 22H2 / LTSC 2021 / Windows 11, 64-bit)</li><li>Your activation file, used automatically when it sits next to the MSI</li><li>Silent install: <span class="mono">msiexec /i ENFORIX-x64.msi /qn</span></li></ul></div></div>`
+	body := note(msg, bad) + `<div class="card"><h2>Download ENFORIX</h2>` + why + `<div class="row" style="margin-top:12px">` + main + btn("installer", "Download installer only (activate later)", main == "") + `</div>
+<p class="muted">Windows 10 22H2, Windows 10 LTSC 2021 or Windows 11, 64-bit; Pro, Enterprise or Education.</p></div>
+<div class="g"><div class="card"><h2>How the free trial works</h2><ol><li>Sign up with your company e-mail and verify it.</li><li>Download ENFORIX with free trial and run the MSI as administrator on each PC (keep the activation file next to it).</li><li>Each PC is protected for ` + e(t.Days) + ` days. <a href="/buy">Buy licences</a> before it ends to keep protection.</li></ol></div>
+<div class="card"><h2>What you get</h2><ul><li>ENFORIX installer (MSI)</li><li>Your activation file, used automatically when it sits next to the MSI</li><li>Silent install: <span class="mono">msiexec /i ENFORIX-x64.msi /qn</span></li></ul></div></div>`
 	p.page(w, u, "Download & free trial", body)
 }
 
@@ -355,6 +373,7 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request, u *user) {
 			return
 		}
 		code, file = fmt.Sprint(out["activation_code"]), "enforix-activation.json"
+	case "installer": // no activation file: the PC activates later with a code
 	default:
 		ErrorPage(w, "ENFORIX Customer Portal", 400, "That request was not valid.")
 		return
@@ -370,11 +389,15 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request, u *user) {
 	z := zip.NewWriter(w)
 	f, _ := z.CreateHeader(&zip.FileHeader{Name: "ENFORIX-x64.msi", Method: zip.Store})
 	io.Copy(f, msi)
-	j, _ := json.MarshalIndent(map[string]string{"activation_code": code}, "", "  ")
-	f, _ = z.Create(file)
-	f.Write(j)
+	step2 := "2. Run ENFORIX-x64.msi as administrator on each PC. It installs without a licence: enter your activation code in ENFORIX after you buy licences.\r\n"
+	if file != "" {
+		j, _ := json.MarshalIndent(map[string]string{"activation_code": code}, "", "  ")
+		f, _ = z.Create(file)
+		f.Write(j)
+		step2 = "2. Run ENFORIX-x64.msi as administrator on each PC (keep " + file + " next to it).\r\n"
+	}
 	f, _ = z.Create("README.txt")
-	f.Write([]byte("ENFORIX by AMETECS\r\n\r\n1. Extract this folder.\r\n2. Run ENFORIX-x64.msi as administrator on each PC (keep " + file + " next to it).\r\n3. Create the ENFORIX administrator when asked, and keep the recovery key safe.\r\n\r\nSilent install: msiexec /i ENFORIX-x64.msi /qn\r\nHelp: https://enforix.in\r\n"))
+	f.Write([]byte("ENFORIX by AMETECS\r\n\r\n1. Extract this folder.\r\n" + step2 + "3. Create the ENFORIX administrator when asked, and keep the recovery key safe.\r\n\r\nSilent install: msiexec /i ENFORIX-x64.msi /qn\r\nHelp: https://enforix.in\r\n"))
 	z.Close()
 }
 

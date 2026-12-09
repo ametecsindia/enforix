@@ -137,7 +137,7 @@ func TestPortalFlow(t *testing.T) {
 
 	// trial download: zip holds the MSI and a trial activation code
 	_, dl := a("/download", nil)
-	if !strings.Contains(dl, "Download with free trial") {
+	if !strings.Contains(dl, "Download ENFORIX with free trial") {
 		t.Fatal("trial button missing")
 	}
 	_, zipBody := a("/download", url.Values{"kind": {"trial"}})
@@ -151,6 +151,17 @@ func TestPortalFlow(t *testing.T) {
 	}
 	if !strings.Contains(names, "ENFORIX-x64.msi") || !strings.Contains(names, "enforix-trial.json") {
 		t.Fatal(names)
+	}
+
+	// personal e-mail: no trial, plain explanation, installer-only download still works
+	g := signup("Gamma Traders", "gamma@gmail.com", "36")
+	if _, b := g("/download", nil); !strings.Contains(b, "personal e-mail address") || !strings.Contains(b, "Download installer only") || strings.Contains(b, `value="trial"`) {
+		t.Fatalf("free-mail download page: %.400s", b)
+	}
+	_, zb := g("/download", url.Values{"kind": {"installer"}})
+	zr2, err := zip.NewReader(bytes.NewReader([]byte(zb)), int64(len(zb)))
+	if err != nil || len(zr2.File) != 2 || zr2.File[0].Name != "ENFORIX-x64.msi" {
+		t.Fatal("installer-only zip wrong")
 	}
 
 	// buy 10 PCs (Telangana buyer -> CGST+SGST), pay in sandbox, get an invoice
