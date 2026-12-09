@@ -12,6 +12,8 @@ cp -r /usr/share/wixl-*/ext build/ext
 rm build/ext/ui/ExitDialog.wxs   # replaced by EnfxExitDlg
 cp assets/dialog.bmp build/ext/ui/bitmaps/dlgbmp.bmp
 cp assets/banner.bmp build/ext/ui/bitmaps/bannrbmp.bmp
-OUT=../../dist/ENFORIX-$V-x64.msi
-wixl -a x64 --extdir build/ext --ext ui -D Version="$V" -D Bin="$BIN" -o "$OUT" enforix.wxs ui.wxs
+OUT=../../dist/ENFORIX-$V-x64${PREVIEW:+-preview}.msi
+wixl -a x64 --extdir build/ext --ext ui -D Version="$V" -D Bin="$BIN" -D Preview="${PREVIEW:-0}" -o "$OUT" enforix.wxs ui.wxs
+# wixl has no Password attribute: set msidbControlAttributesPasswordInput (0x200000) so typed passwords show as dots.
+msibuild "$OUT" -q "UPDATE \`Control\` SET \`Attributes\` = 2097155 WHERE \`Dialog_\` = 'EnfxAdminDlg' AND (\`Control\` = 'Pw' OR \`Control\` = 'Pw2')"
 echo "$OUT"

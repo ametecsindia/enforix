@@ -36,8 +36,8 @@
         <Control Id="Audit" Type="Text" X="135" Y="108" Width="222" Height="40" Transparent="yes" NoPrefix="yes" Text="ENFORIX installs in Audit mode. Nothing is blocked until an administrator reviews and applies a policy in the ENFORIX app." />
         <Control Id="Privacy" Type="Text" X="135" Y="146" Width="222" Height="18" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Teal}No Server. No Screenshots. No Surveillance." />
         <Control Id="Company" Type="Text" X="135" Y="170" Width="222" Height="36" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Small}Ametecs India Private Limited, Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India" />
-        <Control Id="Web1" Type="Hyperlink" X="135" Y="210" Width="60" Height="10" Text="&lt;a href=&quot;https://enforix.in&quot;&gt;enforix.in&lt;/a&gt;" />
-        <Control Id="Web2" Type="Hyperlink" X="200" Y="210" Width="90" Height="10" Text="&lt;a href=&quot;https://ametecsindia.com&quot;&gt;ametecsindia.com&lt;/a&gt;" />
+        <Control Id="Web1" Type="Hyperlink" Transparent="yes" X="135" Y="210" Width="60" Height="10" Text="&lt;a href=&quot;https://enforix.in&quot;&gt;enforix.in&lt;/a&gt;" />
+        <Control Id="Web2" Type="Hyperlink" Transparent="yes" X="200" Y="210" Width="90" Height="10" Text="&lt;a href=&quot;https://ametecsindia.com&quot;&gt;ametecsindia.com&lt;/a&gt;" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Disabled="yes" Text="&amp;Back" />
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
@@ -51,23 +51,59 @@
       <Dialog Id="EnfxLicenseDlg" Width="370" Height="270" Title="ENFORIX Setup">
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
         <Control Id="Title" Type="Text" X="15" Y="7" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Licence agreement" />
-        <Control Id="Description" Type="Text" X="15" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Please read the ENFORIX licence terms. They include what ENFORIX never collects." />
+        <Control Id="Description" Type="Text" X="15" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Please read the licence terms before installing ENFORIX." />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="LicenseText" Type="ScrollableText" X="15" Y="52" Width="340" Height="150" Sunken="yes" TabSkip="no">
           <Text SourceFile="build/EULA.rtf" />
         </Control>
         <Control Id="Accept" Type="CheckBox" X="15" Y="210" Width="340" Height="16" CheckBoxValue="1" Property="LicenseAccepted" Text="I &amp;accept the terms of the ENFORIX licence agreement" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
-        <Control Id="Back" Type="PushButton" X="156" Y="243" Width="56" Height="17" Text="&amp;Back">
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="EnfxWelcomeDlg" />
         </Control>
-        <Control Id="Install" Type="PushButton" ElevationShield="yes" X="212" Y="243" Width="80" Height="17" Default="yes" Text="&amp;Install" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;">
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;">
+          <Publish Event="NewDialog" Value="EnfxAdminDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="EnfxAdminDlg" Width="370" Height="270" Title="ENFORIX Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="7" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}ENFORIX administrator" />
+        <Control Id="Description" Type="Text" X="15" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Only this account can change ENFORIX policies on this PC." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Intro" Type="Text" X="20" Y="52" Width="330" Height="26" NoPrefix="yes" Text="This login is separate from Windows accounts. Everyone else on this PC, including Windows administrators, can only view protection status." />
+        <Control Id="UserLabel" Type="Text" X="20" Y="84" Width="100" Height="10" Text="&amp;User name:" />
+        <Control Id="User" Type="Edit" X="125" Y="82" Width="200" Height="15" Property="ADMINUSER" Text="{64}" />
+        <Control Id="EmailLabel" Type="Text" X="20" Y="104" Width="100" Height="10" Text="Recovery &amp;e-mail:" />
+        <Control Id="Email" Type="Edit" X="125" Y="102" Width="200" Height="15" Property="ADMINEMAIL" Text="{128}" />
+        <Control Id="PwLabel" Type="Text" X="20" Y="124" Width="100" Height="10" Text="&amp;Password:" />
+        <Control Id="Pw" Type="Edit" X="125" Y="122" Width="200" Height="15" Property="ADMINPASSWORD" Text="{128}" />
+        <Control Id="Pw2Label" Type="Text" X="20" Y="144" Width="100" Height="10" Text="&amp;Confirm password:" />
+        <Control Id="Pw2" Type="Edit" X="125" Y="142" Width="200" Height="15" Property="ADMINPASSWORD2" Text="{128}" />
+        <Control Id="Rules" Type="Text" X="125" Y="160" Width="225" Height="20" NoPrefix="yes" Text="{\Enfx_Small}At least 10 characters, not containing the user name." />
+        <Control Id="Recovery" Type="Text" X="20" Y="184" Width="330" Height="42" NoPrefix="yes" Text="Forgot the password later? Use the printable recovery key that ENFORIX shows the first time you sign in, or a code e-mailed to the recovery address. Leave these fields empty to create the administrator later in the ENFORIX app." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="156" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="EnfxLicenseDlg" />
+        </Control>
+        <Control Id="Install" Type="PushButton" ElevationShield="yes" X="212" Y="243" Width="80" Height="17" Default="yes" Text="&amp;Install">
+          <Publish Event="SpawnDialog" Value="EnfxMismatchDlg" Condition="ADMINPASSWORD &lt;&gt; ADMINPASSWORD2" />
           <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="CostingComplete = 1" />
-          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1 AND ADMINPASSWORD = ADMINPASSWORD2" />
           <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="OutOfDiskSpace = 1" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="EnfxMismatchDlg" Width="260" Height="85" Title="ENFORIX Setup">
+        <Control Id="Text" Type="Text" X="15" Y="15" Width="230" Height="30" Text="The two passwords do not match. Please type them again." />
+        <Control Id="OK" Type="PushButton" X="102" Y="57" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
         </Control>
       </Dialog>
 
@@ -76,10 +112,10 @@
         <Control Id="Title" Type="Text" X="135" Y="18" Width="225" Height="24" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Hero}ENFORIX is ready" />
         <Control Id="Tagline" Type="Text" X="135" Y="44" Width="225" Height="14" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Teal}Enforce. Protect. Comply." />
         <Control Id="Done" Type="Text" X="135" Y="66" Width="222" Height="30" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Lead}The ENFORIX Security Service is installed and running in Audit mode." />
-        <Control Id="Next" Type="Text" X="135" Y="98" Width="222" Height="44" Transparent="yes" NoPrefix="yes" Text="Next step: open ENFORIX from the Start menu as an administrator to run the setup wizard, choose a template and preview the policy before anything is enforced." />
+        <Control Id="Next" Type="Text" X="135" Y="98" Width="222" Height="44" Transparent="yes" NoPrefix="yes" Text="Next step: open ENFORIX from the Start menu and sign in as the ENFORIX administrator to finish the setup wizard. You will print a recovery key and receive an installation certificate on your Desktop." />
         <Control Id="NoWebView" Type="Text" X="135" Y="144" Width="222" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="{\Enfx_Warn}The Microsoft Edge WebView2 Runtime was not found. Install it from microsoft.com/edge/webview2 to open the ENFORIX window. Protection already works without it." ShowCondition="NOT WEBVIEW2 AND NOT Installed" />
         <Control Id="Launch" Type="CheckBox" X="135" Y="190" Width="222" Height="16" Hidden="yes" Property="WIXUI_EXITDIALOGOPTIONALCHECKBOX" CheckBoxValue="1" Text="&amp;Open ENFORIX now" ShowCondition="NOT Installed" />
-        <Control Id="Web1" Type="Hyperlink" X="135" Y="212" Width="60" Height="10" Text="&lt;a href=&quot;https://enforix.in&quot;&gt;enforix.in&lt;/a&gt;" />
+        <Control Id="Web1" Type="Hyperlink" Transparent="yes" X="135" Y="212" Width="60" Height="10" Text="&lt;a href=&quot;https://enforix.in&quot;&gt;enforix.in&lt;/a&gt;" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Disabled="yes" Text="&amp;Back" />
         <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="&amp;Finish">

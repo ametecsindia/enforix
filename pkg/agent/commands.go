@@ -335,7 +335,15 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	d.Register("setup.complete", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		a.Store.Set("setup.completed_at", a.now().Format(time.RFC3339))
 		a.logAdmin(c, "setup.completed", "ok", nil)
-		return "completed", nil
+		pdf, saved, err := a.InstallationCertificate(context.Background(), c)
+		if err != nil {
+			return map[string]any{"status": "completed", "certificate_error": err.Error()}, nil
+		}
+		return map[string]any{"status": "completed", "certificate": pdf, "saved": saved}, nil
+	})
+	d.Register("certificate.generate", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		pdf, saved, err := a.InstallationCertificate(context.Background(), c)
+		return map[string]any{"certificate": pdf, "saved": saved}, err
 	})
 	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.LicenceStatus(), nil })
 	d.Register("licence.activate", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {

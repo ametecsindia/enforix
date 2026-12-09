@@ -43,8 +43,18 @@
       ${F.map(([k, l]) => `<div><label>${l}</label><input data-wasset="${k}" style="width:100%" maxlength="300" value="${esc(a[k] || '')}"></div>`).join('')}</div>`; },
       async () => { if (!val('worg').trim()) throw new Error('Organisation name is required'); await api('org.set', { organisation: val('worg').trim(), branch: val('wbr').trim(), asset_id: val('wasset').trim() });
         const a = { location: val('wbr').trim() }; document.querySelectorAll('[data-wasset]').forEach((i) => { if (i.value.trim()) a[i.dataset.wasset] = i.value.trim(); }); await api('asset.set', a); }],
-    ['Administrators', async () => `<h2>Administrator access</h2><ul class="clean"><li><b>Security Administrators</b>: members of the Windows Administrators group, running ENFORIX elevated.</li><li><b>Read-only Auditors</b>: add Windows accounts to the local group <b>ENFORIX Auditors</b> (Computer Management → Local Users and Groups).</li><li><b>Employees</b>: see protection status only.</li></ul><div class="note w">ENFORIX has no hidden master password. Keep at least two Windows administrator accounts you control.</div>
-      <p>Local administrators on this PC: ${(W.posture.facts.local_admins || []).map(esc).join(', ') || '-'}</p>`],
+    ['ENFORIX administrator', async () => { const A = window.ENFX.S.admin || {};
+      if (A.configured) return `<h2>ENFORIX administrator</h2><div class="note">The ENFORIX administrator <b>${esc(A.user)}</b> already exists (recovery e-mail ${esc(A.email)}). Only this account can change policies, exceptions and the licence on this PC.</div>
+        <ul class="clean"><li><b>Read-only Auditors</b>: add Windows accounts to the local group <b>ENFORIX Auditors</b>.</li><li><b>Everyone else</b>, including Windows administrators: protection status only.</li></ul>`;
+      return `<h2>Create the ENFORIX administrator</h2><p>This login is separate from Windows accounts. After setup, only this account can add, edit or change policies and exceptions on this PC. Everyone else, including Windows administrators, gets read-only status.</p>
+      <div class="grid g2"><div><label>User name</label><input id="wau" style="width:100%" autocomplete="off"></div><div><label>Recovery e-mail (for password reset codes)</label><input id="wae" type="email" style="width:100%"></div>
+      <div><label>Password (10+ characters, not containing the user name)</label><input id="wap1" type="password" style="width:100%" autocomplete="new-password"></div><div><label>Repeat password</label><input id="wap2" type="password" style="width:100%" autocomplete="new-password"></div></div>
+      <div class="note">Next you will get a <b>recovery key</b> to print or save. It resets the password without internet. If it is lost, a one-time code can be e-mailed to the recovery address. There is no master password.</div>`; },
+      async () => { if ((window.ENFX.S.admin || {}).configured) return;
+        if (val('wap1') !== val('wap2')) throw new Error('The two passwords do not match');
+        const r = await api('admin.create', { user: val('wau').trim(), email: val('wae').trim(), password: val('wap1') });
+        window.__tok = r.token; await window.ENFX.refreshStatus();
+        await new Promise((ok) => window.ENFX.showRecoveryKey(r.recovery_key, ok)); }],
     ['Emergency recovery', async () => `<h2>Emergency recovery</h2><p>If a business-critical application is ever blocked, an administrator can open <b>Settings → Emergency recovery</b>. It removes only ENFORIX's own settings at once, records who did it and why, and leaves your other policies untouched. Enforcement resumes when you choose.</p><p>From the command line (elevated): <span class="mono">enforixctl recovery enter "reason"</span></p>`],
     ['Baseline scan', async () => { const rs = W.posture.results; const c = (s) => rs.filter((r) => r.status === s).length;
       return `<h2>Baseline security scan</h2><p>${badge('PASS')} ${c('PASS')} &nbsp; ${badge('FAIL')} ${c('FAIL')} &nbsp; ${badge('REVIEW')} ${c('REVIEW')}</p><table><tr><th>Check</th><th>Result</th></tr>${rs.map((r) => `<tr><td><b>${esc(r.id)}</b><small>${esc(r.title)}</small></td><td>${badge(r.status)}<small>${esc(r.detail)}</small></td></tr>`).join('')}</table>`; }],
@@ -74,7 +84,7 @@
       return `<h2>Verification</h2><div class="note">PASS appears only where enforcement was observed. Configured but not yet tested controls show NOT VERIFIED.</div><table><tr><th>Control</th><th>Result</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}<small>${esc(c.detail)}</small></td></tr>`).join('')}</table>`; }],
     ['Initial audit report', async () => `<h2>Initial audit report</h2><p>Creates a signed PDF, CSV and evidence package in Documents\\ENFORIX. Share the evidence package with your auditor or bank; they can check it with the ENFORIX Audit Consolidator.</p><button class="p" id="wrep">Generate report</button><div id="wrepout">${W.report ? `<div class="note">Saved:<ul class="clean">${W.report.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul></div>` : ''}</div>`],
     ['Finish', async () => `<h2>Setup complete</h2><p>ENFORIX is ${W.mode === 'audit' ? 'recording in <b>Audit</b> mode. Review Security Events over the next few days, then switch to Enforce from Security Policies.' : '<b>enforcing</b> the selected template.'}</p><ul class="clean"><li>Change rules: Protection pages and Security Policies</li><li>Temporary access: Temporary Exceptions</li><li>Evidence: Audit Reports</li></ul>`,
-      async () => { await api('setup.complete'); }],
+      async () => { const r = await api('setup.complete'); if (r && r.saved) toast('Installation certificate saved: ' + r.saved.join(' and ')); else if (r && r.certificate_error) toast('Certificate not created: ' + r.certificate_error, true); }],
   ];
 
   async function show() {

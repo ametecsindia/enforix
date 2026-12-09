@@ -10,7 +10,11 @@ const badge = (s) => `<span class="b ${esc(String(s).replace(' ', ''))}">${esc(s
 
 async function api(cmd, args) {
   const r = await window.enfx(cmd, args === undefined ? null : args);
-  if (!r || !r.ok) throw new Error((r && r.error) || 'no response from ENFORIX service');
+  if (!r || !r.ok) {
+    const msg = (r && r.error) || 'no response from ENFORIX service';
+    if (window.__tok && msg.includes('sign in as the ENFORIX administrator')) { window.__tok = ''; setTimeout(() => refreshStatus().then(route), 0); throw new Error('Your ENFORIX administrator session ended. Sign in again.'); }
+    throw new Error(msg);
+  }
   return r.data;
 }
 function toast(msg, err) {
@@ -25,7 +29,7 @@ function modal(html) {
 const b64ToBytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
 const fileToB64 = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(f); });
 
-const S = { status: null, catalog: [], role: 'employee', current: null, verify: null };
+const S = { status: null, catalog: [], role: 'employee', current: null, verify: null, admin: {} };
 const isAdmin = () => S.role === 'security-administrator';
 const isAuditor = () => S.role !== 'employee';
 
@@ -43,8 +47,13 @@ function renderNav() {
   $('nav').innerHTML = NAV.map(([g, items]) => `<h6>${g}</h6>` + items.filter(([id]) => isAuditor() || EMPLOYEE_PAGES.includes(id))
     .map(([id, label, ic]) => `<a href="#${id}" class="${id === page ? 'on' : ''}"><i>${ic}</i>${label}</a>`).join('')).join('');
   const st = S.status || {};
-  $('.who').innerHTML = `<b>${esc(st.caller || '')}</b><br>${esc(S.role)}<br><span class="mono" style="color:#8aa0b6">${esc(st.installation_id || '')}</span>${isAdmin() ? '' : ` · <a href="#" id="elev" style="color:var(--teal)">Run as administrator</a>`}`;
+  const A = S.admin || {};
+  const acct = A.configured ? (window.__tok ? `<br>ENFORIX admin <b>${esc(A.user)}</b> · <a href="#" id="signout" style="color:var(--teal)">Sign out</a>` : `<br><a href="#" id="signin" style="color:var(--teal)">Sign in as ENFORIX admin</a>`)
+    : (isAdmin() ? '' : ` · <a href="#" id="elev" style="color:var(--teal)">Run as administrator</a>`);
+  $('.who').innerHTML = `<b>${esc(st.caller || '')}</b><br>${esc(window.__tok ? 'ENFORIX administrator' : S.role)}<br><span class="mono" style="color:#8aa0b6">${esc(st.installation_id || '')}</span>${acct}`;
   const el = $('#elev'); if (el) el.onclick = (e) => { e.preventDefault(); if (window.elevate) window.elevate(); else toast('Restart ENFORIX with "Run as administrator".'); };
+  const si = $('#signin'); if (si) si.onclick = (e) => { e.preventDefault(); signIn(); };
+  const so = $('#signout'); if (so) so.onclick = async (e) => { e.preventDefault(); await api('admin.logout', { token: window.__tok }).catch(() => {}); window.__tok = ''; await refreshStatus(); location.hash = 'overview'; route(); };
 }
 
 const PAGES = {};
@@ -135,6 +144,7 @@ function showApplyResult(r) {
 
 async function refreshStatus() {
   S.status = await api('status'); S.role = S.status.role;
+  S.admin = await api('admin.state').catch(() => ({}));
   if (isAuditor() && !S.catalog.length) S.catalog = await api('catalog');
 }
 
@@ -297,8 +307,11 @@ PAGES.settings = async () => {
   <div class="card"><h3>Organisation and asset</h3><label>Organisation</label><input id="org" value="${esc(s.organisation)}" style="width:100%" ${isAdmin() ? '' : 'disabled'}>
     <label>Branch</label><input id="branch" value="${esc(s.branch)}" style="width:100%" ${isAdmin() ? '' : 'disabled'}><label>Asset ID</label><input id="asset" value="${esc(s.asset_id)}" style="width:100%" ${isAdmin() ? '' : 'disabled'}>
     ${isAdmin() ? '<div class="row" style="margin-top:12px"><button class="p" id="saveorg">Save</button></div>' : ''}<p class="muted">Endpoint identity: <span class="mono">${esc(s.endpoint_id)}</span> · key stored in ${S.status.device_key === "tpm" ? "TPM (non-exportable)" : "Windows DPAPI (software)"}</p></div>
-  <div class="card"><h3>Administrator access</h3><ul class="clean"><li><b>Security Administrator:</b> members of the Windows Administrators group, running ENFORIX elevated (UAC).</li><li><b>Read-only Auditor:</b> members of the local group "ENFORIX Auditors".</li><li><b>Employees:</b> protection status only.</li></ul>
-    <p class="muted">ENFORIX has no separate or hidden master password. Administrator recovery is through your own Windows administrator accounts.</p>
+  <div class="card"><h3>ENFORIX administrator</h3>${S.admin.configured ? `<p>Account <b>${esc(S.admin.user)}</b> · recovery e-mail ${esc(S.admin.email)}${S.admin.has_recovery_key ? '' : ' · <span class="tag">no recovery key yet</span>'}</p>` : '<p>No ENFORIX administrator yet. A Windows administrator creates it in the setup wizard.</p>'}
+    <ul class="clean"><li><b>ENFORIX administrator:</b> signs in with its own user name and password (separate from Windows) to change policies, exceptions, licence and settings.</li><li><b>Everyone else</b>, including Windows administrators: read-only. Members of the Windows group "ENFORIX Auditors" can also read evidence and reports.</li></ul>
+    ${isAdmin() && S.admin.configured ? '<div class="row"><button id="chpw">Change password</button><button id="chmail">Change recovery e-mail</button><button id="newkey">New recovery key</button><button id="cert">Installation certificate</button></div>'
+      : S.admin.configured ? '<button class="p" id="signin2">Sign in as ENFORIX administrator</button>' : ''}
+    <p class="muted">No universal master password exists. Forgotten password: printable recovery key (offline) first, then a code e-mailed to the recovery address.</p>
     <h3 style="margin-top:18px">Emergency recovery</h3><p>Removes all ENFORIX restrictions immediately (your other policies are untouched) until you resume. Use when a business-critical application is blocked.</p>
     ${isAdmin() ? (S.status.recovery_mode ? '<button class="p" id="recexit">Resume enforcement</button>' : '<div class="row"><input id="recreason" placeholder="Reason (required)" style="flex:1"><button class="d" id="recenter">Enter recovery</button></div>') : ''}</div></div></div>`;
 };
@@ -306,7 +319,8 @@ PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div cl
   <div class="card"><h3>Something important is blocked?</h3><ol class="clean"><li>An administrator can add a temporary exception (Temporary Exceptions).</li><li>Or roll back to the previous policy (Security Policies).</li><li>In an emergency, use Settings → Emergency recovery.</li></ol></div></div></div>`;
 PAGES.about = async () => head('About ENFORIX', '') + `<div class="wrap"><div class="card" style="text-align:center"><img src="${window.ENFX_LOGO}" style="height:150px"><h2 style="color:var(--navy);margin:8px 0 2px">Enforce. Protect. Comply.</h2>
   <p class="muted">Version ${esc(S.status.version)} · © Ametecs India Private Limited · enforix.in</p><p>Installation ID: <b class="mono" style="font-size:14px">${esc(S.status.installation_id)}</b></p>
-  <p>Built for India. Designed for Secure Business.</p><div class="note" style="text-align:left">No server. No screenshots. No surveillance. ENFORIX contains no screenshot, screen-recording, keylogging, webcam/microphone capture, browsing-history or productivity-tracking functions. ENFORIX complements your antivirus; it does not replace it. Reports are evidence, not regulatory certification.</div></div></div>`;
+  <p>Built for India. Designed for Secure Business.</p>
+  <p style="margin-top:14px"><b>Ametecs India Private Limited</b><br><span class="muted">Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India</span><br>enforix.in · ametecsindia.com</p><div class="note" style="text-align:left">No server. No screenshots. No surveillance. ENFORIX contains no screenshot, screen-recording, keylogging, webcam/microphone capture, browsing-history or productivity-tracking functions. ENFORIX complements your antivirus; it does not replace it. Reports are evidence, not regulatory certification.</div></div></div>`;
 
 // Asset details: typed by an administrator, never collected automatically.
 const ASSET_FIELDS = [['assigned_user', 'Assigned user (full name)'], ['employee_id', 'Employee ID'], ['designation', 'Designation'], ['department', 'Department'],
@@ -377,9 +391,83 @@ function bind(page) {
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value }); toast('Saved'); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
+  on('signin2', async () => signIn());
+  on('chpw', async () => { const m = modal(`<h3>Change password</h3><label>Current password</label><input type="password" id="cpold" style="width:100%">${pwFields('p')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cpgo">Change</button></div>`);
+    guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); toast('Password changed'); }); });
+  on('chmail', async () => { const m = modal(`<h3>Recovery e-mail</h3><p class="muted">Reset codes are sent here. Use an address the administrator can reach from another device.</p><input id="cmail" type="email" style="width:100%" value=""><div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cmgo">Save</button></div>`);
+    guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); route(); toast('Recovery e-mail updated'); }); });
+  on('newkey', async () => { if (!confirm('Create a new recovery key? The old key stops working.')) return; const k = await api('admin.recovery_key'); showRecoveryKey(k.recovery_key, () => refreshStatus().then(route)); });
+  on('cert', async () => { await certificate(); });
   on('recexit', async () => { await api('recovery.exit'); await refreshStatus(); route(); });
   on('chain', async () => { const v = await api('verify.run'); toast(v.log_broken_at ? `Integrity BROKEN at record ${v.log_broken_at}` : `Hash chain intact (${v.log_records} records)`, !!v.log_broken_at); });
   const q = $('#swq'); if (q) q.oninput = () => document.querySelectorAll('#swt tr').forEach((tr, i) => { if (i) tr.style.display = tr.textContent.toLowerCase().includes(q.value.toLowerCase()) ? '' : 'none'; });
+}
+
+// ---------------------------------------------------------------- ENFORIX administrator
+const pwFields = (p = 'n') => `<label>New password (10+ characters, not containing the user name)</label><input type="password" id="${p}pw1" style="width:100%" autocomplete="new-password">
+  <label>Repeat new password</label><input type="password" id="${p}pw2" style="width:100%" autocomplete="new-password">`;
+function newPw(p = 'n') { const a = $('#' + p + 'pw1').value, b = $('#' + p + 'pw2').value; if (a !== b) throw new Error('The two passwords do not match'); if (a.length < 10) throw new Error('Use at least 10 characters'); return a; }
+function guard(btn, fn) { btn.onclick = async () => { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; } }; }
+
+// Shown once. The key is never stored in clear and never printed on reports.
+function showRecoveryKey(key, after) {
+  const m = modal(`<div class="printkey"><img src="${window.ENFX_LOGO}" style="height:70px"><h2 style="color:var(--navy);margin:6px 0">ENFORIX recovery key</h2>
+    <p>Resets the ENFORIX administrator password on <b>${esc(S.status.caller.split('\\')[0])}</b> (Installation ID <span class="mono">${esc(S.status.installation_id)}</span>) without internet.</p>
+    <div class="mono" style="font-size:26px;letter-spacing:2px;text-align:center;padding:16px;border:2px dashed var(--teal);border-radius:10px;margin:12px 0;color:var(--navy)">${esc(key)}</div>
+    <p class="muted">Print it or save it and keep it locked away from this PC. Anyone with this key can take over ENFORIX administration here. It is shown only now; using it replaces it with a new one.</p></div>
+    <div class="row noprint"><button id="rkprint">Print</button><button id="rksave">Save as file</button><label style="flex:1"><input type="checkbox" id="rkok"> I have printed or saved the recovery key</label><button class="p" id="rkdone" disabled>Done</button></div>`);
+  m.onclick = null; // must be acknowledged
+  $('#rkok').onchange = (e) => { $('#rkdone').disabled = !e.target.checked; };
+  $('#rkprint').onclick = () => { document.body.classList.add('printing-key'); window.print(); document.body.classList.remove('printing-key'); };
+  $('#rksave').onclick = async () => { const p = await saveFiles([[`ENFORIX-recovery-key-${S.status.installation_id}.txt`, btoa(`ENFORIX recovery key\r\nInstallation ID: ${S.status.installation_id}\r\n\r\n${key}\r\n\r\nKeep this safe and away from the PC. It resets the ENFORIX administrator password.\r\n`)]]); toast('Saved ' + p[0] + '. Move it off this PC.'); };
+  $('#rkdone').onclick = () => { m.remove(); if (after) after(); };
+}
+
+async function afterSignIn(r) {
+  window.__tok = r.token; await refreshStatus();
+  const go = () => { refreshStatus().then(window.__afterSignIn || route); window.__afterSignIn = null; };
+  if (r.recovery_key) return showRecoveryKey(r.recovery_key, go);
+  if (r.needs_recovery_key) { const k = await api('admin.recovery_key'); return showRecoveryKey(k.recovery_key, go); }
+  go();
+}
+
+function signIn(reason) {
+  const A = S.admin || {};
+  const m = modal(`<h3>Sign in as ENFORIX administrator</h3>${reason ? `<p class="muted">${esc(reason)}</p>` : ''}
+    <label>User name</label><input id="siu" style="width:100%" value="${esc(A.user || '')}" autocomplete="username">
+    <label>Password</label><input id="sip" type="password" style="width:100%" autocomplete="current-password">
+    <div class="row" style="margin-top:12px;justify-content:space-between"><a href="#" id="siforgot">Forgot password?</a><div class="row"><button data-close>Cancel</button><button class="p" id="sigo">Sign in</button></div></div>
+    <p class="muted" style="margin-top:10px">This login is separate from Windows. Without it, ENFORIX is read-only for everyone on this PC, including Windows administrators.</p>`);
+  $('#sip').onkeydown = (e) => { if (e.key === 'Enter') $('#sigo').click(); };
+  setTimeout(() => (A.user ? $('#sip') : $('#siu')).focus(), 50);
+  guard($('#sigo'), async () => { const r = await api('admin.login', { user: $('#siu').value, password: $('#sip').value }); m.remove(); await afterSignIn(r); });
+  $('#siforgot').onclick = (e) => { e.preventDefault(); m.remove(); forgot(); };
+}
+
+function forgot() {
+  const A = S.admin || {};
+  const m = modal(`<h3>Reset the ENFORIX administrator password</h3>
+    <div class="grid g2" style="gap:14px">
+    <div class="card" style="box-shadow:none;border:1px solid var(--line)"><h4 style="margin-top:0">1. Recovery key <span class="tag">works offline</span></h4>
+      <p class="muted">The key you printed or saved when the administrator was set up.</p>
+      <label>Recovery key</label><input id="fkey" class="mono" style="width:100%" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX">${pwFields('k')}
+      <div class="row" style="margin-top:10px"><button class="p" id="fkgo">Reset with recovery key</button></div></div>
+    <div class="card" style="box-shadow:none;border:1px solid var(--line)"><h4 style="margin-top:0">2. E-mail a code <span class="tag">needs internet</span></h4>
+      <p class="muted">Lost the key? We e-mail a one-time code to the recovery address <b>${esc(A.email || '-')}</b> from do-notreply@enforix.in. The code works once, only on this PC, for 15 minutes.</p>
+      <div class="row"><button id="fsend">Send code</button><span id="fsent" class="muted"></span></div>
+      <label>Code from the e-mail</label><input id="fcode" class="mono" style="width:100%" maxlength="8" inputmode="numeric">${pwFields('c')}
+      <div class="row" style="margin-top:10px"><button class="p" id="fcgo">Reset with e-mailed code</button></div></div></div>
+    <div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button></div>
+    <p class="muted">No recovery key and no access to the recovery e-mail? A Windows administrator can uninstall and reinstall ENFORIX; ENFORIX has no universal master password.</p>`);
+  guard($('#fkgo'), async () => { const r = await api('admin.reset_with_key', { recovery_key: $('#fkey').value, new_password: newPw('k') }); m.remove(); toast('Password reset. Here is your new recovery key.'); await afterSignIn(r); });
+  guard($('#fsend'), async () => { const r = await api('admin.reset_request'); $('#fsent').textContent = `Sent to ${r.sent_to}. Valid ${r.expires_minutes} minutes.`; });
+  guard($('#fcgo'), async () => { const r = await api('admin.reset_with_code', { code: $('#fcode').value.trim(), new_password: newPw('c') }); m.remove(); toast('Password reset.'); await afterSignIn(r); });
+}
+
+async function certificate() {
+  const r = await api('certificate.generate');
+  toast('Installation certificate saved: ' + (r.saved || []).join(' and '));
+  return r;
 }
 
 // ---------------------------------------------------------------- start
@@ -391,9 +479,12 @@ async function start() {
       <div class="note" style="text-align:left">Install or start the <b>ENFORIX Security Service</b> (run <span class="mono">install.ps1</span> from the ENFORIX package as administrator), then reopen this window. The desktop application only displays and changes what the service actually enforces.</div></div></main>`;
     return;
   }
-  if (isAdmin()) { const s = await api('setup.state'); if (!s.completed_at && !sessionStorage.getItem('skipwiz')) return window.ENFX_WIZARD(s); }
+  const s = await api('setup.state');
+  const wizard = !s.completed_at && !sessionStorage.getItem('skipwiz');
+  if (wizard && isAdmin()) return window.ENFX_WIZARD(s);
   main();
+  if (wizard && S.admin.configured) { window.__afterSignIn = async () => window.ENFX_WIZARD(await api('setup.state')); signIn('Setup is not finished on this PC. Sign in to continue the setup wizard.'); }
 }
 function main() { window.onhashchange = route; route(); }
-window.ENFX = { api, esc, IST, badge, toast, modal, S, previewAndApply, saveFiles, route, refreshStatus, start, main, fileToB64, head };
+window.ENFX = { api, esc, IST, badge, toast, modal, S, previewAndApply, saveFiles, route, refreshStatus, start, main, fileToB64, head, showRecoveryKey, signIn, certificate };
 document.addEventListener('DOMContentLoaded', start);

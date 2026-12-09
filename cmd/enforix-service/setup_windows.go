@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"enforix.in/enforix/pkg/agent"
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -20,7 +22,7 @@ import (
 // registered and before it starts. Everything here is idempotent so repair
 // and upgrade re-run it safely. The MSI itself installs files, the service,
 // shortcuts and the Add/Remove Programs entry.
-func setup(activationCode, licenceFile, msiPath string) error {
+func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 	// A portal download ships enforix-trial.json or enforix-licence.json next to the MSI.
 	if activationCode == "" && licenceFile == "" && msiPath != "" {
 		for _, n := range []string{"enforix-licence.json", "enforix-trial.json"} {
@@ -64,6 +66,23 @@ func setup(activationCode, licenceFile, msiPath string) error {
 	dacl, _, _ := sd.DACL()
 	if err := windows.SetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
 		return fmt.Errorf("service permissions: %w", err)
+	}
+	if adm[0] != "" {
+		// ENFORIX administrator entered in the installer: stored hashed and
+		// imported by the service at first start (agent.importAdminInit).
+		// An invalid entry must not fail the whole install: the app then asks
+		// a Windows administrator to create the ENFORIX administrator.
+		if acc, err := agent.NewAdminAccount(adm[0], adm[1], adm[2]); err != nil {
+			if el, e := eventlog.Open(ServiceName); e == nil {
+				el.Warning(2, "ENFORIX administrator not created during installation: "+err.Error()+". Create it in the ENFORIX app.")
+				el.Close()
+			}
+		} else {
+			b, _ := json.Marshal(acc)
+			if err := os.WriteFile(agent.AdminInitFile(dataDir()), b, 0600); err != nil {
+				return err
+			}
+		}
 	}
 	return writeProvision(activationCode, licenceFile)
 }

@@ -67,7 +67,7 @@ func start(ctx context.Context, elog func(string)) error {
 	}
 	a, err := agent.New(agent.Config{DataDir: dir, Version: Version, IssuerKeysPEM: issuerKeys, LicenceURL: licenceURL, Reg: winreg.HKLM{},
 		Probes:         map[string]engine.Probe{"usb_storage": removableProbe, "sd_card": removableProbe},
-		CollectPosture: posture.Collect, HardwareID: hwid.Get})
+		CollectPosture: posture.Collect, HardwareID: hwid.Get, SaveToDesktop: saveToDesktop})
 	if err != nil {
 		return err
 	}
@@ -127,12 +127,15 @@ func main() {
 	code := flag.String("activation-code", "", "with -setup: activation code to use at first start")
 	licFile := flag.String("licence-file", "", "with -setup: signed licence file to use at first start")
 	removeData := flag.String("remove-data", "", "with -teardown: 1 deletes ProgramData\\ENFORIX")
+	admUser := flag.String("admin-user", "", "with -setup: ENFORIX administrator user name")
+	admEmail := flag.String("admin-email", "", "with -setup: ENFORIX administrator recovery e-mail")
+	admPass := flag.String("admin-password", "", "with -setup: ENFORIX administrator password (hashed immediately)")
 	msi := flag.String("msi", "", "with -setup: path of the MSI; a licence file next to it is used at first start")
 	flag.Parse()
 	if *doSetup || *doTeardown {
 		var err error
 		if *doSetup {
-			err = setup(*code, *licFile, *msi)
+			err = setup(*code, *licFile, *msi, [3]string{*admUser, *admEmail, *admPass})
 		} else {
 			err = teardown(*removeData == "1")
 		}

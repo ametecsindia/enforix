@@ -22,6 +22,12 @@
     <Property Id="ACTIVATIONCODE" Secure="yes" />
     <Property Id="LICENCEFILE" Secure="yes" />
     <Property Id="REMOVEDATA" Secure="yes" />
+    <!-- ENFORIX administrator (optional; also settable for silent installs). Hidden = never written to MSI logs. -->
+    <Property Id="ADMINUSER" Secure="yes" />
+    <Property Id="ADMINEMAIL" Secure="yes" />
+    <Property Id="ADMINPASSWORD" Secure="yes" />
+    <Property Id="ADMINPASSWORD2" Secure="yes" />
+    <Property Id="MsiHiddenProperties" Value="ADMINPASSWORD;ADMINPASSWORD2" />
 
     <Property Id="WINBUILD">
       <RegistrySearch Id="WinBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentBuildNumber" Type="raw" Win64="yes" />
@@ -39,7 +45,12 @@
             <ServiceInstall Id="SvcInstall" Name="ENFORIXService" DisplayName="ENFORIX Security Service"
                             Description="ENFORIX by AMETECS: applies and verifies endpoint security policies."
                             Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" />
+            <?if $(var.Preview) = 1 ?>
+            <!-- screen-capture build only (Wine cannot run the Windows service) -->
+            <ServiceControl Id="SvcControl" Name="ENFORIXService" Stop="both" Remove="uninstall" Wait="yes" />
+            <?else?>
             <ServiceControl Id="SvcControl" Name="ENFORIXService" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+            <?endif?>
           </Component>
           <Component Id="Desktop" Guid="*" Win64="yes">
             <File Id="DesktopExe" Source="$(var.Bin)/enforix-desktop.exe" KeyPath="yes" />
@@ -74,14 +85,14 @@
 
     <!-- Data folder, event source, auditors group, service recovery + permissions, first-start licence. -->
     <CustomAction Id="EnfxSetup" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="check"
-                  ExeCommand="-setup -activation-code &quot;[ACTIVATIONCODE]&quot; -licence-file &quot;[LICENCEFILE]&quot; -msi &quot;[OriginalDatabase]&quot;" />
+                  ExeCommand="-setup -activation-code &quot;[ACTIVATIONCODE]&quot; -licence-file &quot;[LICENCEFILE]&quot; -msi &quot;[OriginalDatabase]&quot; -admin-user &quot;[ADMINUSER]&quot; -admin-email &quot;[ADMINEMAIL]&quot; -admin-password &quot;[ADMINPASSWORD]&quot;" />
     <!-- Leave enforcement before the service goes away, so uninstalling never leaves a PC locked down. -->
     <CustomAction Id="EnfxTeardown" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand="-teardown -remove-data=[REMOVEDATA]" />
     <CustomAction Id="EnfxLaunch" FileKey="DesktopExe" ExeCommand="" Return="asyncNoWait" Impersonate="yes" />
     <InstallExecuteSequence>
       <Custom Action="EnfxTeardown" Sequence="1550">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
-      <Custom Action="EnfxSetup" After="InstallServices">NOT REMOVE="ALL"</Custom>
+      <Custom Action="EnfxSetup" Sequence="5801">NOT REMOVE="ALL"</Custom>
     </InstallExecuteSequence>
 
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />

@@ -265,3 +265,48 @@ func ControlsCSV(w io.Writer, prefix [][]string, cs []evidence.ControlResult) er
 	cw.Flush()
 	return cw.Error()
 }
+
+// Installation is the data for the installation certificate produced at the
+// end of setup. It never carries the administrator password or recovery key.
+type Installation struct {
+	GeneratedAt             time.Time
+	Endpoint                evidence.Endpoint
+	AdminUser, AdminEmail   string
+	Hardware                [][2]string
+	LicenceType, LicenceID  string
+	LicenceCustomer         string
+	ValidFrom, ValidUntil   time.Time
+	LicenceState            string
+	PolicyName, PolicyMode  string
+	DeviceKeyStore, SetupBy string
+	RecoveryKeyCreated      bool
+}
+
+func InstallationPDF(in *Installation, w io.Writer) error {
+	e := in.Endpoint
+	d := NewDoc("Installation Certificate", e.Organisation)
+	d.Para("This certificate records how ENFORIX was installed and configured on this PC. Keep it with your asset records; auditors may ask for it.")
+	d.H("PC details")
+	d.KV(append([][2]string{{"Computer name", e.Computer}, {"Operating system", e.OS}, {"Installation ID", dash(e.InstallID)},
+		{"Endpoint identity", e.EndpointID[:16] + "..."}, {"Device key", in.DeviceKeyStore}, {"ENFORIX version", e.AppVersion},
+		{"Organisation", dash(e.Organisation)}, {"Branch", dash(e.Branch)}, {"Asset ID", dash(e.AssetID)}}, in.Hardware...))
+	d.H("ENFORIX administrator")
+	rk := "not created yet: create one in Settings"
+	if in.RecoveryKeyCreated {
+		rk = "created and shown once during setup (not printed here)"
+	}
+	d.KV([][2]string{{"Administrator user name", dash(in.AdminUser)}, {"Recovery e-mail", dash(in.AdminEmail)}, {"Recovery key", rk},
+		{"Set up by (Windows account)", dash(in.SetupBy)}})
+	d.Para("The administrator password and the recovery key are never printed on this certificate. Only the ENFORIX administrator can change policies, exceptions or the licence on this PC.")
+	if rows := e.Asset.Rows(); len(rows) > 0 {
+		d.H("Assigned user")
+		d.KV(rows)
+	}
+	d.H("Licence")
+	d.KV([][2]string{{"Licence type", in.LicenceType}, {"Status", in.LicenceState}, {"Licensed to", dash(in.LicenceCustomer)}, {"Licence ID", dash(in.LicenceID)},
+		{"Valid from", IST(in.ValidFrom)}, {"Valid until", IST(in.ValidUntil)}})
+	d.H("Protection")
+	d.KV([][2]string{{"Policy", dash(in.PolicyName)}, {"Mode", dash(in.PolicyMode)}, {"Certificate generated", IST(in.GeneratedAt)}})
+	d.Para("Audit mode records what would be blocked without blocking it. Enforcement starts only after an administrator previews and applies a policy in Enforce mode.")
+	return d.Write(w)
+}

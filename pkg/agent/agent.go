@@ -46,6 +46,9 @@ type Config struct {
 	HTTP           *http.Client
 	Retention      time.Duration // log retention, default 365 days
 	HardwareID     func() string // hashed firmware/Machine ID, sent only for trial anti-reset
+	// SaveToDesktop writes a file to the Windows user's Desktop, readable by
+	// that user, SYSTEM and Administrators only (installation certificate).
+	SaveToDesktop func(sid, name string, data []byte) (string, error)
 }
 
 type Agent struct {
