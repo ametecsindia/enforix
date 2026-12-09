@@ -5,7 +5,7 @@ set -euo pipefail
 REF=${1:?give the commit sha}
 LIVE=/var/www/ametecs_apps/enforix_site
 API=https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs
-read -rsp "Paste GitHub token, press Enter: " T; echo
+[ -n "${T:-}" ] || { read -rsp "Paste GitHub token, press Enter: " T; echo; }
 get(){ curl -fsSL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o "$2" "$API/$1?ref=$REF"; }
 NEW=$(mktemp -d ~/enforix_site_new.XXXX)
 get site.sha256 "$NEW/site.sha256"
