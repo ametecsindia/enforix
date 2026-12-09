@@ -48,7 +48,7 @@
 | Windows service (SCM, recovery-friendly exit codes, console mode) | IMPL | `cmd/enforix-service` | Install/ACL steps in Windows guide |
 | Authenticated IPC (named pipe, token-derived roles, service-side authz) | PARTIAL | `pkg/ipc` | Authz logic IMPL-TESTED; pipe/impersonation code IMPL only |
 | Admin CLI `enforixctl` | IMPL | `cmd/enforixctl` | |
-| Desktop UI (22 pages) + 20-step setup wizard | NOT STARTED | | Next milestone (WebView2) |
+| Desktop UI (22 pages) + 20-step setup wizard | IMPL | `desktop/ui`, `cmd/enforix-desktop` | Screens checked in the Linux harness only; WebView2 on Windows NOT VERIFIED |
 
 ### Endpoint — controls
 
@@ -90,11 +90,11 @@
 | Subscription/activation state machine | IMPL-TESTED |
 | Renewal (+co-termination), revoke, transfer | IMPL-TESTED |
 | GSTIN checksum, CGST/SGST/IGST in paise | IMPL-TESTED |
-| Orders, invoices, credit notes, payment gateway, webhooks | NOT STARTED |
+| Orders, invoices, payment webhook (HMAC, idempotent) | IMPL-TESTED in Customer Portal, SANDBOX gateway only. Credit notes and a real gateway: NOT STARTED |
 | ENFORIX Central staff console (password + TOTP MFA, roles owner/admin/support, CSRF, lockout; customers, subscriptions, activation/trial codes, revoke, renew, trial + SMTP settings, audit log, staff accounts) | IMPLEMENTED, tested on Linux + PostgreSQL. Orders, GST invoices and support tickets come with the Customer Portal. Not deployed |
 | Customer Portal (sign-up with e-mail verification, one organisation per company domain, trial download zip = MSI + trial code, buy with CGST/SGST or IGST, sandbox checkout through the same HMAC-signed idempotent webhook a real gateway uses, paid subscription via Licence Manager API with approved_by=payment:<id>, invoices + PDF, PCs list / free a licence / new code, offline activation, support tickets, tenant isolation) | IMPLEMENTED, tested on Linux + PostgreSQL (server/portal). Payments SANDBOX ONLY: no real gateway connected; sandbox invoices say "NOT A TAX INVOICE" and use SBX/ numbers. Supplier GSTIN and SAC 997331 need confirmation by Ametecs accounts. Not deployed |
 | Public website enforix.in | NOT STARTED |
-| Update service & signed manifests | NOT STARTED (`TypeUpdateManifest` reserved) |
+| Update service & signed manifests | IMPL-TESTED (`pkg/update`, dev update key; production key + updates.enforix.in hosting pending) |
 | MSI installer (branded: welcome, EULA, ENFORIX administrator, finish; ARP icon/publisher/address/websites; silent properties) | BUILT with wixl; screens checked under Wine only, NOT VERIFIED ON WINDOWS. Code signing BLOCKED (no certificate) |
 | Signed software updates (Ed25519 update key, SHA-256 + size pinned MSI, no downgrades, online + offline folder) | IMPLEMENTED, e2e-tested on Linux; updates.enforix.in not hosted yet; msiexec hand-off NOT VERIFIED ON WINDOWS |
 | ENFORIX administrator account per PC (service-enforced; Windows admins read-only once it exists; PBKDF2 + lockout) | IMPLEMENTED, e2e-tested on Linux, NOT VERIFIED ON WINDOWS |

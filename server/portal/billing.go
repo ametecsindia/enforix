@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"enforix.in/enforix/pkg/report"
+	"enforix.in/enforix/server/licensing"
 )
 
 type pricing struct {
@@ -34,19 +35,10 @@ type quote struct {
 	Rate                            int64 // basis points
 }
 
-// GST: CGST+SGST split when the buyer is in the supplier's state, else IGST.
-// A buyer with no state code is treated as inter-state (IGST).
 func calcQuote(pr pricing, buyerState string, seats, years int) quote {
-	q := quote{Seats: seats, Years: years, Unit: pr.PricePerPCPaise, Rate: pr.GSTbp}
-	q.Taxable = pr.PricePerPCPaise * int64(seats) * int64(years)
-	tax := func(bp int64) int64 { return (q.Taxable*bp + 5000) / 10000 } // round half up to the paisa
-	if buyerState != "" && buyerState == pr.SupplierState {
-		q.CGST, q.SGST = tax(pr.GSTbp/2), tax(pr.GSTbp/2)
-	} else {
-		q.IGST = tax(pr.GSTbp)
-	}
-	q.Total = q.Taxable + q.CGST + q.SGST + q.IGST
-	return q
+	base := pr.PricePerPCPaise * int64(seats) * int64(years)
+	t := licensing.ComputeGST(base, int(pr.GSTbp), pr.SupplierState, buyerState) // no state => IGST
+	return quote{Seats: seats, Years: years, Unit: pr.PricePerPCPaise, Rate: pr.GSTbp, Taxable: base, CGST: t.CGSTPaise, SGST: t.SGSTPaise, IGST: t.IGSTPaise, Total: t.TotalPaise}
 }
 
 func rupees(paise int64) string {
