@@ -24,7 +24,7 @@ while (-not $target -and (Get-Date) -lt $deadline) {
   try { $target = @(Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page')[0] } catch { }
 }
 $plainLog = if (Test-Path $dlog) { (Get-Content $dlog) -join ' | ' } else { '' }
-if (-not $target) { if (-not $p.HasExited) { Stop-Process $p -Force }; Write-Host "NOCDP $Label"; return [pscustomobject]@{ nav = -1; plain = $plain; log = $plainLog; cdp = $false } } }
+if (-not $target) { if (-not $p.HasExited) { Stop-Process $p -Force }; Write-Host "NOCDP $Label"; return [pscustomobject]@{ nav = -1; plain = $plain; log = $plainLog; cdp = $false } }
 Start-Sleep $Wait   # let the page start, talk to the service and draw
 $ws = [System.Net.WebSockets.ClientWebSocket]::new(); $ct = [Threading.CancellationToken]::None
 $ws.ConnectAsync([Uri]$target.webSocketDebuggerUrl, $ct).Wait()

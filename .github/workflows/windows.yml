@@ -26,6 +26,10 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go vet ./... && GOOS=windows go vet ./...
+      - name: PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $bad = 0; Get-ChildItem -Recurse -Filter *.ps1 packaging, desktop, scripts -ErrorAction SilentlyContinue | ForEach-Object { $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e); if ($e) { $bad++; $e | ForEach-Object { "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" } } }; if ($bad) { exit 1 }
       - run: go test -race -count=1 -p 1 ./...
         env: { ENFX_TEST_PG: "postgres://postgres@localhost:5432/enforix_test" }
       - name: Throwaway CI licence key + 2-day evaluation licence (CI builds only)
