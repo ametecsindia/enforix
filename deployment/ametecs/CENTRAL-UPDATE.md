@@ -1,4 +1,4 @@
-# Update the Licence Manager to the full Central Admin (build ad2d6ad)
+# Update the Licence Manager to the full Central Admin (build bea4608)
 
 Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched.
 Database changes are additive (new tables and columns, widened checks), so the old binary still runs if you roll back.
@@ -8,12 +8,12 @@ Run as `gulab`:
 ```bash
 # 1. Download the new binary (paste your GitHub token when asked) and check it
 cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=claude/project-thread-ty72z8"; unset T
-echo "5fde548971cf3769b6f7c7f9a1cfc98dc7aba373e1fcfd911ab34c4b1bd5e65e  licence-manager" | sha256sum -c -
+echo "bc875213ec4187dfbf20b838750eb2602d088693f97f51326027f6cc5d562c37  licence-manager" | sha256sum -c -
 # must print: licence-manager: OK
 
 # 2. Back up the database and keep the current binary
 sudo install -d -m 0700 /var/backups/enforix
-sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-central-ad2d6ad.dump > /dev/null
+sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-central-bea4608.dump > /dev/null
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
 
 # 3. Install and restart only ENFORIX
@@ -24,7 +24,7 @@ sudo journalctl -u enforix-licence -n 5 --no-pager | grep -o '"version":"[^"]*"'
 curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 ```
 
-Expected: `active`, `"version":"ad2d6ad"`, `Central 200`. Then sign in at https://central.enforix.in and open **Settings & system**: every line should be grey except anything you still have to set (for example the supplier GSTIN).
+Expected: `active`, `"version":"bea4608"`, `Central 200`. Then sign in at https://central.enforix.in and open **Settings & system**: every line should be grey except anything you still have to set (for example the supplier GSTIN).
 
 ## Roll back (only if something is wrong)
 
@@ -50,7 +50,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 Expected: `active`, then `1`, then `syntax is ok` / `test is successful`. If `nginx -t` fails, put the backup back: `sudo cp -p ~/central.enforix.in.bak /etc/nginx/sites-available/central.enforix.in && sudo nginx -t`.
 
-## One-time nginx change for ticket attachments and password reset (build after ad2d6ad)
+## One-time nginx change for ticket attachments and password reset (build after bea4608)
 
 Ticket attachments are up to 5 MB, so the portal and Central accept requests up to 6 MB (the app itself enforces 5 MB per file and checks the type). The portal's sign-in rate limit also covers the new "forgot password" and "reset" pages. `nginx reload` is graceful.
 
