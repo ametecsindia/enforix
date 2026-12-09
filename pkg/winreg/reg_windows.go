@@ -4,6 +4,7 @@ package winreg
 
 import (
 	"errors"
+	"strings"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -59,5 +60,34 @@ func (HKLM) Delete(key, name string) error {
 	if err := k.DeleteValue(name); err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return err
 	}
+	k.Close()
+	pruneEmpty(key)
 	return nil
+}
+
+// pruneEmpty removes policy keys left with no values and no subkeys (e.g.
+// SOFTWARE\Policies\Google\Chrome after recovery or uninstall), walking up
+// but never above SOFTWARE\Policies. Keys with any content are untouched.
+func pruneEmpty(key string) {
+	const root = `software\policies`
+	for {
+		key = strings.Trim(key, `\`)
+		lk := strings.ToLower(key)
+		if !strings.HasPrefix(lk, root+`\`) {
+			return
+		}
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, key, registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS|registry.WOW64_64KEY)
+		if err != nil {
+			return
+		}
+		st, err := k.Stat()
+		k.Close()
+		if err != nil || st.SubKeyCount > 0 || st.ValueCount > 0 {
+			return
+		}
+		if registry.DeleteKey(registry.LOCAL_MACHINE, key) != nil {
+			return
+		}
+		key = key[:strings.LastIndex(key, `\`)]
+	}
 }

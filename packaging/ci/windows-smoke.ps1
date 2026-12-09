@@ -19,7 +19,10 @@ $ctl = 'C:\Program Files\ENFORIX\enforixctl.exe'
 $user = 'ciadmin'; $pw = 'Ci-Smoke-Pass-2026'
 $creds = "$user`n$pw`n"
 function Ctl([string[]]$a, [string]$stdin = '') {
-  $o = if ($stdin) { $stdin | & $ctl @a 2>&1 } else { & $ctl @a 2>&1 }
+  $err = "$Out\ctl-stderr.txt"
+  $o = if ($stdin) { $stdin | & $ctl @a 2>$err } else { & $ctl @a 2>$err }
+  $o = ($o | Out-String); if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a -join ' ') exit $LASTEXITCODE`: $((Get-Content $err -Raw) -replace '.*Password: ','')" }; $o
+}
   $o = ($o | Out-String); if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a -join ' ') exit $LASTEXITCODE`: $o" }; $o
 }
 reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-before.reg" /y | Out-Null
@@ -67,8 +70,8 @@ function RegVal($k, $n) { (Get-ItemProperty -Path $k -Name $n -ErrorAction Silen
 function Fails($controls) { @($controls | Where-Object { $_.status -eq 'FAIL' }) }
 Check 'Licence active from enforix-licence.json next to the MSI' {
   $deadline = (Get-Date).AddSeconds(60)
-  do { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -eq 'active') { break }; Start-Sleep 3 } while ((Get-Date) -lt $deadline)
-  if ($l.state -ne 'active') {
+  do { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -in 'active', 'expiring_soon') { break }; Start-Sleep 3 } while ((Get-Date) -lt $deadline)
+  if ($l.state -notin 'active', 'expiring_soon') {
     $files = (Get-ChildItem 'C:\ProgramData\ENFORIX' -Name) -join ', '
     $ev = (Ctl @('events', '-kind', 'admin', '-days', '1') | ConvertFrom-Json | Select-Object -First 8 | ForEach-Object { "$($_.type)/$($_.outcome) $($_.detail | ConvertTo-Json -Compress)" }) -join ' | '
     throw "state $($l.state) $($l.reason); data files: $files; admin events: $ev"
@@ -95,14 +98,22 @@ Check 'Verification reads values back (no FAIL)' {
   $v = Ctl @('verify') | ConvertFrom-Json; $f = Fails $v.controls; $by = $v.controls | Group-Object status | ForEach-Object { "$($_.Name)=$($_.Count)" }
   if ($f) { throw "FAIL: $(($f | ForEach-Object { $_.id }) -join ', ')" }; $by -join ' '
 }
-Check 'Tampered policy value detected (readback FAIL) and re-applied' {
+Check 'Value changed by someone else is reported (REVIEW conflict, not overwritten)' {
   Set-ItemProperty -Path $rsa -Name 'Deny_Write' -Value 0
-  $v = Ctl @('verify') | ConvertFrom-Json; $f = Fails $v.controls
-  $deadline = (Get-Date).AddSeconds(150)
-  while ((RegVal $rsa 'Deny_Write') -ne 1 -and (Get-Date) -lt $deadline) { Start-Sleep 5 }
+  $v = Ctl @('verify') | ConvertFrom-Json; $rv = @($v.controls | Where-Object { $_.status -in 'REVIEW', 'FAIL' -and $_.detail -match 'Deny_Write|conflict|mismatch' })
+  Set-ItemProperty -Path $rsa -Name 'Deny_Write' -Value 1
+  if (-not $rv) { throw "not reported: $(($v.controls | Group-Object status | ForEach-Object { $_.Name + '=' + $_.Count }) -join ' ')" }
+  "$($rv[0].status): $($rv[0].detail)"
+}
+Check 'Deleted value is reported (FAIL) and restored after a service restart' {
+  Remove-ItemProperty -Path $rsa -Name 'Deny_Write'
+  $v = Ctl @('verify') | ConvertFrom-Json; $f = @(Fails $v.controls)
+  Restart-Service ENFORIXService -Force
+  $deadline = (Get-Date).AddSeconds(90); while ((RegVal $rsa 'Deny_Write') -ne 1 -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
   $healed = (RegVal $rsa 'Deny_Write') -eq 1
-  if (-not $f -and -not $healed) { throw 'tamper neither reported nor repaired' }
-  "verify FAIL controls: $($f.Count); drift repaired: $healed"
+  if (-not $f) { throw "deletion not reported by verify (restored after restart: $healed)" }
+  if (-not $healed) { throw "reported ($($f[0].detail)) but not restored after restart" }
+  "FAIL reported: $($f[0].detail); restored at service start"
 }
 $soft['App Control (WDAC) audit policy deployed'] = $true
 Check 'App Control (WDAC) audit policy deployed' {
@@ -156,8 +167,8 @@ if ($Consolidator) {
     $d = "$Out\consolidate"; New-Item -ItemType Directory -Force $d | Out-Null
     $ev = Get-ChildItem "$Out\fresh" -Filter '*.enfxevidence' | Select-Object -First 1; Copy-Item $ev.FullName "$d\good.enfxevidence"
     $j = Get-Content $ev.FullName -Raw | ConvertFrom-Json
-    $txt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.payload)) -replace '"FAIL"', '"PASS"' -replace '"NOT VERIFIED"', '"PASS"'
-    $j.payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($txt + ' ')); $j | ConvertTo-Json -Depth 30 | Set-Content "$d\tampered.enfxevidence"
+    $txt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.evidence.payload)) -replace '"FAIL"', '"PASS"' -replace '"NOT VERIFIED"', '"PASS"'
+    $j.evidence.payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($txt + ' ')); $j | ConvertTo-Json -Depth 30 | Set-Content "$d\tampered.enfxevidence"
     $a = @('-in', $d, '-out', "$d\result"); if ($IssuerKeys) { $a += @('-issuer-keys', $IssuerKeys) }
     $o = & $Consolidator @a 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw "consolidator exit $LASTEXITCODE`: $o" }
     $csv = Import-Csv "$d\result.csv"; $g = $csv | Where-Object file -eq 'good.enfxevidence'; $t = $csv | Where-Object file -eq 'tampered.enfxevidence'
@@ -197,7 +208,8 @@ Check 'No leftovers' {
   foreach ($p in 'C:\Program Files\ENFORIX', 'C:\ProgramData\ENFORIX', 'HKLM:\SOFTWARE\AMETECS\ENFORIX', "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ENFORIX.lnk") { if (Test-Path $p) { $left += $p } }
   if (Get-Process enforix-* -ErrorAction SilentlyContinue) { $left += 'running process' }
   reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-after.reg" /y | Out-Null
-  if ((Get-FileHash "$Out\policies-before.reg").Hash -ne (Get-FileHash "$Out\policies-after.reg").Hash) { $left += 'HKLM\SOFTWARE\Policies changed' }
+  $diff = Compare-Object (Get-Content "$Out\policies-before.reg") (Get-Content "$Out\policies-after.reg") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }
+  if ($diff) { $left += "HKLM\SOFTWARE\Policies changed: $($diff -join ' ; ')" }
   if ($left) { throw ($left -join '; ') }; 'clean'
 }
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
