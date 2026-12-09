@@ -25,19 +25,29 @@ header{position:sticky;top:0;z-index:20;background:#0b2033f2;backdrop-filter:blu
 #menu{display:none;margin-left:auto;background:none;border:0;color:#fff;font-size:26px;cursor:pointer}
 /* hero */
 .hero{background:radial-gradient(900px 500px at 85% 20%,#1b4a5c 0,transparent 60%),var(--deep);color:#c6d6e0;padding:80px 0 72px;overflow:hidden}
-.hero .wrap{display:grid;grid-template-columns:1.05fr 1fr;gap:56px;align-items:center}
-.hero h1{color:#fff;font-size:clamp(36px,4.6vw,56px);letter-spacing:-.03em}.hero h1 span{color:var(--teal)}.hero .lead{color:#b4c8d4;font-size:19px}
+.hero .wrap{display:grid;grid-template-columns:1.08fr 1fr;gap:44px;align-items:center}
+.hero h1{color:#fff;font-size:clamp(34px,4.1vw,52px);letter-spacing:-.03em}.hero h1 span{color:var(--teal)}.hero .lead{color:#b4c8d4;font-size:19px}
 .hero .btns{display:flex;gap:12px;flex-wrap:wrap;margin:28px 0 26px}
 .checks{display:flex;flex-wrap:wrap;gap:8px 20px;padding:0;margin:0;list-style:none;font-size:14px;color:#a9bfcc}.checks li:before{content:"✓";color:var(--teal);font-weight:800;margin-right:7px}
-/* app mock */
-.mock{background:#fff;border-radius:16px;box-shadow:0 30px 80px #0008;overflow:hidden;color:var(--ink);font-size:13px}
-.mock .bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#eef3f6;border-bottom:1px solid var(--line);font-weight:700;color:var(--navy)}.mock .bar img{width:16px}.mock .bar i{margin-left:auto;font-style:normal;font-weight:600;font-size:11px;color:var(--muted)}
-.mock .body{display:grid;grid-template-columns:130px 1fr}.mock nav{background:var(--navy);padding:12px 0}.mock nav span{display:block;padding:7px 14px;color:#9fb6c4;font-size:12px}.mock nav span.on{background:#ffffff14;color:#fff;border-left:3px solid var(--teal)}
-.mock .main{padding:16px}.status{display:flex;align-items:center;gap:10px;padding:12px;border-radius:10px;background:#e8f8f4;margin-bottom:12px}.status b{display:block;color:var(--teal-d)}.status .dot{width:30px;height:30px;border-radius:50%;background:var(--teal);display:grid;place-items:center;color:#fff;font-weight:900}
-.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}.kpis div{border:1px solid var(--line);border-radius:9px;padding:9px}.kpis b{display:block;font-size:20px;color:var(--navy)}.kpis small{color:var(--muted)}
+/* app mock: modelled on the real ENFORIX desktop app */
+.tag{font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:20px;background:#e3f6f1;color:var(--teal-d);letter-spacing:.03em}.tag.block{background:#fdecea;color:var(--red)}.tag.review{background:#fdf0dc;color:#b45309}
 .row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #eef2f5}.row:last-child{border:0}
-.tag{font-size:11px;font-weight:800;padding:2px 8px;border-radius:20px;background:#e3f6f1;color:var(--teal-d)}.tag.block{background:#fdecea;color:var(--red)}.tag.review{background:#fdf3e1;color:var(--amber)}
-.mock .note{font-size:10.5px;color:var(--muted);text-align:center;padding:8px;border-top:1px solid var(--line)}
+.stage{position:relative;padding:26px 0 30px}.stage:before{content:"";position:absolute;inset:8% 4% 4% 10%;background:radial-gradient(closest-side,#24c7ad55,transparent);filter:blur(30px)}
+.win{position:relative;border-radius:12px;overflow:hidden;background:#f3f6f9;box-shadow:0 0 0 1px #ffffff1f,0 40px 90px #000a;color:var(--ink);font-size:12px;transform:perspective(1800px) rotateY(-4deg) rotateX(1deg);transform-origin:left center}
+.wbar{display:flex;align-items:center;height:30px;background:#0d2236;color:#9fb6c4;font-size:11px;padding-left:12px;gap:8px}.wbar img{width:13px}.wbar img{background:#fff;border-radius:3px;padding:1px}.wbar .ctl{margin-left:auto;display:flex}.wbar .ctl i{width:38px;height:30px;display:grid;place-items:center;font-style:normal;font-size:12px}
+.wbody{display:grid;grid-template-columns:138px 1fr}
+.side{background:linear-gradient(#102a43,#0e2539);padding:12px 8px;color:#9fb6c4;font-size:11.5px}.side .lg{display:flex;align-items:center;gap:8px;color:#fff;font-weight:800;letter-spacing:.08em;padding:2px 6px 12px;border-bottom:1px solid #ffffff14;margin-bottom:8px}.side .lg img{width:22px;background:#fff;border-radius:5px;padding:2px}
+.side b{display:block;font-size:9px;letter-spacing:.14em;color:#6f8da0;margin:10px 8px 4px}.side span{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px}.side span:before{content:"";width:6px;height:6px;border-radius:2px;background:#ffffff30}.side span.on{background:#ffffff14;color:#fff;box-shadow:inset 2px 0 var(--teal)}.side span.on:before{background:var(--teal)}
+.pane{padding:14px 16px;overflow:hidden}.pane h4{margin:0;font-size:15px;color:var(--navy)}.pane .subt{color:var(--muted);font-size:10.5px;margin-bottom:10px}
+.banner{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;background:linear-gradient(110deg,#0f3b45,#14506a);color:#cfe3ea;margin-bottom:10px}.banner .sh{width:34px;height:34px;border-radius:9px;background:#24c7ad26;display:grid;place-items:center}.banner .sh svg{width:20px;height:20px;fill:none;stroke:#6fe3cf;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.banner b{display:block;color:#fff;font-size:13px}.banner small{font-size:10.5px}.banner .live{margin-left:auto;font-size:10px;font-weight:800;color:#6fe3cf;display:flex;align-items:center;gap:6px}.banner .live:before{content:"";width:7px;height:7px;border-radius:50%;background:#24c7ad;box-shadow:0 0 0 4px #24c7ad33;animation:pulse 2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 7px #24c7ad11}}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:10px}.kpis div{background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 9px}.kpis b{display:block;font-size:17px;color:var(--navy);line-height:1.2}.kpis small{color:var(--muted);font-size:9.5px}.kpis .g b{color:var(--teal-d)}.kpis .r b{color:var(--red)}
+.tbl{background:#fff;border:1px solid var(--line);border-radius:9px;padding:4px 11px}.tbl .row{font-size:11px;padding:6px 0}.tbl .row code{font:700 10px ui-monospace,Consolas,monospace;color:var(--navy);margin-right:8px}.tbl .row em{font-style:normal;color:var(--muted)}
+.float{position:absolute;background:#fff;border-radius:11px;box-shadow:0 18px 40px #0007;color:var(--ink);font-size:11.5px;display:flex;align-items:center;gap:10px;padding:10px 13px;z-index:2}.float b{display:block;color:var(--navy);font-size:12px}.float .fi{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;flex:none}.float svg{width:17px;height:17px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.f1{left:-40px;bottom:2px;animation:bob 6s ease-in-out infinite}.f1 .fi{background:#fdecea}.f1 svg{stroke:var(--red)}
+.f2{right:-18px;top:0;animation:bob 6s ease-in-out -3s infinite}.f2 .fi{background:#e6f7f3}.f2 svg{stroke:var(--teal-d)}
+@keyframes bob{50%{transform:translateY(-6px)}}
+.mocknote{text-align:right;font-size:11px;color:#7f9aab;margin-top:14px}
 /* audience strip */
 .strip{padding:30px 0;border-bottom:1px solid var(--line)}.strip .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:14px 34px;justify-content:center;color:var(--muted);font-weight:600;font-size:15px}.strip b{color:var(--navy);font-size:13px;letter-spacing:.12em;text-transform:uppercase}
 /* pillars */
@@ -74,8 +84,8 @@ footer{background:#081a2a;color:#8fa9b9;padding:64px 0 28px;font-size:14.5px}foo
 footer .base{border-top:1px solid #ffffff14;margin-top:44px;padding-top:22px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;font-size:13px}
 @media(max-width:980px){.hero .wrap,.split,.band,.privacy{grid-template-columns:1fr}.features,.pillars{grid-template-columns:1fr 1fr}.steps{grid-template-columns:1fr 1fr}footer .cols{grid-template-columns:1fr 1fr}.links,.nav .cta{display:none}#menu{display:block}
  header.open .nav{flex-wrap:wrap;height:auto;min-height:72px;padding-bottom:18px}header.open .links{display:flex;flex-direction:column;width:100%;gap:14px;margin:0;order:3}header.open .cta{display:flex;width:100%;order:4}}
-@media(max-width:640px){section{padding:68px 0}.features,.pillars,.steps,footer .cols{grid-template-columns:1fr}.mock .body{grid-template-columns:1fr}.mock nav{display:none}.band{padding:30px}.form .two{grid-template-columns:1fr}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+@media(max-width:640px){section{padding:68px 0}.win{transform:none}.wbody{grid-template-columns:1fr;height:auto}.side{display:none}.kpis{grid-template-columns:1fr 1fr}.f1{left:6px;bottom:44px}.f2{right:6px;top:-6px}.features,.pillars,.steps,footer .cols{grid-template-columns:1fr}.mock .body{grid-template-columns:1fr}.mock nav{display:none}.band{padding:30px}.form .two{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}.float,.banner .live:before{animation:none}}
 </style>
 </head>
 <body>
@@ -101,21 +111,33 @@ footer .base{border-top:1px solid #ffffff14;margin-top:44px;padding-top:22px;dis
    <div class="btns"><a class="btn primary" href="https://portal.enforix.in/signup">Start 3-day free trial →</a><a class="btn ghost" href="#pricing">See pricing</a></div>
    <ul class="checks"><li>No payment to start</li><li>Up to 10 PCs on trial</li><li>Windows 10 and 11</li><li>Works offline</li></ul>
   </div>
-  <div class="mock" aria-label="Illustration of the ENFORIX desktop application">
-   <div class="bar"><img src="assets/shield.png" alt="">ENFORIX<i>ACCOUNTS-PC-04</i></div>
-   <div class="body">
-    <nav><span class="on">Overview</span><span>Devices</span><span>Websites</span><span>Posture</span><span>Exceptions</span><span>Reports</span><span>Licence</span></nav>
-    <div class="main">
-     <div class="status"><span class="dot">✓</span><div><b>Protection active</b>Banking operations policy</div></div>
-     <div class="kpis"><div><b>28/30</b><small>Checks passed</small></div><div><b>3</b><small>Exceptions</small></div><div><b>321</b><small>Days left</small></div></div>
-     <div class="row">USB storage<span class="tag block">BLOCKED</span></div>
-     <div class="row">Approved USB keyboard<span class="tag">ALLOWED</span></div>
-     <div class="row">Unapproved websites<span class="tag block">BLOCKED</span></div>
-     <div class="row">Bank portal, Google Meet<span class="tag">ALLOWED</span></div>
-     <div class="row">BitLocker<span class="tag review">REVIEW</span></div>
+  <div class="stage" role="img" aria-label="Illustration of the ENFORIX desktop application with sample data">
+   <div class="float f2"><span class="fi"><svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6zM14 2v6h5M9 14l2 2 5-5"/></svg></span><div><b>Audit report ready</b>Signed PDF · 28 of 30 passed</div></div>
+   <div class="win" aria-hidden="true">
+    <div class="wbar"><img src="assets/shield.png" alt="">ENFORIX · ACCOUNTS-PC-04<span class="ctl"><i>–</i><i>▢</i><i>✕</i></span></div>
+    <div class="wbody">
+     <div class="side">
+      <div class="lg"><img src="assets/shield.png" alt="">ENFORIX</div>
+      <b>PROTECTION</b><span class="on">Overview</span><span>Device Control</span><span>Web &amp; Internet</span><span>Applications</span>
+      <b>POLICY</b><span>Security Policies</span><span>Exceptions</span>
+      <b>EVIDENCE</b><span>Audit Reports</span>
+     </div>
+     <div class="pane">
+      <h4>Overview</h4><div class="subt">Current protection status of this computer</div>
+      <div class="banner"><span class="sh"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg></span><div><b>Protection active, enforcing</b><small>Banking Recovery Agency policy</small></div><span class="live">LIVE</span></div>
+      <div class="kpis"><div class="g"><b>28</b><small>Passed</small></div><div class="r"><b>1</b><small>Failed</small></div><div><b>3</b><small>Exceptions</small></div><div><b>321</b><small>Days left</small></div></div>
+      <div class="tbl">
+       <div class="row"><span><code>ENFX-DEV-001</code><em>USB mass storage</em></span><span class="tag">PASS</span></div>
+       <div class="row"><span><code>ENFX-DEV-003</code><em>Mobile phone file transfer</em></span><span class="tag">PASS</span></div>
+       <div class="row"><span><code>ENFX-WEB-001</code><em>Social media websites</em></span><span class="tag">PASS</span></div>
+       <div class="row"><span><code>ENFX-APP-001</code><em>Remote-access tools</em></span><span class="tag">PASS</span></div>
+       <div class="row"><span><code>ENFX-SYS-004</code><em>BitLocker disk encryption</em></span><span class="tag block">FAIL</span></div>
+      </div>
+     </div>
     </div>
    </div>
-   <div class="note">Illustration with sample data</div>
+   <div class="float f1"><span class="fi"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4"/><circle cx="12" cy="20" r="2"/><path d="M5 5l14 14"/></svg></span><div><b>USB drive blocked</b>SanDisk Ultra · 2 seconds ago</div></div>
+   <div class="mocknote">Illustration with sample data</div>
   </div>
  </div>
 </section>
