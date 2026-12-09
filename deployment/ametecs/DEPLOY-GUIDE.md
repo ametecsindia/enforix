@@ -20,16 +20,22 @@ Rules while doing this:
 
 ---
 
-## Step 1. Upload the files (WinSCP)
+## Step 1. Get the files onto the server
 
-Upload **all files** from the project folder `enforix/server-deploy/` to `/home/gulab/enforix-deploy/`
-on the server (make the folder in WinSCP if needed). Then in SSH:
+No WinSCP needed: the server downloads them from the private GitHub repo with a short-lived token.
+
+1. On your PC open https://github.com/settings/personal-access-tokens/new (signed in as ametecsindia).
+   Name `enforix server download`, Expiration **7 days**, Repository access **Only select repositories**
+   > `ametecsindia/enforix`, Permissions > Repository permissions > **Contents: Read-only**.
+   Click *Generate token* and copy it.
+2. In the SSH window paste this box. When it asks, paste the token (nothing shows while you paste) and press Enter:
 
 ```
-cd ~/enforix-deploy && sha256sum -c SHA256SUMS
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o enforix-deploy.tar.gz "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/enforix-deploy.tar.gz?ref=c6edf370ed9ad63aba5d484127bea47b31796f69"; unset T
+echo "38fa707dc2fdb2a46bbef1e717dcf9a22cce53d070397364cf178227c94cafc4  enforix-deploy.tar.gz" | sha256sum -c && tar -xzf enforix-deploy.tar.gz && cd ~/enforix-deploy && sha256sum -c SHA256SUMS
 ```
 
-Every line must end in `OK`.
+Every line must end in `OK`. Then delete the token at https://github.com/settings/personal-access-tokens.
 
 ## Step 2. PostgreSQL (database)
 
