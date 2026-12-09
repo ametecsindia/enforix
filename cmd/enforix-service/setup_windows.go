@@ -1,0 +1,109 @@
+//go:build windows
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc/eventlog"
+	"golang.org/x/sys/windows/svc/mgr"
+)
+
+// setup runs from the MSI (deferred, as SYSTEM) after the service is
+// registered and before it starts. Everything here is idempotent so repair
+// and upgrade re-run it safely. The MSI itself installs files, the service,
+// shortcuts and the Add/Remove Programs entry.
+func setup(activationCode, licenceFile, msiPath string) error {
+	// A portal download ships enforix-trial.json or enforix-licence.json next to the MSI.
+	if activationCode == "" && licenceFile == "" && msiPath != "" {
+		for _, n := range []string{"enforix-licence.json", "enforix-trial.json"} {
+			if p := filepath.Join(filepath.Dir(msiPath), n); fileExists(p) {
+				licenceFile = p
+				break
+			}
+		}
+	}
+	if err := secureDir(dataDir()); err != nil {
+		return fmt.Errorf("data folder: %w", err)
+	}
+	if err := eventlog.InstallAsEventCreate(ServiceName, eventlog.Error|eventlog.Warning|eventlog.Info); err != nil && !strings.Contains(err.Error(), "exists") {
+		return fmt.Errorf("event source: %w", err)
+	}
+	// Local group for read-only evidence access (net.exe: no netapi32 binding in x/sys).
+	if out, err := exec.Command("net", "localgroup", "ENFORIX Auditors", "/add", "/comment:Read-only access to ENFORIX evidence").CombinedOutput(); err != nil && !strings.Contains(string(out), "1379") {
+		return fmt.Errorf("auditors group: %s", strings.TrimSpace(string(out)))
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return fmt.Errorf("service not registered: %w", err)
+	}
+	defer s.Close()
+	if err := s.SetRecoveryActions([]mgr.RecoveryAction{
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: 30 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: 60 * time.Second}}, 86400); err != nil {
+		return fmt.Errorf("recovery actions: %w", err)
+	}
+	// Standard users may query the service but not stop or reconfigure it.
+	sd, err := windows.SecurityDescriptorFromString("D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)")
+	if err != nil {
+		return err
+	}
+	dacl, _, _ := sd.DACL()
+	if err := windows.SetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		return fmt.Errorf("service permissions: %w", err)
+	}
+	return writeProvision(activationCode, licenceFile)
+}
+
+// writeProvision stores what the agent activates at first start
+// (agent.autoProvision): a portal activation code or a signed licence file.
+func writeProvision(code, file string) error {
+	var data []byte
+	switch {
+	case file != "":
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return fmt.Errorf("licence file: %w", err)
+		}
+		data = b
+	case code != "":
+		data, _ = json.Marshal(map[string]string{"activation_code": strings.TrimSpace(code)})
+	default:
+		return nil
+	}
+	return os.WriteFile(filepath.Join(dataDir(), "provision.json"), data, 0600)
+}
+
+// teardown runs on uninstall before the service is removed: it leaves
+// enforcement first (emergency recovery removes only ENFORIX policy values),
+// so uninstalling never leaves a PC locked down. Data stays unless the
+// administrator passes REMOVEDATA=1.
+func teardown(removeData bool) error {
+	exe, _ := os.Executable()
+	ctl := filepath.Join(filepath.Dir(exe), "enforixctl.exe")
+	out, err := exec.Command(ctl, "recovery", "enter", "-reason", "uninstall").CombinedOutput()
+	if err != nil {
+		// Service may already be stopped: the MSI still removes it; report but do not block uninstall.
+		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)
+	}
+	_ = eventlog.Remove(ServiceName)
+	if removeData {
+		return os.RemoveAll(dataDir())
+	}
+	return nil
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

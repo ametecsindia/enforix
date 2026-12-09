@@ -144,13 +144,16 @@ func Dial() (*Conn, error) {
 func (c *Conn) Close() error { return c.f.Close() }
 
 // Call sends one request and returns the response.
-func Call(cmd string, args any) (*Response, error) {
+func Call(cmd string, args any) (*Response, error) { return CallAs("", cmd, args) }
+
+// CallAs sends a request with an ENFORIX administrator session token.
+func CallAs(token, cmd string, args any) (*Response, error) {
 	c, err := Dial()
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	req := Request{Cmd: cmd}
+	req := Request{Cmd: cmd, Token: token}
 	if args != nil {
 		if req.Args, err = json.Marshal(args); err != nil {
 			return nil, err

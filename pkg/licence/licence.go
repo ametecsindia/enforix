@@ -210,3 +210,22 @@ func FreshEnough(created, now time.Time, window time.Duration) error {
 	}
 	return nil
 }
+
+// TypeAdminResetReq asks the licence server to e-mail a password-reset code
+// to the ENFORIX administrator of an activated PC. The PC generates the code
+// and keeps only its hash; the server is a rate-limited mail relay for
+// licensed devices and stores neither the code nor the address.
+const TypeAdminResetReq = "enforix.admin-reset-request.v1"
+
+type AdminResetRequest struct {
+	LicenceID      string    `json:"licence_id"`
+	InstallationID string    `json:"installation_id"`
+	Email          string    `json:"email"`
+	Code           string    `json:"code"`
+	Nonce          string    `json:"nonce"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+func SignAdminReset(r AdminResetRequest, key crypto.Signer) (*sign.Envelope, error) {
+	return sign.SignJSON(TypeAdminResetReq, r, key, true)
+}

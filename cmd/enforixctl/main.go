@@ -36,6 +36,8 @@ const usage = `ENFORIX by AMETECS - enforixctl
   assess                                   run the Windows security assessment now
   licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
   recovery enter -reason R | exit
+  admin    status | create | password | recovery-key | reset-key | reset-email
+           ENFORIX administrator account (separate from Windows accounts)
 `
 
 func main() {
@@ -118,6 +120,8 @@ func main() {
 		show(do("org.set", map[string]string{"organisation": *n, "branch": *b, "asset_id": *a}))
 	case "licence", "license":
 		licenceCmd(args)
+	case "admin":
+		adminCmd(arg(args, 0))
 	case "recovery":
 		if arg(args, 0) == "exit" {
 			show(do("recovery.exit", nil))
@@ -225,10 +229,24 @@ func licenceCmd(args []string) {
 	}
 }
 
+var token string
+
+// do runs a command; when the service asks for the ENFORIX administrator it
+// prompts for the user name and password once and retries.
 func do(cmd string, args any) json.RawMessage {
-	r, err := ipc.Call(cmd, args)
+	r, err := ipc.CallAs(token, cmd, args)
 	if err != nil {
 		fail(err.Error())
+	}
+	if !r.OK && token == "" && strings.Contains(r.Error, "sign in as the ENFORIX administrator") {
+		user := prompt("ENFORIX administrator user name: ", true)
+		pw := prompt("Password: ", false)
+		var out struct {
+			Token string `json:"token"`
+		}
+		json.Unmarshal(do("admin.login", map[string]string{"user": user, "password": pw}), &out)
+		token = out.Token
+		return do(cmd, args)
 	}
 	if !r.OK {
 		fail(r.Error)

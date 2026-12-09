@@ -1,0 +1,491 @@
+package agent
+
+// ENFORIX administrator account: one per installation, separate from Windows
+// accounts. Once it exists every policy-changing command needs an ENFORIX
+// admin session (enforced in ipc.Dispatcher via Agent.role), whatever the
+// caller's Windows group. Recovery: printable recovery key (offline), then
+// an e-mailed code relayed by the licence server (online).
+
+import (
+	"context"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/mail"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"enforix.in/enforix/pkg/ipc"
+	"enforix.in/enforix/pkg/licence"
+	"enforix.in/enforix/pkg/sign"
+)
+
+const (
+	pbkdfIter      = 600_000 // OWASP 2023 guidance for PBKDF2-HMAC-SHA256
+	sessionIdle    = 15 * time.Minute
+	resetCodeTTL   = 15 * time.Minute
+	maxFreeFails   = 5
+	minPasswordLen = 10
+	systemSID      = "S-1-5-18" // installer and service actions; a Windows admin can reach SYSTEM anyway
+)
+
+type AdminAccount struct {
+	User        string    `json:"user"`
+	Email       string    `json:"email"`
+	Hash        string    `json:"hash"`
+	RecoveryKey string    `json:"recovery_hash,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type session struct {
+	sid  string
+	seen time.Time
+}
+
+type adminSessions struct {
+	mu sync.Mutex
+	m  map[string]*session
+}
+
+func hashSecret(secret string) string {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	k, _ := pbkdf2.Key(sha256.New, secret, salt, pbkdfIter, 32)
+	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdfIter, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(k))
+}
+
+func checkSecret(stored, secret string) bool {
+	var iter int
+	p := strings.Split(stored, "$")
+	if len(p) != 4 || p[0] != "pbkdf2-sha256" {
+		return false
+	}
+	if _, err := fmt.Sscan(p[1], &iter); err != nil || iter < 100_000 {
+		return false
+	}
+	salt, e1 := base64.RawStdEncoding.DecodeString(p[2])
+	want, e2 := base64.RawStdEncoding.DecodeString(p[3])
+	if e1 != nil || e2 != nil {
+		return false
+	}
+	got, _ := pbkdf2.Key(sha256.New, secret, salt, iter, len(want))
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// NewRecoveryKey: 125 random bits, printed as 5 groups of 5 (Crockford-ish base32).
+func NewRecoveryKey() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	s := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b)[:25]
+	return s[0:5] + "-" + s[5:10] + "-" + s[10:15] + "-" + s[15:20] + "-" + s[20:25]
+}
+
+func normKey(k string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(k)))
+}
+
+func ValidatePassword(user, pw string) error {
+	if len([]rune(pw)) < minPasswordLen {
+		return fmt.Errorf("password must be at least %d characters", minPasswordLen)
+	}
+	if strings.Contains(strings.ToLower(pw), strings.ToLower(user)) {
+		return errors.New("password must not contain the user name")
+	}
+	return nil
+}
+
+// NewAdminAccount validates and hashes; used by setup (MSI) and the wizard.
+func NewAdminAccount(user, email, password string) (*AdminAccount, error) {
+	user = strings.TrimSpace(user)
+	if len(user) < 3 || len(user) > 64 || strings.ContainsAny(user, `\/"<>`) {
+		return nil, errors.New("user name must be 3-64 characters")
+	}
+	if a, err := mail.ParseAddress(strings.TrimSpace(email)); err != nil || a.Name != "" {
+		return nil, errors.New("enter a valid recovery e-mail address")
+	}
+	if err := ValidatePassword(user, password); err != nil {
+		return nil, err
+	}
+	return &AdminAccount{User: user, Email: strings.TrimSpace(email), Hash: hashSecret(password), CreatedAt: time.Now().UTC()}, nil
+}
+
+// AdminInitFile is written by the MSI (already hashed) and imported by the
+// service at first start, before any IPC is served.
+func AdminInitFile(dataDir string) string { return filepath.Join(dataDir, "admin-init.json") }
+
+func (a *Agent) admin() *AdminAccount {
+	s, _ := a.Store.Get("admin")
+	if s == "" {
+		return nil
+	}
+	var acc AdminAccount
+	if json.Unmarshal([]byte(s), &acc) != nil {
+		return nil
+	}
+	return &acc
+}
+
+func (a *Agent) saveAdmin(acc *AdminAccount) error {
+	b, _ := json.Marshal(acc)
+	return a.Store.Set("admin", string(b))
+}
+
+func (a *Agent) importAdminInit() {
+	f := AdminInitFile(a.cfg.DataDir)
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return
+	}
+	var acc AdminAccount
+	if a.admin() == nil && json.Unmarshal(b, &acc) == nil && acc.User != "" && strings.HasPrefix(acc.Hash, "pbkdf2-sha256$") {
+		if a.saveAdmin(&acc) == nil {
+			a.logAdmin(ipc.Caller{User: "installer"}, "admin.created", "ok", map[string]any{"user": acc.User, "via": "installer"})
+		}
+	}
+	os.Remove(f)
+}
+
+// role is the Dispatcher hook: a valid ENFORIX session makes the caller an
+// administrator; without one, Windows administrators are read-only once an
+// ENFORIX admin exists (before that they may run setup and create it).
+func (a *Agent) role(token string, c ipc.Caller) ipc.Role {
+	if c.SID == systemSID {
+		return ipc.RoleAdmin
+	}
+	if token != "" && a.sessionOK(token, c.SID) {
+		return ipc.RoleAdmin
+	}
+	if c.Role == ipc.RoleAdmin && a.admin() != nil {
+		return ipc.RoleAuditor
+	}
+	return c.Role
+}
+
+func (a *Agent) sessionOK(token, sid string) bool {
+	a.sess.mu.Lock()
+	defer a.sess.mu.Unlock()
+	s := a.sess.m[token]
+	if s == nil || s.sid != sid || time.Since(s.seen) > sessionIdle {
+		delete(a.sess.m, token)
+		return false
+	}
+	s.seen = time.Now()
+	return true
+}
+
+func (a *Agent) newSession(sid string) string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	t := base64.RawURLEncoding.EncodeToString(b)
+	a.sess.mu.Lock()
+	defer a.sess.mu.Unlock()
+	if a.sess.m == nil {
+		a.sess.m = map[string]*session{}
+	}
+	a.sess.m[t] = &session{sid: sid, seen: time.Now()}
+	return t
+}
+
+func (a *Agent) dropSessions() {
+	a.sess.mu.Lock()
+	a.sess.m = nil
+	a.sess.mu.Unlock()
+}
+
+// ---- lockout (shared by password, recovery key and e-mailed code) -------
+
+type failState struct {
+	N     int       `json:"n"`
+	Until time.Time `json:"until"`
+}
+
+func (a *Agent) fails() failState {
+	var f failState
+	s, _ := a.Store.Get("admin.fails")
+	json.Unmarshal([]byte(s), &f)
+	return f
+}
+
+func (a *Agent) lockedFor() time.Duration {
+	if d := a.fails().Until.Sub(a.now()); d > 0 {
+		return d
+	}
+	return 0
+}
+
+func (a *Agent) recordFail() {
+	f := a.fails()
+	f.N++
+	if f.N >= maxFreeFails {
+		d := time.Minute << min(f.N-maxFreeFails, 6) // 1, 2, 4 ... 64 min
+		f.Until = a.now().Add(min(d, time.Hour))
+	}
+	b, _ := json.Marshal(f)
+	a.Store.Set("admin.fails", string(b))
+}
+
+func (a *Agent) clearFails() { a.Store.Set("admin.fails", "") }
+
+func errLocked(d time.Duration) error {
+	return fmt.Errorf("too many failed attempts; try again in %d minute(s)", int(d.Minutes())+1)
+}
+
+// ---- e-mailed reset code --------------------------------------------------
+
+type resetState struct {
+	Hash    string    `json:"hash"`
+	Email   string    `json:"email"`
+	Expires time.Time `json:"expires"`
+	Tries   int       `json:"tries"`
+}
+
+func maskEmail(e string) string {
+	at := strings.LastIndex(e, "@")
+	if at < 1 {
+		return "***"
+	}
+	return e[:1] + strings.Repeat("*", max(at-1, 2)) + e[at:]
+}
+
+func (a *Agent) sendResetCode(ctx context.Context) (string, error) {
+	acc := a.admin()
+	if acc == nil {
+		return "", errors.New("no ENFORIX administrator is set up")
+	}
+	s := a.LicenceStatus()
+	if s.Licence == nil || s.Licence.DeviceFingerprint == "" {
+		return "", errors.New("e-mail reset needs an activated licence and internet access; use the recovery key")
+	}
+	n, _ := rand.Int(rand.Reader, big.NewInt(100_000_000))
+	code := fmt.Sprintf("%08d", n.Int64())
+	env, err := licence.SignAdminReset(licence.AdminResetRequest{LicenceID: s.Licence.LicenceID, InstallationID: sign.InstallationID(a.EndpointID()),
+		Email: acc.Email, Code: code, Nonce: nonce(), CreatedAt: time.Now().UTC()}, a.key)
+	if err != nil {
+		return "", err
+	}
+	if _, err := a.post(ctx, "/api/v1/admin-reset", env); err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(resetState{Hash: hashSecret(code), Email: acc.Email, Expires: a.now().Add(resetCodeTTL)})
+	a.Store.Set("admin.reset", string(b))
+	return maskEmail(acc.Email), nil
+}
+
+func (a *Agent) checkResetCode(code string) bool {
+	var r resetState
+	s, _ := a.Store.Get("admin.reset")
+	if json.Unmarshal([]byte(s), &r) != nil || r.Hash == "" || a.now().After(r.Expires) || r.Tries >= 5 {
+		return false
+	}
+	acc := a.admin()
+	if acc == nil || !strings.EqualFold(acc.Email, r.Email) {
+		return false
+	}
+	if checkSecret(r.Hash, strings.TrimSpace(code)) {
+		a.Store.Set("admin.reset", "")
+		return true
+	}
+	r.Tries++
+	b, _ := json.Marshal(r)
+	a.Store.Set("admin.reset", string(b))
+	return false
+}
+
+// ---- IPC commands ----------------------------------------------------------
+
+func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
+	E, S := ipc.RoleEmployee, ipc.RoleAdmin
+	type creds struct {
+		User, Email, Password, NewPassword, RecoveryKey, Code string
+	}
+	parse := func(raw json.RawMessage) (creds, error) {
+		var c struct {
+			User        string `json:"user"`
+			Email       string `json:"email"`
+			Password    string `json:"password"`
+			NewPassword string `json:"new_password"`
+			RecoveryKey string `json:"recovery_key"`
+			Code        string `json:"code"`
+		}
+		err := json.Unmarshal(raw, &c)
+		return creds{c.User, c.Email, c.Password, c.NewPassword, c.RecoveryKey, c.Code}, err
+	}
+
+	d.Register("admin.state", E, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		acc := a.admin()
+		out := map[string]any{"configured": acc != nil, "locked_seconds": int(a.lockedFor().Seconds())}
+		if acc != nil {
+			out["user"] = acc.User
+			out["email"] = maskEmail(acc.Email)
+			out["has_recovery_key"] = acc.RecoveryKey != ""
+		}
+		return out, nil
+	})
+	// First administrator: Windows administrator (elevated) only, and only once.
+	d.Register("admin.create", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		if a.admin() != nil {
+			return nil, errors.New("an ENFORIX administrator already exists")
+		}
+		x, err := parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		acc, err := NewAdminAccount(x.User, x.Email, x.Password)
+		if err != nil {
+			return nil, err
+		}
+		key := NewRecoveryKey()
+		acc.RecoveryKey = hashSecret(normKey(key))
+		if err := a.saveAdmin(acc); err != nil {
+			return nil, err
+		}
+		a.logAdmin(c, "admin.created", "ok", map[string]any{"user": acc.User})
+		return map[string]any{"token": a.newSession(c.SID), "recovery_key": key}, nil
+	})
+	d.Register("admin.login", E, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		acc := a.admin()
+		if acc == nil {
+			return nil, errors.New("no ENFORIX administrator is set up yet")
+		}
+		if l := a.lockedFor(); l > 0 {
+			return nil, errLocked(l)
+		}
+		if !strings.EqualFold(strings.TrimSpace(x.User), acc.User) || !checkSecret(acc.Hash, x.Password) {
+			a.recordFail()
+			a.logAdmin(c, "admin.login", "denied", nil)
+			return nil, errors.New("user name or password is incorrect")
+		}
+		a.clearFails()
+		a.logAdmin(c, "admin.login", "ok", map[string]any{"user": acc.User})
+		return map[string]any{"token": a.newSession(c.SID), "needs_recovery_key": acc.RecoveryKey == ""}, nil
+	})
+	d.Register("admin.logout", E, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		var x struct {
+			Token string `json:"token"`
+		}
+		json.Unmarshal(raw, &x)
+		a.sess.mu.Lock()
+		delete(a.sess.m, x.Token)
+		a.sess.mu.Unlock()
+		return "ok", nil
+	})
+	d.Register("admin.change_password", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		acc := a.admin()
+		if acc == nil || !checkSecret(acc.Hash, x.Password) {
+			a.recordFail()
+			return nil, errors.New("current password is incorrect")
+		}
+		if err := ValidatePassword(acc.User, x.NewPassword); err != nil {
+			return nil, err
+		}
+		acc.Hash = hashSecret(x.NewPassword)
+		a.logAdmin(c, "admin.password_changed", "ok", nil)
+		return "ok", a.saveAdmin(acc)
+	})
+	d.Register("admin.update_email", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		acc := a.admin()
+		if acc == nil {
+			return nil, errors.New("no ENFORIX administrator")
+		}
+		if e, err := mail.ParseAddress(strings.TrimSpace(x.Email)); err != nil || e.Name != "" {
+			return nil, errors.New("enter a valid e-mail address")
+		}
+		acc.Email = strings.TrimSpace(x.Email)
+		a.logAdmin(c, "admin.email_changed", "ok", nil)
+		return "ok", a.saveAdmin(acc)
+	})
+	// New printable recovery key (replaces the old one). Shown once.
+	d.Register("admin.recovery_key", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		acc := a.admin()
+		if acc == nil {
+			return nil, errors.New("no ENFORIX administrator")
+		}
+		key := NewRecoveryKey()
+		acc.RecoveryKey = hashSecret(normKey(key))
+		a.logAdmin(c, "admin.recovery_key_created", "ok", nil)
+		return map[string]any{"recovery_key": key}, a.saveAdmin(acc)
+	})
+	reset := func(c ipc.Caller, x creds, ok func(*AdminAccount) bool, via string) (any, error) {
+		acc := a.admin()
+		if acc == nil {
+			return nil, errors.New("no ENFORIX administrator is set up")
+		}
+		if l := a.lockedFor(); l > 0 {
+			return nil, errLocked(l)
+		}
+		if err := ValidatePassword(acc.User, x.NewPassword); err != nil {
+			return nil, err
+		}
+		if !ok(acc) {
+			a.recordFail()
+			a.logAdmin(c, "admin.password_reset", "denied", map[string]any{"via": via})
+			return nil, fmt.Errorf("the %s is not valid", via)
+		}
+		a.clearFails()
+		acc.Hash = hashSecret(x.NewPassword)
+		out := map[string]any{"user": acc.User}
+		if via == "recovery key" { // a used key is spent: issue a new one
+			key := NewRecoveryKey()
+			acc.RecoveryKey = hashSecret(normKey(key))
+			out["recovery_key"] = key
+		}
+		if err := a.saveAdmin(acc); err != nil {
+			return nil, err
+		}
+		a.dropSessions()
+		a.logAdmin(c, "admin.password_reset", "ok", map[string]any{"via": via})
+		out["token"] = a.newSession(c.SID)
+		return out, nil
+	}
+	d.Register("admin.reset_with_key", E, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		return reset(c, x, func(acc *AdminAccount) bool {
+			return acc.RecoveryKey != "" && checkSecret(acc.RecoveryKey, normKey(x.RecoveryKey))
+		}, "recovery key")
+	})
+	d.Register("admin.reset_request", E, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		if l := a.lockedFor(); l > 0 {
+			return nil, errLocked(l)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		to, err := a.sendResetCode(ctx)
+		a.logAdmin(c, "admin.reset_code_requested", map[bool]string{true: "ok", false: "error"}[err == nil], nil)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"sent_to": to, "expires_minutes": int(resetCodeTTL.Minutes())}, nil
+	})
+	d.Register("admin.reset_with_code", E, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		return reset(c, x, func(*AdminAccount) bool { return a.checkResetCode(x.Code) }, "e-mailed code")
+	})
+}

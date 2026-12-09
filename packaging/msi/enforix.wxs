@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ENFORIX MSI (built with wixl, see build.sh). Per-machine, x64. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="ENFORIX" Language="1033" Version="$(var.Version)"
+           Manufacturer="Ametecs India Private Limited" UpgradeCode="6F47C60C-07C6-4AA1-94B9-F2485B897F18">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="ENFORIX endpoint security, policy enforcement and compliance"
+             Comments="Enforce. Protect. Comply. https://enforix.in" Manufacturer="Ametecs India Private Limited" />
+    <Media Id="1" Cabinet="enforix.cab" EmbedCab="yes" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ENFORIX is already installed." />
+
+    <Icon Id="EnforixIcon" SourceFile="assets/enforix.ico" />
+    <Property Id="ARPPRODUCTICON" Value="EnforixIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://enforix.in" />
+    <Property Id="ARPHELPLINK" Value="https://enforix.in" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://enforix.in" />
+    <Property Id="ARPCONTACT" Value="Ametecs India Private Limited, Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India. https://ametecsindia.com" />
+    <Property Id="ARPCOMMENTS" Value="Enforce. Protect. Comply. Endpoint security, policy enforcement and compliance evidence for Windows." />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- Silent deployment: msiexec /i ENFORIX.msi /qn ACTIVATIONCODE=XXXX  or  LICENCEFILE=C:\path\licence.json -->
+    <Property Id="ACTIVATIONCODE" Secure="yes" />
+    <Property Id="LICENCEFILE" Secure="yes" />
+    <Property Id="REMOVEDATA" Secure="yes" />
+
+    <Property Id="WINBUILD">
+      <RegistrySearch Id="WinBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentBuildNumber" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="WEBVIEW2">
+      <RegistrySearch Id="WebView2" Root="HKLM" Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Win64="yes" />
+    </Property>
+    <Condition Message="ENFORIX needs 64-bit Windows 10 22H2, Windows 10 LTSC 2021 or Windows 11.">Installed OR (VersionNT64 AND WINBUILD &gt;= 19044)</Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="ENFORIX">
+          <Component Id="Service" Guid="*" Win64="yes">
+            <File Id="ServiceExe" Source="$(var.Bin)/enforix-service.exe" KeyPath="yes" />
+            <ServiceInstall Id="SvcInstall" Name="ENFORIXService" DisplayName="ENFORIX Security Service"
+                            Description="ENFORIX by AMETECS: applies and verifies endpoint security policies."
+                            Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" />
+            <ServiceControl Id="SvcControl" Name="ENFORIXService" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+          </Component>
+          <Component Id="Desktop" Guid="*" Win64="yes">
+            <File Id="DesktopExe" Source="$(var.Bin)/enforix-desktop.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="Ctl" Guid="*" Win64="yes">
+            <File Id="CtlExe" Source="$(var.Bin)/enforixctl.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="Consolidator" Guid="*" Win64="yes">
+            <File Id="ConsolidatorExe" Source="$(var.Bin)/enforix-consolidator.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="Eula" Guid="*" Win64="yes">
+            <File Id="EulaTxt" Name="EULA.txt" Source="EULA.txt" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="*" Win64="yes">
+          <Shortcut Id="EnforixShortcut" Name="ENFORIX" Description="ENFORIX endpoint security" Target="[INSTALLDIR]enforix-desktop.exe" WorkingDirectory="INSTALLDIR" Icon="EnforixIcon" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\AMETECS\ENFORIX" Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Complete" Title="ENFORIX" Level="1">
+      <ComponentRef Id="Service" />
+      <ComponentRef Id="Desktop" />
+      <ComponentRef Id="Ctl" />
+      <ComponentRef Id="Consolidator" />
+      <ComponentRef Id="Eula" />
+      <ComponentRef Id="StartMenu" />
+    </Feature>
+
+    <!-- Data folder, event source, auditors group, service recovery + permissions, first-start licence. -->
+    <CustomAction Id="EnfxSetup" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="-setup -activation-code &quot;[ACTIVATIONCODE]&quot; -licence-file &quot;[LICENCEFILE]&quot; -msi &quot;[OriginalDatabase]&quot;" />
+    <!-- Leave enforcement before the service goes away, so uninstalling never leaves a PC locked down. -->
+    <CustomAction Id="EnfxTeardown" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="-teardown -remove-data=[REMOVEDATA]" />
+    <CustomAction Id="EnfxLaunch" FileKey="DesktopExe" ExeCommand="" Return="asyncNoWait" Impersonate="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="EnfxTeardown" Sequence="1550">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="EnfxSetup" After="InstallServices">NOT REMOVE="ALL"</Custom>
+    </InstallExecuteSequence>
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <UIRef Id="ENFORIX_UI" />
+  </Product>
+</Wix>

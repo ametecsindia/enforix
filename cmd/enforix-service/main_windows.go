@@ -122,7 +122,26 @@ func (s *service) Execute(args []string, r <-chan svc.ChangeRequest, st chan<- s
 
 func main() {
 	console := flag.Bool("console", false, "run in the foreground (debugging, as Administrator)")
+	doSetup := flag.Bool("setup", false, "installer action: data folder, event source, auditors group, service recovery and permissions")
+	doTeardown := flag.Bool("teardown", false, "installer action: leave enforcement before uninstall")
+	code := flag.String("activation-code", "", "with -setup: activation code to use at first start")
+	licFile := flag.String("licence-file", "", "with -setup: signed licence file to use at first start")
+	removeData := flag.String("remove-data", "", "with -teardown: 1 deletes ProgramData\\ENFORIX")
+	msi := flag.String("msi", "", "with -setup: path of the MSI; a licence file next to it is used at first start")
 	flag.Parse()
+	if *doSetup || *doTeardown {
+		var err error
+		if *doSetup {
+			err = setup(*code, *licFile, *msi)
+		} else {
+			err = teardown(*removeData == "1")
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "ENFORIX:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if is, _ := svc.IsWindowsService(); is && !*console {
 		el, _ := eventlog.Open(ServiceName)
 		if err := svc.Run(ServiceName, &service{elog: el}); err != nil && el != nil {

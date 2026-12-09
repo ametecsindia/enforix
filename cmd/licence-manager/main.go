@@ -49,6 +49,13 @@ func main() {
 	must(licensing.Migrate(ctx, db), "migrate")
 	s := licensing.New(db, key, strings.TrimSpace(string(tok)))
 	s.Log = log
+	if f := os.Getenv("ENFX_SMTP_PASSWORD_FILE"); f != "" {
+		pw, err := os.ReadFile(f)
+		must(err, "read SMTP password")
+		s.SMTPPassword = strings.TrimSpace(string(pw))
+	} else {
+		log.Warn("ENFX_SMTP_PASSWORD_FILE not set: administrator reset e-mails are disabled")
+	}
 	addr := os.Getenv("ENFX_LISTEN")
 	if addr == "" {
 		addr = "127.0.0.1:8081"

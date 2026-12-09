@@ -23,7 +23,7 @@ import (
 	"enforix.in/enforix/pkg/winreg"
 )
 
-const bridge = `window.enfx=(cmd,args)=>fetch('/api',{method:'POST',body:JSON.stringify({cmd,args:args??null})}).then(r=>r.json());
+const bridge = `window.enfx=(cmd,args)=>fetch('/api',{method:'POST',body:JSON.stringify({cmd,args:args??null,token:window.__tok||''})}).then(r=>r.json());
 window.saveFile=(name,b64)=>fetch('/save',{method:'POST',body:JSON.stringify({name,b64})}).then(r=>r.json());`
 
 func main() {
@@ -58,7 +58,7 @@ func main() {
 		log.Fatal(err)
 	}
 	go a.Run(context.Background()) // same background loop as the Windows service
-	caller := ipc.Caller{User: *user, Role: ipc.Role(*role)}
+	caller := ipc.Caller{User: *user, SID: "S-1-5-21-0-0-0-1001", Role: ipc.Role(*role)}
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(ui.Page(bridge)))

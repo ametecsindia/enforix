@@ -1,0 +1,26 @@
+ENFORIX END-USER LICENCE AGREEMENT
+
+Ametecs India Private Limited ("AMETECS"), Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India.
+
+Please read this agreement before installing ENFORIX. By selecting "I accept" and installing, you agree to these terms on behalf of the organisation that owns this computer.
+
+1. Licence. ENFORIX is licensed, not sold, per computer per year, paid in advance. Each licence is bound to one computer by a device key created on that computer. A free trial or evaluation licence is valid only for the period shown in the product.
+
+2. What ENFORIX does. ENFORIX applies the security policies that your administrator chooses (for example USB storage, websites, devices and applications) using Windows and browser policy settings, checks that they remain in place, and produces evidence reports.
+
+3. What ENFORIX does not do. ENFORIX does not take screenshots, record the screen, webcam or microphone, log keystrokes, track attendance, idle time or productivity, or collect browsing history, messages, clipboard contents or documents. It does not send logs or reports to AMETECS. When it activates or renews a licence it sends only machine details: company name, computer name, Windows and ENFORIX versions, the device public key and a one-way hash of the hardware identifier. Details you enter about the person using this computer stay on this computer.
+
+4. Expiry. When a licence expires ENFORIX keeps the protection that is already applied; it never removes protection because a licence has expired. Policy changes and new reports need a valid licence.
+
+5. Reports. ENFORIX reports are technical evidence of configuration on the date they were produced. They are not a certification, audit opinion or approval by any bank, regulator or authority.
+
+6. Your responsibilities. Test policies in Audit mode before enforcing them. Keep the emergency recovery details safe. ENFORIX complements, and does not replace, antivirus and backup software.
+
+7. Restrictions. You may not reverse engineer, resell, sublicense or circumvent the licence controls of ENFORIX except where the law allows it.
+
+8. Warranty and liability. ENFORIX is provided with reasonable care. To the extent the law allows, AMETECS is not liable for indirect or consequential loss, and its total liability is limited to the licence fees paid for the affected computers in the twelve months before the claim.
+
+9. Law. This agreement is governed by the laws of India, and the courts at Hyderabad, Telangana have jurisdiction.
+
+Full and current terms: https://enforix.in/terms
+Ametecs India Private Limited: https://ametecsindia.com

@@ -40,10 +40,15 @@ type Server struct {
 	Now        func() time.Time
 	Log        *slog.Logger
 	limiter    *limiter
+	// SMTPPassword comes from ENFX_SMTP_PASSWORD_FILE (never the DB or Git).
+	SMTPPassword string
+	// Mail replaces SMTP delivery in tests.
+	Mail        func(to, subject, body string) error
+	mailLimiter *limiter
 }
 
 func New(db *pgxpool.Pool, signer crypto.Signer, adminToken string) *Server {
-	return &Server{DB: db, Signer: signer, AdminToken: adminToken, Now: func() time.Time { return time.Now().UTC() }, Log: slog.Default(), limiter: newLimiter(30, time.Minute)}
+	return &Server{DB: db, Signer: signer, AdminToken: adminToken, Now: func() time.Time { return time.Now().UTC() }, Log: slog.Default(), limiter: newLimiter(30, time.Minute), mailLimiter: newLimiter(3, time.Hour)} // ponytail: in-memory limits, reset on restart; move to DB if run multi-instance
 }
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
@@ -99,6 +104,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/admin/customers/{id}/summary", s.admin(s.handleSummary))
 	m.HandleFunc("POST /api/v1/admin/customers/{id}/trial", s.admin(s.handleCustomerTrial))
 	m.HandleFunc("PUT /api/v1/admin/settings/trial", s.admin(s.handleTrialSettings))
+	m.HandleFunc("GET /api/v1/admin/settings/smtp", s.admin(s.handleSMTPSettings))
+	m.HandleFunc("PUT /api/v1/admin/settings/smtp", s.admin(s.handleSMTPSettings))
+	m.HandleFunc("POST /api/v1/admin-reset", s.rate(s.handleAdminReset))
 	return secureHeaders(m)
 }
 

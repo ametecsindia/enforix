@@ -25,6 +25,10 @@ func (r Role) String() string { return [...]string{"employee", "auditor", "secur
 type Request struct {
 	Cmd  string          `json:"cmd"`
 	Args json.RawMessage `json:"args,omitempty"`
+	// Token is an ENFORIX administrator session (admin.login). The caller's
+	// Windows identity still comes from the transport; the token only raises
+	// the role when it was issued to that same Windows SID.
+	Token string `json:"token,omitempty"`
 }
 
 type Response struct {
@@ -47,7 +51,11 @@ type command struct {
 	h   Handler
 }
 
-type Dispatcher struct{ cmds map[string]command }
+type Dispatcher struct {
+	cmds map[string]command
+	// Session maps (token, transport caller) to the effective role.
+	Session func(token string, c Caller) Role
+}
 
 func NewDispatcher() *Dispatcher { return &Dispatcher{cmds: map[string]command{}} }
 
@@ -58,8 +66,11 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 	if !ok {
 		return Response{Error: "unknown command"}
 	}
+	if d.Session != nil {
+		c.Role = d.Session(req.Token, c)
+	}
 	if c.Role < cmd.min {
-		return Response{Error: fmt.Sprintf("access denied: %s requires %s (you are %s)", req.Cmd, cmd.min, c.Role)}
+		return Response{Error: fmt.Sprintf("access denied: %s requires %s (you are %s)%s", req.Cmd, cmd.min, c.Role, map[bool]string{true: "; sign in as the ENFORIX administrator"}[cmd.min == RoleAdmin])}
 	}
 	v, err := cmd.h(c, req.Args)
 	if err != nil {

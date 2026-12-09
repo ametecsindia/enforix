@@ -55,6 +55,7 @@ type Agent struct {
 	key     crypto.Signer
 	issuers sign.Keyring
 	Disp    *ipc.Dispatcher
+	sess    adminSessions
 }
 
 func New(cfg Config) (*Agent, error) {
@@ -80,7 +81,9 @@ func New(cfg Config) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{cfg: cfg, Store: st, key: key, issuers: sign.NewKeyring(pubs...), Engine: engine.New(st, cfg.Reg, cfg.Probes)}
+	a.importAdminInit()
 	a.Disp = a.commands()
+	a.Disp.Session = a.role
 	return a, nil
 }
 

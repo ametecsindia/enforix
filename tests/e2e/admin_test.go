@@ -1,0 +1,125 @@
+package e2e
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"enforix.in/enforix/pkg/ipc"
+	"enforix.in/enforix/pkg/sign"
+	"enforix.in/enforix/server/licensing"
+)
+
+// ENFORIX administrator account: creation, Windows-admin demotion, session
+// binding, lockout, recovery key and e-mailed reset code via the server.
+func TestAdminAccount(t *testing.T) {
+	dsn := os.Getenv("ENFX_TEST_PG")
+	if dsn == "" {
+		t.Skip("ENFX_TEST_PG not set")
+	}
+	ctx := context.Background()
+	db, _ := pgxpool.New(ctx, dsn)
+	defer db.Close()
+	db.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`)
+	licensing.Migrate(ctx, db)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	pemb, _ := sign.MarshalPublicPEM(pub)
+	srv := licensing.New(db, priv, "tok")
+	var mailed []string
+	srv.Mail = func(to, subj, body string) error { mailed = append(mailed, to+"\n"+body); return nil }
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	_, code := mkSub(t, ts.URL, "ABC Ltd", 1)
+
+	pc, _ := newAgent(t, pemb, ts.URL)
+	win := ipc.Caller{User: `PC\itadmin`, SID: "S-1-5-21-1-1001", Role: ipc.RoleAdmin}
+	std := ipc.Caller{User: `PC\agent1`, SID: "S-1-5-21-1-1002", Role: ipc.RoleEmployee}
+	as := func(c ipc.Caller, tok, cmd string, args any) ipc.Response {
+		raw, _ := json.Marshal(args)
+		return pc.Disp.Handle(c, ipc.Request{Cmd: cmd, Args: raw, Token: tok})
+	}
+	must(t, call(t, pc, win, "licence.activate", map[string]any{"code": code}))
+
+	if r := as(win, "", "admin.create", map[string]string{"user": "itadmin", "email": "it@abc.example", "password": "short"}); r.OK {
+		t.Fatal("weak password accepted")
+	}
+	var created struct{ Token, RecoveryKey string }
+	var cr map[string]string
+	json.Unmarshal(must(t, as(win, "", "admin.create", map[string]string{"user": "itadmin", "email": "it@abc.example", "password": "Correct-Horse-9"})), &cr)
+	created.Token, created.RecoveryKey = cr["token"], cr["recovery_key"]
+	if !regexp.MustCompile(`^[A-Z2-7]{5}(-[A-Z2-7]{5}){4}$`).MatchString(created.RecoveryKey) {
+		t.Fatalf("recovery key %q", created.RecoveryKey)
+	}
+	if r := as(win, "", "admin.create", map[string]string{"user": "x", "email": "x@y.z", "password": "Another-Pass-1"}); r.OK {
+		t.Fatal("second admin created")
+	}
+
+	// Windows admin without ENFORIX session is now read-only; standard user with session is admin.
+	if r := as(win, "", "recovery.enter", map[string]string{"reason": "x"}); r.OK || !strings.Contains(r.Error, "sign in") {
+		t.Fatalf("windows admin not demoted: %+v", r)
+	}
+	must(t, as(win, "", "catalog", nil))
+	var lg map[string]any
+	json.Unmarshal(must(t, as(std, "", "admin.login", map[string]string{"user": "ITADMIN", "password": "Correct-Horse-9"})), &lg)
+	tok := lg["token"].(string)
+	must(t, as(std, tok, "org.set", map[string]string{"organisation": "ABC Ltd"}))
+	if r := as(win, tok, "org.set", map[string]string{"organisation": "X"}); r.OK {
+		t.Fatal("session token accepted from a different Windows user")
+	}
+	must(t, as(std, "", "admin.logout", map[string]string{"token": tok}))
+	if r := as(std, tok, "org.set", map[string]string{"organisation": "X"}); r.OK {
+		t.Fatal("token valid after logout")
+	}
+
+	// Lockout after 5 failures (also blocks the right password).
+	for i := 0; i < 5; i++ {
+		as(std, "", "admin.login", map[string]string{"user": "itadmin", "password": "wrong-password"})
+	}
+	if r := as(std, "", "admin.login", map[string]string{"user": "itadmin", "password": "Correct-Horse-9"}); r.OK || !strings.Contains(r.Error, "try again") {
+		t.Fatalf("no lockout: %+v", r)
+	}
+	pc.Store.Set("admin.fails", "") // simulate lockout expiry
+
+	// Offline path: recovery key resets the password and is replaced.
+	var rk map[string]string
+	json.Unmarshal(must(t, as(std, "", "admin.reset_with_key", map[string]string{"recovery_key": strings.ToLower(created.RecoveryKey), "new_password": "Brand-New-Pass-2"})), &rk)
+	if rk["recovery_key"] == "" || rk["recovery_key"] == created.RecoveryKey {
+		t.Fatal("recovery key not rotated")
+	}
+	if r := as(std, "", "admin.reset_with_key", map[string]string{"recovery_key": created.RecoveryKey, "new_password": "Brand-New-Pass-3"}); r.OK {
+		t.Fatal("spent recovery key reused")
+	}
+
+	// Online path: code e-mailed through the licence server, single use.
+	var sent map[string]any
+	json.Unmarshal(must(t, as(std, "", "admin.reset_request", nil)), &sent)
+	if sent["sent_to"] != "i**@abc.example" || len(mailed) != 1 || !strings.HasPrefix(mailed[0], "it@abc.example\n") {
+		t.Fatalf("mail: %v %v", sent, mailed)
+	}
+	mcode := regexp.MustCompile(`\b[0-9]{8}\b`).FindString(mailed[0])
+	if r := as(std, "", "admin.reset_with_code", map[string]string{"code": "00000000", "new_password": "Mail-Reset-Pass-4"}); r.OK {
+		t.Fatal("wrong code accepted")
+	}
+	must(t, as(std, "", "admin.reset_with_code", map[string]string{"code": mcode, "new_password": "Mail-Reset-Pass-4"}))
+	if r := as(std, "", "admin.reset_with_code", map[string]string{"code": mcode, "new_password": "Mail-Reset-Pass-5"}); r.OK {
+		t.Fatal("code reused")
+	}
+	must(t, as(std, "", "admin.login", map[string]string{"user": "itadmin", "password": "Mail-Reset-Pass-4"}))
+
+	// Server rate limit: 3 mails per PC per hour.
+	as(std, "", "admin.reset_request", nil)
+	as(std, "", "admin.reset_request", nil)
+	if r := as(std, "", "admin.reset_request", nil); r.OK || !strings.Contains(r.Error, "too many") {
+		t.Fatalf("no mail rate limit: %+v", r)
+	}
+	// SYSTEM (installer/uninstaller) keeps admin rights.
+	must(t, as(ipc.Caller{User: `NT AUTHORITY\SYSTEM`, SID: "S-1-5-18", Role: ipc.RoleAdmin}, "", "recovery.enter", map[string]string{"reason": "uninstall"}))
+}

@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ENFORIX branded installer UI. Welcome -> Licence -> Progress -> Finish.
+     Standard error/progress/maintenance dialogs come from the wixl "ui"
+     extension; build.sh swaps its bitmaps for the ENFORIX ones. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <UI Id="ENFORIX_UI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <TextStyle Id="Enfx_Hero" FaceName="Segoe UI Semibold" Size="16" Red="16" Green="42" Blue="67" />
+      <TextStyle Id="Enfx_Lead" FaceName="Segoe UI" Size="9" Red="16" Green="42" Blue="67" />
+      <TextStyle Id="Enfx_Teal" FaceName="Segoe UI Semibold" Size="9" Red="22" Green="150" Blue="130" />
+      <TextStyle Id="Enfx_Small" FaceName="Segoe UI" Size="7" Red="90" Green="105" Blue="120" />
+      <TextStyle Id="Enfx_Warn" FaceName="Segoe UI" Size="8" Red="170" Green="80" Blue="0" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="WixUI_Mode" Value="Minimal" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="MaintenanceWelcomeDlg" />
+      <DialogRef Id="MaintenanceTypeDlg" />
+      <DialogRef Id="VerifyReadyDlg" />
+
+      <Dialog Id="EnfxWelcomeDlg" Width="370" Height="270" Title="ENFORIX Setup">
+        <Control Id="Bitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="WixUI_Bmp_Dialog" />
+        <Control Id="Title" Type="Text" X="135" Y="18" Width="225" Height="24" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Hero}Welcome to ENFORIX" />
+        <Control Id="Tagline" Type="Text" X="135" Y="44" Width="225" Height="14" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Teal}Secure Every Endpoint. Simplify Every Audit." />
+        <Control Id="Lead" Type="Text" X="135" Y="66" Width="222" Height="40" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Lead}This wizard installs ENFORIX [ProductVersion]: endpoint security, policy enforcement and compliance evidence for Windows." />
+        <Control Id="Audit" Type="Text" X="135" Y="108" Width="222" Height="40" Transparent="yes" NoPrefix="yes" Text="ENFORIX installs in Audit mode. Nothing is blocked until an administrator reviews and applies a policy in the ENFORIX app." />
+        <Control Id="Privacy" Type="Text" X="135" Y="146" Width="222" Height="18" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Teal}No Server. No Screenshots. No Surveillance." />
+        <Control Id="Company" Type="Text" X="135" Y="170" Width="222" Height="36" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Small}Ametecs India Private Limited, Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India" />
+        <Control Id="Web1" Type="Hyperlink" X="135" Y="210" Width="60" Height="10" Text="&lt;a href=&quot;https://enforix.in&quot;&gt;enforix.in&lt;/a&gt;" />
+        <Control Id="Web2" Type="Hyperlink" X="200" Y="210" Width="90" Height="10" Text="&lt;a href=&quot;https://ametecsindia.com&quot;&gt;ametecsindia.com&lt;/a&gt;" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Disabled="yes" Text="&amp;Back" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Event="NewDialog" Value="EnfxLicenseDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="EnfxLicenseDlg" Width="370" Height="270" Title="ENFORIX Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="7" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Licence agreement" />
+        <Control Id="Description" Type="Text" X="15" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Please read the ENFORIX licence terms. They include what ENFORIX never collects." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="LicenseText" Type="ScrollableText" X="15" Y="52" Width="340" Height="150" Sunken="yes" TabSkip="no">
+          <Text SourceFile="build/EULA.rtf" />
+        </Control>
+        <Control Id="Accept" Type="CheckBox" X="15" Y="210" Width="340" Height="16" CheckBoxValue="1" Property="LicenseAccepted" Text="I &amp;accept the terms of the ENFORIX licence agreement" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="156" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="EnfxWelcomeDlg" />
+        </Control>
+        <Control Id="Install" Type="PushButton" ElevationShield="yes" X="212" Y="243" Width="80" Height="17" Default="yes" Text="&amp;Install" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;">
+          <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="CostingComplete = 1" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="OutOfDiskSpace = 1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="EnfxExitDlg" Width="370" Height="270" Title="ENFORIX Setup">
+        <Control Id="Bitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="WixUI_Bmp_Dialog" />
+        <Control Id="Title" Type="Text" X="135" Y="18" Width="225" Height="24" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Hero}ENFORIX is ready" />
+        <Control Id="Tagline" Type="Text" X="135" Y="44" Width="225" Height="14" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Teal}Enforce. Protect. Comply." />
+        <Control Id="Done" Type="Text" X="135" Y="66" Width="222" Height="30" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Lead}The ENFORIX Security Service is installed and running in Audit mode." />
+        <Control Id="Next" Type="Text" X="135" Y="98" Width="222" Height="44" Transparent="yes" NoPrefix="yes" Text="Next step: open ENFORIX from the Start menu as an administrator to run the setup wizard, choose a template and preview the policy before anything is enforced." />
+        <Control Id="NoWebView" Type="Text" X="135" Y="144" Width="222" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="{\Enfx_Warn}The Microsoft Edge WebView2 Runtime was not found. Install it from microsoft.com/edge/webview2 to open the ENFORIX window. Protection already works without it." ShowCondition="NOT WEBVIEW2 AND NOT Installed" />
+        <Control Id="Launch" Type="CheckBox" X="135" Y="190" Width="222" Height="16" Hidden="yes" Property="WIXUI_EXITDIALOGOPTIONALCHECKBOX" CheckBoxValue="1" Text="&amp;Open ENFORIX now" ShowCondition="NOT Installed" />
+        <Control Id="Web1" Type="Hyperlink" X="135" Y="212" Width="60" Height="10" Text="&lt;a href=&quot;https://enforix.in&quot;&gt;enforix.in&lt;/a&gt;" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Disabled="yes" Text="&amp;Back" />
+        <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="&amp;Finish">
+          <Publish Event="DoAction" Value="EnfxLaunch" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Disabled="yes" Text="Cancel" />
+      </Dialog>
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+
+      <InstallUISequence>
+        <Show Dialog="EnfxWelcomeDlg" Sequence="1297" Condition="NOT Installed" />
+        <Show Dialog="EnfxExitDlg" OnExit="success" />
+      </InstallUISequence>
+      <AdminUISequence>
+        <Show Dialog="EnfxExitDlg" OnExit="success" />
+      </AdminUISequence>
+    </UI>
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>

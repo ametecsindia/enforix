@@ -23,7 +23,7 @@ import (
 // IPC calls run off the UI thread (posture.run can take a minute); results
 // are delivered back with Dispatch so the window never freezes.
 const bridge = `window.__p={};window.__n=0;
-window.enfx=(cmd,args)=>new Promise(r=>{const id=++window.__n;window.__p[id]=r;window.__enfxAsync(id,cmd,JSON.stringify(args??null))});
+window.enfx=(cmd,args)=>new Promise(r=>{const id=++window.__n;window.__p[id]=r;window.__enfxAsync(id,cmd,JSON.stringify(args??null),window.__tok||'')});
 window.__enfxDone=(id,res)=>{const f=window.__p[id];delete window.__p[id];if(f)f(res)};
 window.saveFile=(n,b)=>window.__saveFile(n,b);window.elevate=()=>window.__elevate();`
 
@@ -46,13 +46,13 @@ func main() {
 	}
 	defer w.Destroy()
 
-	w.Bind("__enfxAsync", func(id int, cmd string, args string) {
+	w.Bind("__enfxAsync", func(id int, cmd string, args string, token string) {
 		go func() {
 			var a any
 			if args != "" && args != "null" {
 				a = json.RawMessage(args)
 			}
-			res, err := ipc.Call(cmd, a)
+			res, err := ipc.CallAs(token, cmd, a)
 			if err != nil {
 				res = &ipc.Response{Error: err.Error()}
 			}

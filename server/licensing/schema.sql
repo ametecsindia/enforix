@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO settings(key, value) VALUES ('trial', '{"days": 3, "seats": 10}') ON CONFLICT DO NOTHING;
+INSERT INTO settings(key, value) VALUES ('smtp', '{"host": "smtp.gmail.com", "port": 587, "username": "do-notreply@enforix.in", "from": "do-notreply@enforix.in", "from_name": "ENFORIX"}') ON CONFLICT DO NOTHING;
 ALTER TABLE activations ADD COLUMN IF NOT EXISTS valid_until timestamptz;  -- per-device end (trials)
 ALTER TABLE activations ADD COLUMN IF NOT EXISTS hardware_id text;
 CREATE TABLE IF NOT EXISTS trials (

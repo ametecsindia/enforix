@@ -99,6 +99,7 @@ func bump(v string) string {
 func (a *Agent) commands() *ipc.Dispatcher {
 	d := ipc.NewDispatcher()
 	E, A, S := ipc.RoleEmployee, ipc.RoleAuditor, ipc.RoleAdmin
+	a.registerAdmin(d)
 
 	d.Register("status", E, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		p, pv, _ := a.Engine.Current()
