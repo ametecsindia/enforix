@@ -29,7 +29,7 @@ Expected: `active`, `"version":"b477d67"`, `Central 200`. Then sign in at https:
 ## Roll back (only if something is wrong)
 
 ```bash
-sudo cp -p /opt/enforix/bin/licence-manager.prev /opt/enforix/bin/licence-manager && sudo systemctl restart enforix-licence
+sudo install -m 0755 -o root -g root /opt/enforix/bin/licence-manager.prev /opt/enforix/bin/licence-manager && sudo systemctl restart enforix-licence
 ```
 
 ## One-time setup for uploading installers from Central (Releases & updates)
@@ -85,7 +85,7 @@ sudo install -m 0640 -o root -g enforix /dev/null /etc/enforix/razorpay.json
 sudo nano /etc/enforix/razorpay.json
 #   {"key_id":"rzp_test_XXXX","key_secret":"XXXX","webhook_secret":"XXXX"}
 sudo ls -l /etc/enforix/razorpay.json          # -rw-r----- root enforix
-grep -q '^ENFX_RAZORPAY_FILE=' /etc/enforix/enforix.env || echo 'ENFX_RAZORPAY_FILE=/etc/enforix/razorpay.json' | sudo tee -a /etc/enforix/enforix.env
+sudo grep -q "^ENFX_RAZORPAY_FILE=" /etc/enforix/enforix.env || echo 'ENFX_RAZORPAY_FILE=/etc/enforix/razorpay.json' | sudo tee -a /etc/enforix/enforix.env
 sudo systemctl restart enforix-licence
 sleep 3; systemctl is-active enforix-licence
 sudo journalctl -u enforix-licence -n 20 --no-pager | grep -i razorpay
