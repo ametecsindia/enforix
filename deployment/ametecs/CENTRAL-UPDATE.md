@@ -50,7 +50,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 Expected: `active`, then `1`, then `syntax is ok` / `test is successful`. If `nginx -t` fails, put the backup back: `sudo cp -p ~/central.enforix.in.bak /etc/nginx/sites-available/central.enforix.in && sudo nginx -t`.
 
-## One-time nginx change for ticket attachments and password reset (build after bea4608)
+## One-time nginx change for ticket attachments and password reset (needed from build bea4608)
 
 Ticket attachments are up to 5 MB, so the portal and Central accept requests up to 6 MB (the app itself enforces 5 MB per file and checks the type). The portal's sign-in rate limit also covers the new "forgot password" and "reset" pages. `nginx reload` is graceful.
 
