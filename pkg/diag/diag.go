@@ -78,6 +78,15 @@ func Bundle(version string, extra map[string][]byte) []byte {
 	default:
 		put("service.json", indent(r.Data))
 	}
+	// Desktop app log of the user running this (startup, WebView2, page script errors).
+	if d := os.Getenv("LOCALAPPDATA"); d != "" {
+		if lb, err := os.ReadFile(filepath.Join(d, "ENFORIX", "desktop.log")); err == nil {
+			if len(lb) > 256<<10 {
+				lb = lb[len(lb)-256<<10:]
+			}
+			put("desktop.log", []byte(scrub(string(lb))))
+		}
+	}
 	b, _ := json.MarshalIndent(info, "", "  ")
 	put("collector.json", b)
 	var win strings.Builder
