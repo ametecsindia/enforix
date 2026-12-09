@@ -4,6 +4,16 @@
 # the job log). CI only; never on customer PCs.
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Label, [string]$Out = "$PWD", [int]$Wait = 40)
 $ErrorActionPreference = 'Stop'
+$dlog = "$env:LOCALAPPDATA\ENFORIX\desktop.log"
+# 1) plain launch, exactly as from the Start menu: does the window stay up?
+Remove-Item $dlog -ErrorAction SilentlyContinue
+$p0 = Start-Process $Exe -PassThru; Start-Sleep 15; $p0.Refresh()
+$plain = if ($p0.HasExited) { "EXITED code $($p0.ExitCode)" } else { "running, title '$($p0.MainWindowTitle)'" }
+if (-not $p0.HasExited) { Stop-Process $p0 -Force }; Start-Sleep 3
+Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Write-Host "PLAIN $Label $plain"
+if (Test-Path $dlog) { Write-Host "DESKTOPLOG $Label $((Get-Content $dlog) -join ' | ')" }
+# 2) same exe with WebView2 remote debugging, to read the page
 $port = Get-Random -Minimum 20000 -Maximum 40000
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
 $p = Start-Process $Exe -PassThru
@@ -13,7 +23,7 @@ while (-not $target -and (Get-Date) -lt $deadline) {
   Start-Sleep 2
   try { $target = @(Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page')[0] } catch { }
 }
-if (-not $target) { if (-not $p.HasExited) { Stop-Process $p -Force }; throw "$Label`: no WebView2 page found on the debugging port (exited=$($p.HasExited))" }
+if (-not $target) { if (-not $p.HasExited) { Stop-Process $p -Force }; $x = if ($p.HasExited) { "exited code $($p.ExitCode)" } else { 'running' }; $l = if (Test-Path $dlog) { (Get-Content $dlog -Tail 5) -join ' | ' } else { 'no desktop.log' }; throw "$Label`: no WebView2 page on the debugging port ($x). Plain launch: $plain. Log: $l" }
 Start-Sleep $Wait   # let the page start, talk to the service and draw
 $ws = [System.Net.WebSockets.ClientWebSocket]::new(); $ct = [Threading.CancellationToken]::None
 $ws.ConnectAsync([Uri]$target.webSocketDebuggerUrl, $ct).Wait()

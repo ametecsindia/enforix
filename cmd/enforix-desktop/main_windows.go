@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -53,7 +54,23 @@ func msgBox(text string) {
 	windows.MessageBox(0, t, c, windows.MB_ICONERROR)
 }
 
+// Version is set at build time (-ldflags "-X main.Version=...").
+var Version = "dev"
+
 func main() {
+	// Startup/WebView2 errors (the UI library reports failures with log.Fatal)
+	// go to %LOCALAPPDATA%\ENFORIX\desktop.log for support and CI.
+	if d := os.Getenv("LOCALAPPDATA"); d != "" {
+		os.MkdirAll(filepath.Join(d, "ENFORIX"), 0700)
+		lp := filepath.Join(d, "ENFORIX", "desktop.log")
+		if fi, err := os.Stat(lp); err == nil && fi.Size() > 1<<20 {
+			os.Remove(lp)
+		}
+		if f, err := os.OpenFile(lp, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			log.SetOutput(f)
+			log.Printf("ENFORIX desktop %s starting (args %q)", Version, os.Args[1:])
+		}
+	}
 	browser := len(os.Args) > 1 && os.Args[1] == "-browser" // fallback: open the UI in the default browser
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -199,12 +216,14 @@ func main() {
 		WindowOptions: webview2.WindowOptions{Title: "ENFORIX", Width: 1320, Height: 860, IconId: 1},
 	})
 	if w == nil {
+		log.Printf("WebView2 window could not be created")
 		msgBox("ENFORIX needs the Microsoft Edge WebView2 Runtime, which is included with Windows 11. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and try again.")
 		os.Exit(1)
 	}
 	defer w.Destroy()
 	fitToWorkArea(windows.HWND(w.Window()), 1320, 860)
 	go func() { <-quit; w.Dispatch(w.Terminate) }()
+	log.Printf("WebView2 window created, loading UI from %s", host)
 	w.Navigate(url)
 	w.Run()
 }
