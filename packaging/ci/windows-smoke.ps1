@@ -113,7 +113,7 @@ function BrowserDom($exe, $url) {
 }
 $browsers = @(@('Edge', "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"), @('Chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe")) | Where-Object { Test-Path $_[1] }
 foreach ($b in $browsers) {
-  $soft["$($b[0]): blocked website (streaming: netflix.com) shows the administrator block page"] = $true; $soft["$($b[0]): website outside the template (example.com) still opens"] = $true
+  $soft["$($b[0]): website outside the template (example.com) still opens"] = $true
   Check "$($b[0]): blocked website (streaming: netflix.com) shows the administrator block page" {
     $d = BrowserDom $b[1] 'https://www.netflix.com/'
     if ($d -notmatch 'BLOCKED_BY_ADMINISTRATOR|blocked by your organi[sz]ation|administrator has blocked') { throw "page was not blocked: $(($d -replace '\s+',' ').Substring(0, [math]::Min(200, "$d".Length)))" }
