@@ -1,5 +1,12 @@
 # Testing & QA report
 
+## Update 2026-12-09 ~07:00 IST
+**56 tests passed, 0 failed**, race detector on, `go vet` clean. Added: reset code expiry and the
+5-wrong-tries limit, lockout backoff (attempts while locked are not counted), uninstall gate end to end
+(Windows admin and standard user refused, signed-in ENFORIX admin authorises once, recovery key works,
+rotated key refused), licence import rules (other PC, unknown issuer, employee, downgrade refused;
+expired licence reported as FAIL with a limitation). Windows test matrix still **NOT RUN**.
+
 ## Update 2026-12-09 ~06:30 IST
 Same command, same container: **54 tests passed, 0 failed**, race detector on. New since Milestone 1:
 admin account and recovery (e2e), signed updates (e2e + pkg/update), Central sign-in/MFA/licences,

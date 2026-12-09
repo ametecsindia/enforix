@@ -100,6 +100,9 @@ func (a *Agent) EndpointID() string { return sign.Fingerprint(a.key.Public()) }
 
 func (a *Agent) now() time.Time { t, _ := a.Store.Now(); return t }
 
+// DataDir is where this agent keeps its database, keys and certificates.
+func (a *Agent) DataDir() string { return a.cfg.DataDir }
+
 func (a *Agent) logAdmin(c ipc.Caller, typ, outcome string, d map[string]any) {
 	a.Store.Append(store.Event{Kind: "admin", Type: typ, Actor: c.User, Outcome: outcome, Detail: d})
 }

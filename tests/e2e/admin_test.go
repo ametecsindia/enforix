@@ -10,9 +10,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"enforix.in/enforix/pkg/agent"
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/sign"
 	"enforix.in/enforix/server/licensing"
@@ -108,6 +110,18 @@ func TestAdminAccount(t *testing.T) {
 	if r := as(std, "", "admin.reset_with_code", map[string]string{"code": "00000000", "new_password": "Mail-Reset-Pass-4"}); r.OK {
 		t.Fatal("wrong code accepted")
 	}
+	// Expired code refused even when correct.
+	saved, _ := pc.Store.Get("admin.reset")
+	var rs map[string]any
+	json.Unmarshal([]byte(saved), &rs)
+	rs["expires"] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	b, _ := json.Marshal(rs)
+	pc.Store.Set("admin.reset", string(b))
+	if r := as(std, "", "admin.reset_with_code", map[string]string{"code": mcode, "new_password": "Mail-Reset-Pass-4"}); r.OK {
+		t.Fatal("expired code accepted")
+	}
+	pc.Store.Set("admin.reset", saved)
+	pc.Store.Set("admin.fails", "")
 	must(t, as(std, "", "admin.reset_with_code", map[string]string{"code": mcode, "new_password": "Mail-Reset-Pass-4"}))
 	if r := as(std, "", "admin.reset_with_code", map[string]string{"code": mcode, "new_password": "Mail-Reset-Pass-5"}); r.OK {
 		t.Fatal("code reused")
@@ -120,6 +134,62 @@ func TestAdminAccount(t *testing.T) {
 	if r := as(std, "", "admin.reset_request", nil); r.OK || !strings.Contains(r.Error, "too many") {
 		t.Fatalf("no mail rate limit: %+v", r)
 	}
+	// A code is dead after 5 wrong tries, even if the 6th is right.
+	last := regexp.MustCompile(`\b[0-9]{8}\b`).FindString(mailed[len(mailed)-1])
+	for i := 0; i < 5; i++ {
+		as(std, "", "admin.reset_with_code", map[string]string{"code": "11111111", "new_password": "Mail-Reset-Pass-6"})
+	}
+	pc.Store.Set("admin.fails", "")
+	if r := as(std, "", "admin.reset_with_code", map[string]string{"code": last, "new_password": "Mail-Reset-Pass-6"}); r.OK {
+		t.Fatal("code usable after 5 wrong tries")
+	}
+
+	// Lockout grows: 5 failures lock for 1 minute; attempts while locked do not count;
+	// the next failure after the lock ends locks for 2 minutes.
+	for i := 0; i < 7; i++ {
+		as(std, "", "admin.login", map[string]string{"user": "itadmin", "password": "wrong-password"})
+	}
+	if f, _ := pc.Store.Get("admin.fails"); !strings.Contains(f, `"n":5`) {
+		t.Fatalf("attempts while locked were counted: %s", f)
+	}
+	pc.Store.Set("admin.fails", `{"n":5}`) // first lock expired
+	as(std, "", "admin.login", map[string]string{"user": "itadmin", "password": "wrong-password"})
+	var fs struct {
+		N     int       `json:"n"`
+		Until time.Time `json:"until"`
+	}
+	f, _ := pc.Store.Get("admin.fails")
+	json.Unmarshal([]byte(f), &fs)
+	if d := time.Until(fs.Until); fs.N != 6 || d < 90*time.Second || d > 2*time.Minute+5*time.Second {
+		t.Fatalf("backoff: %+v (%v)", fs, d)
+	}
+	pc.Store.Set("admin.fails", "")
+
+	// Uninstall gate: only a signed-in ENFORIX administrator can authorise it; single use.
+	if err := agent.UninstallAllowed(pc.DataDir(), "", time.Now()); err == nil {
+		t.Fatal("uninstall allowed without authorisation")
+	}
+	if r := as(win, "", "uninstall.authorize", nil); r.OK {
+		t.Fatal("Windows administrator authorised uninstall without ENFORIX sign-in")
+	}
+	if r := as(std, "", "uninstall.authorize", nil); r.OK {
+		t.Fatal("standard user authorised uninstall")
+	}
+	json.Unmarshal(must(t, as(std, "", "admin.login", map[string]string{"user": "itadmin", "password": "Mail-Reset-Pass-4"})), &lg)
+	must(t, as(std, lg["token"].(string), "uninstall.authorize", nil))
+	if err := agent.UninstallAllowed(pc.DataDir(), "", time.Now()); err != nil {
+		t.Fatalf("authorised uninstall refused: %v", err)
+	}
+	if err := agent.UninstallAllowed(pc.DataDir(), "", time.Now()); err == nil {
+		t.Fatal("uninstall authorisation reused")
+	}
+	if err := agent.UninstallAllowed(pc.DataDir(), rk["recovery_key"], time.Now()); err != nil {
+		t.Fatalf("current recovery key refused: %v", err)
+	}
+	if err := agent.UninstallAllowed(pc.DataDir(), created.RecoveryKey, time.Now()); err == nil {
+		t.Fatal("old (rotated) recovery key accepted for uninstall")
+	}
+
 	// SYSTEM (installer/uninstaller) keeps admin rights.
 	must(t, as(ipc.Caller{User: `NT AUTHORITY\SYSTEM`, SID: "S-1-5-18", Role: ipc.RoleAdmin}, "", "recovery.enter", map[string]string{"reason": "uninstall"}))
 }
