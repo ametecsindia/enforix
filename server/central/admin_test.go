@@ -153,6 +153,25 @@ func TestCentralAdminPages(t *testing.T) {
 	must("/customers/"+cid+"/edit", url.Values{"name": {"Bank Ltd"}, "state_code": {"36"}, "status": {"suspended"}, "reason": {"audit hold"}}, "Customer updated")
 	must("/licences?kind=paid", nil, subID)
 
+	// refund: confirmation required, then credit note + licences revoked + report shows it
+	must("/orders/"+oid+"/refund", url.Values{"reason": {"duplicate purchase"}}, "tick the box")
+	must("/orders/"+oid+"/refund", url.Values{"reason": {"duplicate purchase"}, "refund_ref": {"UTR555"}, "confirm": {"1"}}, "Credit note issued")
+	var cnID, cnNo, sst string
+	db.QueryRow(ctx, `SELECT id, snapshot->>'number' FROM credit_notes WHERE order_id=$1`, oid).Scan(&cnID, &cnNo)
+	db.QueryRow(ctx, `SELECT state FROM subscriptions WHERE id=$1`, subID).Scan(&sst)
+	if !strings.HasPrefix(cnNo, "ENFX-CN/") || sst != "revoked" {
+		t.Fatal("credit note", cnNo, sst)
+	}
+	if code, b := do("/credit-notes/"+cnID+"/pdf", nil); code != 200 || !strings.HasPrefix(b, "%PDF") {
+		t.Fatal("credit note PDF")
+	}
+	must("/orders?state=refunded", nil, cnNo)
+	must("/reports", nil, "Refunded (credit notes)")
+	if _, b := do("/export/credit_notes", nil); !strings.Contains(b, cnNo) || !strings.Contains(b, "duplicate purchase") {
+		t.Fatal("credit note export")
+	}
+	must("/audit?q=order.refunded", nil, oid)
+
 	// support ticket from the customer, answered by staff
 	db.Exec(ctx, `INSERT INTO tickets(id,customer_id,subject) VALUES('tkt_1',$1,'Cannot activate')`, cid)
 	db.Exec(ctx, `INSERT INTO ticket_messages(ticket_id,author,body) VALUES('tkt_1','customer:it@bank.example','Error 409')`)

@@ -48,7 +48,7 @@ func note(msg string, bad bool) string {
 
 const footer = `<p class="muted" style="margin-top:30px;font-size:12px">Ametecs India Private Limited · Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India · enforix.in · ametecsindia.com</p>`
 
-var nav = [][2]string{{"/", "Overview"}, {"/download", "Download & free trial"}, {"/buy", "Buy licences"}, {"/pcs", "PCs & licences"}, {"/invoices", "Orders & invoices"}, {"/offline", "Offline activation"}, {"/support", "Support"}}
+var nav = [][2]string{{"/", "Overview"}, {"/download", "Download & free trial"}, {"/buy", "Buy licences"}, {"/pcs", "PCs & licences"}, {"/invoices", "Orders & invoices"}, {"/offline", "Offline activation"}, {"/support", "Support"}, {"/account", "Account & team"}}
 
 func (p *Portal) page(w http.ResponseWriter, u *user, title, body string) {
 	var b strings.Builder
@@ -194,8 +194,10 @@ func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
 
 func signinForm(msg string) string {
 	return note(msg, true) + `<h2>Sign in</h2><form method="post" action="/signin"><label>E-mail</label><input name="email" type="email" required style="width:100%" autocomplete="username">
-<label>Password</label><input name="password" type="password" required style="width:100%" autocomplete="current-password"><div style="margin-top:12px"><button class="p">Sign in</button> <a href="/signup" style="margin-left:10px">Create an account</a></div></form>`
+<label>Password</label><input name="password" type="password" required style="width:100%" autocomplete="current-password"><div style="margin-top:12px"><button class="p">Sign in</button> <a href="/signup" style="margin-left:10px">Create an account</a></div></form><p style="margin-top:12px"><a href="/forgot">Forgot your password?</a></p>`
 }
+
+func signinOK(msg string) string { return note(msg, false) + signinForm("") }
 
 func (p *Portal) signinPage(w http.ResponseWriter, r *http.Request) {
 	p.bare(w, "Sign in", signinForm(""))
@@ -298,7 +300,7 @@ func (p *Portal) dashboard(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	body := `<div class="g">` + kpi(purchased, "PC licences bought") + kpi(available, "Licences free to use") + kpi(active-trialPCs, "PCs protected (paid)") + kpi(trialPCs, "PCs on free trial") + kpi(next, "Next renewal date") + `</div>
 <div class="g"><div class="card"><h2>Get started</h2><ol><li><a href="/download">Download ENFORIX</a> with a free trial for your PCs.</li><li>Install it on each Windows 10/11 PC (Pro, Enterprise or Education) and create the ENFORIX administrator.</li><li><a href="/buy">Buy licences</a> before the trial ends; ENFORIX keeps your protection in place.</li></ol></div>
-<div class="card"><h2>Pricing</h2><p><b>₹1,500 per PC per year</b> plus GST. One licence protects one PC. Annual, paid in advance.</p><p class="muted">ENFORIX reports are technical evidence of configuration, not a regulatory certification.</p></div></div>`
+<div class="card"><h2>Pricing</h2><p><b>₹` + rupees(p.pricing(r.Context()).PricePerPCPaise) + ` per PC per year</b> plus GST. One licence protects one PC. Annual, paid in advance.</p><p class="muted">ENFORIX reports are technical evidence of configuration, not a regulatory certification.</p></div></div>`
 	p.page(w, u, "Welcome, "+u.Name, body)
 }
 
@@ -527,9 +529,11 @@ func (p *Portal) offline(w http.ResponseWriter, r *http.Request, u *user) {
 
 // ---- support tickets ----------------------------------------------------------------
 
-func (p *Portal) supportPage(w http.ResponseWriter, r *http.Request, u *user) {
+func (p *Portal) supportPage(w http.ResponseWriter, r *http.Request, u *user) { p.supportWith(w, r, u, "") }
+
+func (p *Portal) supportWith(w http.ResponseWriter, r *http.Request, u *user, msg string) {
 	rows, _ := p.DB.Query(r.Context(), `SELECT id, subject, status, updated_at FROM tickets WHERE customer_id=$1 ORDER BY updated_at DESC LIMIT 200`, u.CustomerID)
-	body := `<div class="card"><table><tr><th>Ticket</th><th>Status</th><th>Updated</th></tr>`
+	body := msg + `<div class="card"><table><tr><th>Ticket</th><th>Status</th><th>Updated</th></tr>`
 	for rows != nil && rows.Next() {
 		var id, s, st string
 		var t time.Time
@@ -539,34 +543,49 @@ func (p *Portal) supportPage(w http.ResponseWriter, r *http.Request, u *user) {
 	if rows != nil {
 		rows.Close()
 	}
-	body += `</table></div><div class="card"><h2>New ticket</h2><form method="post">` + csrf(u) + `<label>Subject</label><input name="subject" required maxlength="200" style="width:100%"><label>How can we help? (Do not paste passwords or recovery keys.)</label><textarea name="body" required rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea><div style="margin-top:10px"><button class="p">Send</button></div></form></div>`
+	body += `</table></div><div class="card"><h2>New ticket</h2><form method="post" action="/support" enctype="multipart/form-data">` + csrf(u) + `<label>Subject</label><input name="subject" required maxlength="200" style="width:100%"><label>How can we help? (Do not paste passwords or recovery keys.)</label><textarea name="body" required rows="6" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea>` + attachField + `<div style="margin-top:10px"><button class="p">Send</button></div></form></div>`
 	p.page(w, u, "Support", body)
 }
 
 func (p *Portal) newTicket(w http.ResponseWriter, r *http.Request, u *user) {
-	id := "tkt_" + randToken(9)
-	err := pgx.BeginFunc(r.Context(), p.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), `INSERT INTO tickets(id,customer_id,subject) VALUES($1,$2,$3)`, id, u.CustomerID, strings.TrimSpace(r.FormValue("subject"))); err != nil {
-			return err
-		}
-		_, err := tx.Exec(r.Context(), `INSERT INTO ticket_messages(ticket_id,author,body) VALUES($1,$2,$3)`, id, "customer:"+u.Email, strings.TrimSpace(r.FormValue("body")))
-		return err
-	})
+	subj, body := strings.TrimSpace(r.FormValue("subject")), strings.TrimSpace(r.FormValue("body"))
+	a, err := ReadAttachment(r)
+	if err == nil && (len([]rune(subj)) < 3 || len([]rune(subj)) > 200 || body == "" || len(body) > 10000) {
+		err = fmt.Errorf("Please fill in a subject (3-200 characters) and a message.")
+	}
 	if err != nil {
-		p.page(w, u, "Support", note("Please fill in a subject (3+ characters) and a message.", true))
+		p.supportWith(w, r, u, note(err.Error(), true))
 		return
 	}
+	id := "tkt_" + randToken(9)
+	err = pgx.BeginFunc(r.Context(), p.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO tickets(id,customer_id,subject) VALUES($1,$2,$3)`, id, u.CustomerID, subj); err != nil {
+			return err
+		}
+		return AddMessage(r.Context(), tx, id, "customer:"+u.Email, body, a)
+	})
+	if err != nil {
+		p.supportWith(w, r, u, note(ErrText(err), true))
+		return
+	}
+	p.notifyStaff(r.Context(), "New ENFORIX support ticket: "+subj, u.Company+" ("+u.Email+") opened a support ticket:\n\n"+subj+"\n\nOpen Central to answer it: https://central.enforix.in/tickets/"+id)
 	http.Redirect(w, r, "/support/"+id, http.StatusSeeOther)
 }
 
-func (p *Portal) ticketPage(w http.ResponseWriter, r *http.Request, u *user) {
+func (p *Portal) ticketPage(w http.ResponseWriter, r *http.Request, u *user) { p.ticketWith(w, r, u, "") }
+
+func (p *Portal) ticketWith(w http.ResponseWriter, r *http.Request, u *user, msg string) {
 	id := r.PathValue("id")
 	var subj, st string
 	if p.DB.QueryRow(r.Context(), `SELECT subject, status FROM tickets WHERE id=$1 AND customer_id=$2`, id, u.CustomerID).Scan(&subj, &st) != nil {
 		notFound(w)
 		return
 	}
-	p.page(w, u, subj, TicketThread(r.Context(), p.DB, id)+`<div class="card"><form method="post">`+csrf(u)+`<label>Reply</label><textarea name="body" required rows="4" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea><div style="margin-top:10px"><button class="p">Send reply</button></div></form></div>`)
+	reopen := ""
+	if st == "closed" {
+		reopen = `<p class="muted">This ticket is closed. Replying opens it again.</p>`
+	}
+	p.page(w, u, subj, msg+TicketThread(r.Context(), p.DB, id, "/support/"+id)+`<div class="card">`+reopen+`<form method="post" enctype="multipart/form-data">`+csrf(u)+`<label>Reply</label><textarea name="body" required rows="4" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea>`+attachField+`<div style="margin-top:10px"><button class="p">Send reply</button></div></form></div>`)
 }
 
 func (p *Portal) replyTicket(w http.ResponseWriter, r *http.Request, u *user) {
@@ -575,9 +594,36 @@ func (p *Portal) replyTicket(w http.ResponseWriter, r *http.Request, u *user) {
 		notFound(w)
 		return
 	}
-	p.DB.Exec(r.Context(), `INSERT INTO ticket_messages(ticket_id,author,body) VALUES($1,$2,$3)`, id, "customer:"+u.Email, strings.TrimSpace(r.FormValue("body")))
-	p.DB.Exec(r.Context(), `UPDATE tickets SET status='open', updated_at=now() WHERE id=$1`, id)
+	body := strings.TrimSpace(r.FormValue("body"))
+	a, err := ReadAttachment(r)
+	if err == nil && (body == "" || len(body) > 10000) {
+		err = fmt.Errorf("Write a message (up to 10,000 characters).")
+	}
+	if err != nil {
+		p.ticketWith(w, r, u, note(err.Error(), true))
+		return
+	}
+	err = pgx.BeginFunc(r.Context(), p.DB, func(tx pgx.Tx) error {
+		if err := AddMessage(r.Context(), tx, id, "customer:"+u.Email, body, a); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `UPDATE tickets SET status='open', updated_at=now() WHERE id=$1`, id)
+		return err
+	})
+	if err != nil {
+		p.ticketWith(w, r, u, note(ErrText(err), true))
+		return
+	}
 	http.Redirect(w, r, "/support/"+id, http.StatusSeeOther)
+}
+
+func (p *Portal) ticketFile(w http.ResponseWriter, r *http.Request, u *user) {
+	id := r.PathValue("id")
+	if !p.owns(r, u, `SELECT exists(SELECT 1 FROM tickets WHERE id=$1 AND customer_id=$2)`, id) {
+		notFound(w)
+		return
+	}
+	ServeTicketFile(w, r, p.DB, id, r.PathValue("fid"))
 }
 
 // CSS is the shared ENFORIX console style (Portal and Central).

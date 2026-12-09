@@ -114,6 +114,7 @@ func main() {
 		}
 		p = &portal.Portal{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: !dev, DevShowCodes: dev,
 			MSIPath: os.Getenv("ENFX_PORTAL_MSI"), WebhookSecret: whs, SandboxPayments: os.Getenv("ENFX_PAYMENT_SANDBOX") == "1", SupplierGSTIN: os.Getenv("ENFX_SUPPLIER_GSTIN")}
+		go p.RunReminders(ctx)
 		ps := &http.Server{Addr: pa, Handler: p.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute}
 		go func() {
 			<-ctx.Done()

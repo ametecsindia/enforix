@@ -113,7 +113,34 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_mode text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS recorded_by text;
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_state_check;
 ALTER TABLE orders ADD CONSTRAINT orders_state_check CHECK (state IN ('created','paid','failed','cancelled'));
-ALTER TABLE tickets ADD COLUMN IF NOT EXISTS assigned_to text;`
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS assigned_to text;
+-- password reset / colleague invitation links (only the SHA-256 is stored)
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS reset_hash text;
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS reset_until timestamptz;
+CREATE TABLE IF NOT EXISTS ticket_files (
+  id         text PRIMARY KEY,
+  ticket_id  text NOT NULL REFERENCES tickets(id),
+  message_id bigint NOT NULL REFERENCES ticket_messages(id),
+  name       text NOT NULL,
+  size       int NOT NULL CHECK (size BETWEEN 1 AND 5242880),
+  data       bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ticket_files_ticket ON ticket_files(ticket_id);
+-- full refunds: GST credit note against the invoice (own number series)
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_state_check;
+ALTER TABLE orders ADD CONSTRAINT orders_state_check CHECK (state IN ('created','paid','failed','cancelled','refunded'));
+CREATE TABLE IF NOT EXISTS credit_notes (
+  id          text PRIMARY KEY,
+  invoice_id  text NOT NULL UNIQUE REFERENCES invoices(id),
+  order_id    text NOT NULL REFERENCES orders(id),
+  customer_id text NOT NULL REFERENCES customers(id),
+  issued_at   timestamptz NOT NULL DEFAULT now(),
+  sandbox     boolean NOT NULL,
+  snapshot    jsonb NOT NULL,
+  issued_by   text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reminders_sent (key text PRIMARY KEY, sent_at timestamptz NOT NULL DEFAULT now());`
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	_, err := db.Exec(ctx, schema)
@@ -187,6 +214,10 @@ func (p *Portal) guard(h func(http.ResponseWriter, *http.Request, *user)) http.H
 			http.Redirect(w, r, "/verify", http.StatusSeeOther)
 			return
 		}
+		if r.Method == http.MethodPost && r.ContentLength > MaxAttachment+256<<10 {
+			ErrorPage(w, "ENFORIX Customer Portal", http.StatusRequestEntityTooLarge, "The file is too large (5 MB at most). Go back and choose a smaller file.")
+			return
+		}
 		if r.Method == http.MethodPost && subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(u.CSRF)) != 1 {
 			ErrorPage(w, "ENFORIX Customer Portal", http.StatusForbidden, "This form has expired. Go back, reload the page and try again.")
 			return
@@ -231,6 +262,14 @@ func (p *Portal) Handler() http.Handler {
 	m.HandleFunc("GET /signin", p.signinPage)
 	m.HandleFunc("POST /signin", p.signin)
 	m.HandleFunc("POST /signout", p.guard(p.signout))
+	m.HandleFunc("GET /forgot", p.forgotPage)
+	m.HandleFunc("POST /forgot", p.forgot)
+	m.HandleFunc("GET /reset", p.resetPage)
+	m.HandleFunc("POST /reset", p.reset)
+	m.HandleFunc("GET /account", p.guard(p.accountPage))
+	m.HandleFunc("POST /account/password", p.guard(p.changePassword))
+	m.HandleFunc("POST /team", p.guard(p.addColleague))
+	m.HandleFunc("POST /team/{id}/remove", p.guard(p.removeColleague))
 	m.HandleFunc("/verify", p.guard(p.verify))
 	m.HandleFunc("GET /{$}", p.guard(p.dashboard))
 	m.HandleFunc("GET /download", p.guard(p.downloadPage))
@@ -244,14 +283,16 @@ func (p *Portal) Handler() http.Handler {
 	m.HandleFunc("POST /subscriptions/{id}/code", p.guard(p.newCode))
 	m.HandleFunc("GET /invoices", p.guard(p.invoicesPage))
 	m.HandleFunc("GET /invoices/{n}/pdf", p.guard(p.invoicePDF))
+	m.HandleFunc("GET /credit-notes/{id}/pdf", p.guard(p.creditNotePDF))
 	m.HandleFunc("GET /pcs", p.guard(p.pcsPage))
 	m.HandleFunc("POST /pcs/{id}/release", p.guard(p.releasePC))
 	m.HandleFunc("GET /offline", p.guard(p.offlinePage))
 	m.HandleFunc("POST /offline", p.guard(p.offline))
 	m.HandleFunc("GET /support", p.guard(p.supportPage))
-	m.HandleFunc("POST /support", p.guard(p.newTicket))
+	m.Handle("POST /support", Limit(p.guard(p.newTicket)))
 	m.HandleFunc("GET /support/{id}", p.guard(p.ticketPage))
-	m.HandleFunc("POST /support/{id}", p.guard(p.replyTicket))
+	m.Handle("POST /support/{id}", Limit(p.guard(p.replyTicket)))
+	m.HandleFunc("GET /support/{id}/files/{fid}", p.guard(p.ticketFile))
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
 	return headers(m)
 }

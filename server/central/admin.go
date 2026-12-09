@@ -18,6 +18,8 @@ import (
 
 	"enforix.in/enforix/pkg/licence"
 	"enforix.in/enforix/pkg/passwd"
+	"github.com/jackc/pgx/v5"
+
 	"enforix.in/enforix/pkg/sign"
 	"enforix.in/enforix/pkg/update"
 	"enforix.in/enforix/server/licensing"
@@ -43,10 +45,15 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("GET /orders", c.guard(Support, c.orders))
 	m.HandleFunc("POST /orders/{id}/pay", c.guard(Admin, c.recordPayment))
 	m.HandleFunc("POST /orders/{id}/cancel", c.guard(Admin, c.cancelOrder))
+	m.HandleFunc("POST /orders/{id}/refund", c.guard(Admin, c.refundOrder))
+	m.HandleFunc("GET /credit-notes/{id}/pdf", c.guard(Support, c.creditNotePDF))
 	m.HandleFunc("GET /invoices/{id}/pdf", c.guard(Support, c.invoicePDF))
 	m.HandleFunc("GET /tickets", c.guard(Support, c.tickets))
 	m.HandleFunc("GET /tickets/{id}", c.guard(Support, c.ticket))
-	m.HandleFunc("POST /tickets/{id}", c.guard(Support, c.replyTicket))
+	m.Handle("POST /tickets/{id}", portal.Limit(c.guard(Support, c.replyTicket)))
+	m.HandleFunc("GET /tickets/{id}/files/{fid}", c.guard(Support, func(w http.ResponseWriter, r *http.Request, s *sess) {
+		portal.ServeTicketFile(w, r, c.DB, r.PathValue("id"), r.PathValue("fid"))
+	}))
 	m.HandleFunc("GET /offline", c.guard(Admin, c.offlinePage))
 	m.HandleFunc("POST /offline", c.guard(Admin, c.offline))
 	m.HandleFunc("GET /releases", c.guard(Support, c.releases))
@@ -126,6 +133,17 @@ func (c *Central) portalUser(w http.ResponseWriter, r *http.Request, s *sess) {
 		c.DB.Exec(ctx, `DELETE FROM portal_sessions WHERE user_id=$1`, id)
 	case "enable":
 		q = `UPDATE portal_users SET disabled=false WHERE id=$1`
+	case "reset":
+		if c.Portal == nil {
+			notFound(w)
+			return
+		}
+		err := c.Portal.SendResetLink(ctx, id)
+		if err == nil {
+			c.auditAs(ctx, s.Email, "portal_user.reset_link", "portal_user", id, nil)
+		}
+		c.toCustomer(w, r, s, err, "A set-password link was e-mailed to the user (valid 30 minutes).")
+		return
 	default:
 		c.toCustomer(w, r, s, fmt.Errorf("unknown action"), "")
 		return
@@ -202,7 +220,7 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 			if dis {
 				act += btn("enable", "Enable")
 			} else {
-				act += btn("disable", "Disable")
+				act += btn("reset", "E-mail password link") + btn("disable", "Disable")
 			}
 		}
 		b += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + e(strings.Join(st, ", ")) + `</td><td>` + when(&at) + `</td><td>` + act + `</td></tr>`
@@ -396,7 +414,8 @@ func (c *Central) pricing(ctx context.Context) priceCfg {
 // orderTable lists orders (filter is a WHERE on o / c with $1).
 func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo string) string {
 	rows, err := c.DB.Query(ctx, `SELECT o.id, c.id, c.name, o.seats, o.years, o.total_paise, o.state, o.gateway, coalesce(o.payment_id,''), o.created_at, o.paid_at,
-		coalesce((SELECT i.id FROM invoices i WHERE i.order_id=o.id),''), coalesce((SELECT i.snapshot->>'number' FROM invoices i WHERE i.order_id=o.id),'')
+		coalesce((SELECT i.id FROM invoices i WHERE i.order_id=o.id),''), coalesce((SELECT i.snapshot->>'number' FROM invoices i WHERE i.order_id=o.id),''),
+		coalesce((SELECT n.id FROM credit_notes n WHERE n.order_id=o.id),''), coalesce((SELECT n.snapshot->>'number' FROM credit_notes n WHERE n.order_id=o.id),'')
 		FROM orders o JOIN customers c ON c.id=o.customer_id `+where+` ORDER BY o.created_at DESC LIMIT 300`, arg)
 	if err != nil {
 		return `<div class="note e">` + e(portal.ErrText(err)) + `</div>`
@@ -405,15 +424,22 @@ func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo st
 	admin := rank[s.Role] >= rank[Admin]
 	b := `<table><tr><th>Order</th><th>Customer</th><th>PCs × years</th><th>Total</th><th>State</th><th>Invoice</th><th></th></tr>`
 	for rows.Next() {
-		var id, cid, cn, st, gw, pay, invID, invNo string
+		var id, cid, cn, st, gw, pay, invID, invNo, cnID, cnNo string
 		var seats, years int
 		var total int64
 		var at time.Time
 		var paid *time.Time
-		rows.Scan(&id, &cid, &cn, &seats, &years, &total, &st, &gw, &pay, &at, &paid, &invID, &invNo)
+		rows.Scan(&id, &cid, &cn, &seats, &years, &total, &st, &gw, &pay, &at, &paid, &invID, &invNo, &cnID, &cnNo)
 		inv, act := "-", ""
 		if invID != "" {
 			inv = `<a href="/invoices/` + e(invID) + `/pdf">` + e(invNo) + `</a>`
+		}
+		if cnID != "" {
+			inv += `<br><small>credit note <a href="/credit-notes/` + e(cnID) + `/pdf">` + e(cnNo) + `</a></small>`
+		}
+		if admin && st == "paid" && invID != "" {
+			act = `<details><summary>Refund (credit note)</summary><form method="post" action="/orders/` + e(id) + `/refund">` + csrf(s) + back(backTo) + `<label>Reason (printed on the credit note)</label><input name="reason" required minlength="5" maxlength="300" style="width:100%"><label>Refund bank / UTR reference (optional)</label><input name="refund_ref" maxlength="100" style="width:100%">
+<label><input type="checkbox" name="confirm" value="1" required> Refund the full amount and revoke this order's licences (PCs lose them at their next check-in)</label><button class="d" style="margin-top:6px">Issue credit note</button></form></details>`
 		}
 		if admin && (st == "created" || st == "failed") {
 			act = `<form class="i" method="post" action="/orders/` + e(id) + `/pay">` + csrf(s) + back(backTo) + `<select name="mode"><option value="neft">NEFT/RTGS/IMPS</option><option value="upi">UPI</option><option value="cheque">Cheque</option><option value="other">Other</option></select> <input name="reference" placeholder="UTR / cheque no." required style="width:130px"> <button class="p">Record payment</button></form>
@@ -440,7 +466,7 @@ func (c *Central) ordersWith(w http.ResponseWriter, r *http.Request, s *sess, ms
 	}
 	st := r.FormValue("state")
 	opts := ""
-	for _, o := range [][2]string{{"", "All orders"}, {"created", "Awaiting payment"}, {"paid", "Paid"}, {"failed", "Failed"}, {"cancelled", "Cancelled"}} {
+	for _, o := range [][2]string{{"", "All orders"}, {"created", "Awaiting payment"}, {"paid", "Paid"}, {"failed", "Failed"}, {"cancelled", "Cancelled"}, {"refunded", "Refunded"}} {
 		x := ""
 		if o[0] == st {
 			x = " selected"
@@ -449,7 +475,7 @@ func (c *Central) ordersWith(w http.ResponseWriter, r *http.Request, s *sess, ms
 	}
 	b := msg + c.sumBar(r.Context(), st, `SELECT state, count(*) FROM orders GROUP BY 1`,
 		sumItem{"warn", "created", "Awaiting payment", "/orders?state=created"}, sumItem{"ok", "paid", "Paid", "/orders?state=paid"}, sumItem{"bad", "failed", "Failed", "/orders?state=failed"},
-		sumItem{"info", "cancelled", "Cancelled", "/orders?state=cancelled"}) + `<div class="card filters"><form class="row" method="get"><select name="state">` + opts + `</select><button>Filter</button> <a href="/export/orders">Orders CSV</a> · <a href="/export/invoices">Invoices CSV</a></form>
+		sumItem{"info", "cancelled", "Cancelled", "/orders?state=cancelled"}, sumItem{"bad", "refunded", "Refunded", "/orders?state=refunded"}) + `<div class="card filters"><form class="row" method="get"><select name="state">` + opts + `</select><button>Filter</button> <a href="/export/orders">Orders CSV</a> · <a href="/export/invoices">Invoices CSV</a> · <a href="/export/credit_notes">Credit notes CSV</a></form>
 <p class="muted">There is no online payment gateway. When a customer pays by bank transfer, UPI or cheque, record the payment on their order: that creates their licences and a numbered GST invoice. Create orders for offline sales from the customer's page.</p></div>`
 	if c.Sandbox {
 		b += `<div class="note e">Sandbox payments are switched ON on this server (ENFX_PAYMENT_SANDBOX=1): customers can get licences without paying. Switch it off on production.</div>`
@@ -488,6 +514,37 @@ func (c *Central) cancelOrder(w http.ResponseWriter, r *http.Request, s *sess) {
 		c.auditAs(r.Context(), s.Email, "order.cancelled", "order", r.PathValue("id"), nil)
 	}
 	c.afterOrder(w, r, s, err, "Order cancelled.")
+}
+
+func (c *Central) refundOrder(w http.ResponseWriter, r *http.Request, s *sess) {
+	if c.Portal == nil {
+		notFound(w)
+		return
+	}
+	if r.FormValue("confirm") != "1" {
+		c.afterOrder(w, r, s, fmt.Errorf("tick the box to confirm the refund"), "")
+		return
+	}
+	id, err := c.Portal.IssueCreditNote(r.Context(), r.PathValue("id"), r.FormValue("reason"), r.FormValue("refund_ref"), s.Email)
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "order.refunded", "order", r.PathValue("id"), map[string]string{"credit_note": id, "reason": r.FormValue("reason"), "refund_ref": r.FormValue("refund_ref")})
+	}
+	c.afterOrder(w, r, s, err, "Credit note issued and the order's licences revoked. Pay the refund to the customer if you have not already; the customer sees the credit note in the portal.")
+}
+
+func (c *Central) creditNotePDF(w http.ResponseWriter, r *http.Request, s *sess) {
+	if c.Portal == nil {
+		notFound(w)
+		return
+	}
+	name, pdf, err := c.Portal.CreditNoteFile(r.Context(), r.PathValue("id"), "")
+	if err != nil {
+		notFound(w)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Write(pdf)
 }
 
 func (c *Central) createOrder(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -577,14 +634,14 @@ func (c *Central) ticketWith(w http.ResponseWriter, r *http.Request, s *sess, ms
 		return
 	}
 	opts := ""
-	for _, o := range []string{"answered", "open", "closed"} {
-		opts += `<option>` + o + `</option>`
+	for _, o := range [][2]string{{"answered", "Answered (waiting for customer)"}, {"open", "Open (waiting for us)"}, {"closed", "Closed"}} {
+		opts += `<option value="` + o[0] + `">` + o[1] + `</option>`
 	}
 	if as == "" {
 		as = "nobody"
 	}
-	b := msg + `<div class="card"><b><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></b> · ` + badge(st) + ` · assigned to ` + e(as) + `</div>` + portal.TicketThread(r.Context(), c.DB, id) +
-		`<div class="card"><form method="post">` + csrf(s) + `<label>Reply to the customer (leave empty to change status only)</label><textarea name="body" rows="5" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea>
+	b := msg + `<div class="card"><b><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></b> · ` + badge(st) + ` · assigned to ` + e(as) + `</div>` + portal.TicketThread(r.Context(), c.DB, id, "/tickets/"+id) +
+		`<div class="card"><form method="post" enctype="multipart/form-data">` + csrf(s) + `<label>Reply to the customer (leave empty to change status only)</label><textarea name="body" rows="5" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"></textarea>` + portal.AttachField + `
 <div class="row" style="margin-top:10px"><label>Status after this <select name="status">` + opts + `</select></label><label><input type="checkbox" name="assign" value="1"> Assign to me</label><button class="p">Save</button></div></form>
 <p class="muted">Replies appear in the customer's portal. If e-mail is configured, the customer also gets an e-mail saying there is a reply (the text itself stays in the portal).</p></div>`
 	c.page(w, s, subj, b)
@@ -602,12 +659,19 @@ func (c *Central) replyTicket(w http.ResponseWriter, r *http.Request, s *sess) {
 		notFound(w)
 		return
 	}
-	if len(body) > 10000 {
-		c.ticketWith(w, r, s, flash(fmt.Errorf("reply is too long (10,000 characters at most)"), ""))
-		return
+	a, err := portal.ReadAttachment(r)
+	if err == nil && len(body) > 10000 {
+		err = fmt.Errorf("reply is too long (10,000 characters at most)")
 	}
-	if body != "" {
-		c.DB.Exec(ctx, `INSERT INTO ticket_messages(ticket_id,author,body) VALUES($1,$2,$3)`, id, "staff:"+s.Email, body)
+	if err == nil && a != nil && body == "" {
+		body = "(file attached)"
+	}
+	if err == nil && body != "" {
+		err = pgx.BeginFunc(ctx, c.DB, func(tx pgx.Tx) error { return portal.AddMessage(ctx, tx, id, "staff:"+s.Email, body, a) })
+	}
+	if err != nil {
+		c.ticketWith(w, r, s, flash(err, ""))
+		return
 	}
 	assign := ""
 	if r.FormValue("assign") == "1" {
@@ -784,6 +848,10 @@ var exports = map[string]exportDef{
 	"invoices": {"GST invoices", `SELECT i.snapshot->>'number' AS number, i.issued_at, c.name AS customer, i.snapshot->'buyer'->>'gstin' AS buyer_gstin, i.snapshot->'buyer'->>'state_code' AS place_of_supply,
 		(i.snapshot->>'taxable_paise')::bigint/100.0 AS taxable_inr, (i.snapshot->>'cgst_paise')::bigint/100.0 AS cgst_inr, (i.snapshot->>'sgst_paise')::bigint/100.0 AS sgst_inr,
 		(i.snapshot->>'igst_paise')::bigint/100.0 AS igst_inr, (i.snapshot->>'total_paise')::bigint/100.0 AS total_inr, i.sandbox, i.order_id FROM invoices i JOIN customers c ON c.id=i.customer_id`, "i.issued_at", "c.id", "i.issued_at"},
+	"credit_notes": {"GST credit notes", `SELECT n.snapshot->>'number' AS number, n.issued_at, n.snapshot->>'against' AS against_invoice, c.name AS customer, n.snapshot->'buyer'->>'gstin' AS buyer_gstin,
+		(n.snapshot->>'taxable_paise')::bigint/100.0 AS taxable_inr, (n.snapshot->>'cgst_paise')::bigint/100.0 AS cgst_inr, (n.snapshot->>'sgst_paise')::bigint/100.0 AS sgst_inr,
+		(n.snapshot->>'igst_paise')::bigint/100.0 AS igst_inr, (n.snapshot->>'total_paise')::bigint/100.0 AS total_inr, n.snapshot->>'reason' AS reason, n.snapshot->>'refund_ref' AS refund_ref, n.issued_by, n.sandbox, n.order_id
+		FROM credit_notes n JOIN customers c ON c.id=n.customer_id`, "n.issued_at", "c.id", "n.issued_at"},
 	"tickets": {"Support tickets", `SELECT t.id, c.name AS customer, t.subject, t.status, t.assigned_to, t.created_at, t.updated_at FROM tickets t JOIN customers c ON c.id=t.customer_id`, "t.created_at", "c.id", "t.created_at"},
 	"audit":   {"Audit log", `SELECT id, ts, actor, action, entity, entity_id, detail FROM audit_log`, "ts", "entity_id", "id"},
 }
@@ -841,7 +909,7 @@ func (p period) query() string {
 	return url.Values{"period": {p.Preset}, "from": {p.From}, "to": {p.To}, "customer": {p.Customer}}.Encode()
 }
 
-var exportOrder = []string{"customers", "subscriptions", "activations", "trials", "orders", "invoices", "tickets", "audit"}
+var exportOrder = []string{"customers", "subscriptions", "activations", "trials", "orders", "invoices", "credit_notes", "tickets", "audit"}
 
 // csvSafe stops spreadsheet formula injection from customer-typed text.
 func csvSafe(v any) string {
@@ -868,7 +936,7 @@ func csvSafe(v any) string {
 func (c *Central) export(w http.ResponseWriter, r *http.Request, s *sess) {
 	what := strings.TrimSuffix(r.PathValue("what"), ".csv")
 	x, ok := exports[what]
-	if !ok || (c.Portal == nil && (what == "orders" || what == "invoices" || what == "tickets")) {
+	if !ok || (c.Portal == nil && (what == "orders" || what == "invoices" || what == "credit_notes" || what == "tickets")) {
 		notFound(w)
 		return
 	}
@@ -910,10 +978,12 @@ func (c *Central) reports(w http.ResponseWriter, r *http.Request, s *sess) {
 		return `($1::timestamptz IS NULL OR ` + col + ` >= $1) AND ($2::timestamptz IS NULL OR ` + col + ` < $2) AND ($3='' OR ` + cust + `=$3)`
 	}
 	var invN, paidOrders, unpaidOrders int
-	var taxable, gst, total, unpaidVal int64
+	var taxable, gst, total, unpaidVal, refunded int64
+	var cnN int
 	if c.Portal != nil {
 		c.DB.QueryRow(ctx, `SELECT count(*), coalesce(sum((snapshot->>'taxable_paise')::bigint),0), coalesce(sum((snapshot->>'cgst_paise')::bigint+(snapshot->>'sgst_paise')::bigint+(snapshot->>'igst_paise')::bigint),0), coalesce(sum((snapshot->>'total_paise')::bigint),0)
 			FROM invoices WHERE NOT sandbox AND `+win("issued_at", "customer_id"), args...).Scan(&invN, &taxable, &gst, &total)
+		c.DB.QueryRow(ctx, `SELECT count(*), coalesce(sum((snapshot->>'total_paise')::bigint),0) FROM credit_notes WHERE NOT sandbox AND `+win("issued_at", "customer_id"), args...).Scan(&cnN, &refunded)
 		c.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state='paid'), count(*) FILTER (WHERE state IN ('created','failed')), coalesce(sum(total_paise) FILTER (WHERE state IN ('created','failed')),0)
 			FROM orders WHERE `+win("created_at", "customer_id"), args...).Scan(&paidOrders, &unpaidOrders, &unpaidVal)
 	}
@@ -959,6 +1029,9 @@ func (c *Central) reports(w http.ResponseWriter, r *http.Request, s *sess) {
 	money := func(v int64) string { return "₹" + portal.Rupees(v) }
 	b += `<h2 class="sec">Revenue</h2><div class="g g4">` + tile("navy", money(total), "Total invoiced (incl. GST)", fmt.Sprintf("%d GST invoices", invN)) + tile("teal", money(taxable), "Taxable value", "before GST") +
 		tile("teal", money(gst), "GST collected", "CGST + SGST + IGST") + tile(warn(unpaidOrders), money(unpaidVal), "Awaiting payment", fmt.Sprintf("%d unpaid orders · %d paid", unpaidOrders, paidOrders)) + `</div>`
+	if cnN > 0 {
+		b += `<div class="g g4">` + tile("red", money(refunded), "Refunded (credit notes)", fmt.Sprintf("%d credit notes", cnN)) + tile("navy", money(total-refunded), "Net invoiced", "invoices minus credit notes") + `</div>`
+	}
 	conv := "-"
 	if trialsStarted > 0 {
 		conv = fmt.Sprintf("%d%%", trialConverted*100/trialsStarted)
@@ -1007,7 +1080,7 @@ func (c *Central) reports(w http.ResponseWriter, r *http.Request, s *sess) {
 
 	b += `<div class="card"><h2>Download (CSV, opens in Excel)</h2><p class="muted">Filtered to <b>` + e(scope) + `</b>. Times are IST, amounts in rupees. Every download is written to the audit log.</p><div class="dl">`
 	for _, k := range exportOrder {
-		if c.Portal == nil && (k == "orders" || k == "invoices" || k == "tickets") {
+		if c.Portal == nil && (k == "orders" || k == "invoices" || k == "credit_notes" || k == "tickets") {
 			continue
 		}
 		if rank[s.Role] < rank[Admin] {
@@ -1173,7 +1246,7 @@ func errPage(w http.ResponseWriter, code int, msg string) {
 func badge(state string) string {
 	tone := map[string]string{"active": "ok", "paid": "ok", "running": "ok", "answered": "info", "trial pool": "info", "transferred": "info", "released": "",
 		"expiring soon": "warn", "in grace period": "warn", "created": "warn", "payment_pending": "warn", "open": "warn", "e-mail not verified": "warn", "locked": "warn",
-		"expired": "bad", "revoked": "bad", "cancelled": "bad", "failed": "bad", "suspended": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
+		"expired": "bad", "revoked": "bad", "cancelled": "bad", "refunded": "bad", "failed": "bad", "suspended": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
 	if t, ok := map[string]string{"expiring soon": "warn", "in grace period": "warn", "trial pool": "info", "e-mail not verified": "warn"}[state]; ok {
 		tone = t
 	}

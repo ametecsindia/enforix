@@ -152,7 +152,7 @@ func (p *Portal) payPage(w http.ResponseWriter, r *http.Request, u *user) {
 		notFound(w)
 		return
 	}
-	if o.State == "paid" {
+	if o.State != "created" && o.State != "failed" {
 		http.Redirect(w, r, "/orders/"+o.ID, http.StatusSeeOther)
 		return
 	}
@@ -393,6 +393,12 @@ func (p *Portal) orderPage(w http.ResponseWriter, r *http.Request, u *user) {
 	case o.State == "paid" && o.SubID != nil:
 		body += `<div class="note">Payment received. Your ` + e(o.Seats) + ` PC licences are active. Get an activation code for your installs:</div>
 <form method="post" action="/subscriptions/` + e(*o.SubID) + `/code">` + csrf(u) + `<button class="p">Show activation code</button></form> <p><a href="/download">Download ENFORIX with this licence</a> · <a href="/invoices">Invoices</a></p>`
+	case o.State == "refunded":
+		body += note("This order was refunded. Its licences are no longer valid; the credit note is under Orders & invoices.", false)
+	case o.State == "cancelled":
+		body += note("This order was cancelled.", false)
+	case o.State == "paid":
+		body += note("Payment received.", false)
 	case o.State == "failed":
 		body += note("The payment failed. You can try again.", true) + `<a href="/pay/` + e(o.ID) + `">Retry payment</a>`
 	default:
@@ -432,7 +438,22 @@ func (p *Portal) invoicesPage(w http.ResponseWriter, r *http.Request, u *user) {
 	if rows != nil {
 		rows.Close()
 	}
-	p.page(w, u, "Orders & invoices", body+`</table></div>`)
+	body += `</table></div>`
+	if cn, _ := p.DB.Query(r.Context(), `SELECT id, snapshot->>'number', snapshot->>'against', issued_at, (snapshot->>'total_paise')::bigint FROM credit_notes WHERE customer_id=$1 ORDER BY issued_at DESC`, u.CustomerID); cn != nil {
+		rowsHTML := ""
+		for cn.Next() {
+			var id, num, ag string
+			var at time.Time
+			var t int64
+			cn.Scan(&id, &num, &ag, &at, &t)
+			rowsHTML += `<tr><td>` + e(num) + `</td><td>` + e(ag) + `</td><td>` + when(&at) + `</td><td>₹` + rupees(t) + `</td><td><a href="/credit-notes/` + e(id) + `/pdf">PDF</a></td></tr>`
+		}
+		cn.Close()
+		if rowsHTML != "" {
+			body += `<div class="card"><h2>Credit notes (refunds)</h2><table><tr><th>Number</th><th>Against invoice</th><th>Date</th><th>Amount</th><th></th></tr>` + rowsHTML + `</table></div>`
+		}
+	}
+	p.page(w, u, "Orders & invoices", body)
 }
 
 type invSnap struct {
@@ -456,6 +477,11 @@ type invSnap struct {
 	IGST         int64 `json:"igst_paise"`
 	Total        int64 `json:"total_paise"`
 	GSTbp        int64 `json:"gst_bp"`
+	// credit notes only
+	Against     string    `json:"against,omitempty"`
+	AgainstDate time.Time `json:"against_date,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+	RefundRef   string    `json:"refund_ref,omitempty"`
 }
 
 func (p *Portal) invoicePDF(w http.ResponseWriter, r *http.Request, u *user) {
@@ -479,11 +505,14 @@ func (p *Portal) invoicePDF(w http.ResponseWriter, r *http.Request, u *user) {
 }
 
 func InvoicePDF(s *invSnap, at time.Time, sandbox bool, w io.Writer) error {
-	title := "Tax Invoice"
-	if sandbox {
-		title = "SANDBOX - NOT A TAX INVOICE"
+	title, kind := "Tax Invoice", "Invoice"
+	if s.Against != "" {
+		title, kind = "Credit Note", "Credit note"
 	}
-	d := report.NewDoc(title, "Invoice "+s.Number)
+	if sandbox {
+		title = "SANDBOX - NOT A TAX DOCUMENT"
+	}
+	d := report.NewDoc(title, kind+" "+s.Number)
 	if sandbox {
 		d.Para("This document was produced by a sandbox (test) payment. No money was received and it has no tax value.")
 	}
@@ -504,38 +533,66 @@ func InvoicePDF(s *invSnap, at time.Time, sandbox bool, w io.Writer) error {
 	d.KV([][2]string{{"Name", s.Buyer.Name}, {"GSTIN", opt(s.Buyer.GSTIN)}, {"State code (place of supply)", opt(s.Buyer.StateCode)}})
 	d.H("Details")
 	rate := float64(s.GSTbp) / 100
-	rows := [][2]string{{"Invoice number", s.Number}, {"Invoice date", report.IST(at)}, {"Order / payment", s.OrderID + " / " + s.PaymentID},
+	rows := [][2]string{{kind + " number", s.Number}, {kind + " date", report.IST(at)}}
+	if s.Against != "" {
+		rows = append(rows, [2]string{"Against invoice", s.Against + " dated " + report.IST(s.AgainstDate)}, [2]string{"Reason", s.Reason})
+		if s.RefundRef != "" {
+			rows = append(rows, [2]string{"Refund reference", s.RefundRef})
+		}
+	}
+	rows = append(rows, [][2]string{{"Order / payment", s.OrderID + " / " + s.PaymentID},
 		{"Description", fmt.Sprintf("ENFORIX endpoint security annual licence, %d PCs x %d year(s), SAC %s", s.Seats, s.Years, s.SAC)},
-		{"Taxable value", "Rs. " + rupees(s.Taxable)}}
+		{"Taxable value", "Rs. " + rupees(s.Taxable)}}...)
 	if s.IGST > 0 {
 		rows = append(rows, [2]string{fmt.Sprintf("IGST %g%%", rate), "Rs. " + rupees(s.IGST)})
 	} else {
 		rows = append(rows, [2]string{fmt.Sprintf("CGST %g%%", rate/2), "Rs. " + rupees(s.CGST)}, [2]string{fmt.Sprintf("SGST %g%%", rate/2), "Rs. " + rupees(s.SGST)})
 	}
-	d.KV(append(rows, [2]string{"Total", "Rs. " + rupees(s.Total)}))
-	d.Para("Computer-generated invoice. Licences are activated per PC with the activation code from the Customer Portal.")
+	total := "Total"
+	if s.Against != "" {
+		total = "Total credited (refund)"
+	}
+	d.KV(append(rows, [2]string{total, "Rs. " + rupees(s.Total)}))
+	if s.Against != "" {
+		d.Para("Computer-generated credit note. It reduces the taxable value and GST of the invoice above in full; the licences of that order are revoked.")
+	} else {
+		d.Para("Computer-generated invoice. Licences are activated per PC with the activation code from the Customer Portal.")
+	}
 	return d.Write(w)
 }
 
-// TicketThread renders a ticket's messages (shared with Central).
-func TicketThread(ctx context.Context, db *pgxpool.Pool, id string) string {
-	rows, err := db.Query(ctx, `SELECT author, body, created_at FROM ticket_messages WHERE ticket_id=$1 ORDER BY id`, id)
+// TicketThread renders a ticket's messages and attachment links (shared
+// with Central); base is the ticket's URL in the calling console.
+func TicketThread(ctx context.Context, db *pgxpool.Pool, id, base string) string {
+	files := map[int64]string{}
+	if fr, err := db.Query(ctx, `SELECT id, message_id, name, size FROM ticket_files WHERE ticket_id=$1`, id); err == nil {
+		for fr.Next() {
+			var fid, name string
+			var mid int64
+			var size int
+			fr.Scan(&fid, &mid, &name, &size)
+			files[mid] += `<p>📎 <a href="` + e(base) + `/files/` + e(fid) + `">` + e(name) + `</a> <small class="muted">(` + e((size+1023)/1024) + ` KB)</small></p>`
+		}
+		fr.Close()
+	}
+	rows, err := db.Query(ctx, `SELECT id, author, body, created_at FROM ticket_messages WHERE ticket_id=$1 ORDER BY id`, id)
 	if err != nil {
 		return ""
 	}
 	defer rows.Close()
 	var b strings.Builder
 	for rows.Next() {
+		var mid int64
 		var a, body string
 		var t time.Time
-		rows.Scan(&a, &body, &t)
+		rows.Scan(&mid, &a, &body, &t)
 		who := "You"
 		if strings.HasPrefix(a, "staff:") {
 			who = "ENFORIX support"
 		} else if i := strings.IndexByte(a, ':'); i >= 0 {
 			who = a[i+1:]
 		}
-		b.WriteString(`<div class="card"><small class="muted">` + e(who) + ` · ` + t.In(ist).Format("02 Jan 2006 15:04") + ` IST</small><p style="white-space:pre-wrap">` + e(body) + `</p></div>`)
+		b.WriteString(`<div class="card"><small class="muted">` + e(who) + ` · ` + t.In(ist).Format("02 Jan 2006 15:04") + ` IST</small><p style="white-space:pre-wrap">` + e(body) + `</p>` + files[mid] + `</div>`)
 	}
 	return b.String()
 }

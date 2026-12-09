@@ -1,7 +1,7 @@
 # Update the Licence Manager to the full Central Admin (build ad2d6ad)
 
 Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched.
-Database changes are additive (new columns, one widened check), so the old binary still runs if you roll back.
+Database changes are additive (new tables and columns, widened checks), so the old binary still runs if you roll back.
 
 Run as `gulab`:
 
@@ -49,3 +49,19 @@ sudo nginx -t && sudo systemctl reload nginx
 ```
 
 Expected: `active`, then `1`, then `syntax is ok` / `test is successful`. If `nginx -t` fails, put the backup back: `sudo cp -p ~/central.enforix.in.bak /etc/nginx/sites-available/central.enforix.in && sudo nginx -t`.
+
+## One-time nginx change for ticket attachments and password reset (build after ad2d6ad)
+
+Ticket attachments are up to 5 MB, so the portal and Central accept requests up to 6 MB (the app itself enforces 5 MB per file and checks the type). The portal's sign-in rate limit also covers the new "forgot password" and "reset" pages. `nginx reload` is graceful.
+
+```bash
+sudo cp -p /etc/nginx/sites-available/portal.enforix.in ~/portal.enforix.in.bak
+sudo cp -p /etc/nginx/sites-available/central.enforix.in ~/central.enforix.in.bak2
+sudo sed -i 's/client_max_body_size 1m;/client_max_body_size 6m;/; s/(signin|signup|verify)\$/(signin|signup|verify|forgot|reset)$/' /etc/nginx/sites-available/portal.enforix.in
+sudo sed -i 's/client_max_body_size 256k;/client_max_body_size 6m;/' /etc/nginx/sites-available/central.enforix.in
+grep -c 'client_max_body_size 6m' /etc/nginx/sites-available/portal.enforix.in /etc/nginx/sites-available/central.enforix.in
+grep -c 'forgot|reset' /etc/nginx/sites-available/portal.enforix.in
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Expected: both files `:1`, then `1`, then `syntax is ok` / `test is successful`. If `nginx -t` fails, put the backups back (`~/portal.enforix.in.bak`, `~/central.enforix.in.bak2`) and run `sudo nginx -t` again.
