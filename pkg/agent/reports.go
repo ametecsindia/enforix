@@ -66,6 +66,19 @@ var themes = []struct {
 	{"Audit logging and evidence integrity", func(c evidence.ControlResult) bool { return hasPrefix(c.ID, "SYS-LOG", "ENFX-INT", "ENFX-CLK") }},
 }
 
+// Official Indian references per theme, checked 9 Dec 2026 (docs/REGULATORY-MAPPING.md).
+// RBI CSF Annex 1 items are cited at topic level only.
+var themeRefs = map[string]string{
+	"Removable media and device control":            "RBI CSF 2016 Annex 1 (removable media)",
+	"Unauthorised software and remote-access tools": "RBI CSF 2016 Annex 1 (unauthorised software)",
+	"Data leakage prevention":                       "RBI CSF 2016 Annex 1 (DLP); DPDP Rules 2025 r.6(1)",
+	"Anti-malware protection":                       "RBI CSF 2016 Annex 1 (anti-malware)",
+	"Patch and OS lifecycle management":             "RBI MD-ITGRCA 2023 cl.9(d), 13",
+	"Data-at-rest encryption":                       "RBI MD-ITGRCA 2023 cl.16; DPDP Rules 2025 r.6(1)(a)",
+	"Access control and authentication":             "RBI MD-ITGRCA 2023 cl.19; DPDP Rules 2025 r.6(1)(b)",
+	"Audit logging and evidence integrity":          "RBI MD-ITGRCA 2023 cl.15; CERT-In 2022 (logs 180 days, NTP); DPDP Rules 2025 r.6(1)(c),(e)",
+}
+
 // worst status of a theme: FAIL beats REVIEW beats NOT VERIFIED/UNSUPPORTED beats EXCEPTION beats PASS.
 var severity = map[evidence.Status]int{evidence.Pass: 0, evidence.NotApplicable: 0, evidence.Exception: 1, evidence.Unsupported: 2, evidence.NotVerified: 2, evidence.Review: 3, evidence.Fail: 4}
 
@@ -171,10 +184,13 @@ func (a *Agent) focus(r *evidence.Report, kind string) {
 			if n == 0 {
 				res = "GAP: no control configured"
 			}
+			if r := themeRefs[t.Theme]; r != "" {
+				refs = append([]string{r}, refs...)
+			}
 			rows = append(rows, []string{t.Theme, strings.Join(ids, ", "), res, strings.Join(uniq(refs), "; ")})
 		}
 		add(evidence.Section{Title: "Requirement themes", Columns: []string{"Requirement theme", "ENFORIX controls", "Result", "References"}, Rows: rows,
-			Note: "Themes common to bank, NBFC and ISO 27001 endpoint audits. ENFORIX has not been given any bank's checklist, so bank clause numbers are not shown: map these themes to your bank's checklist before submission. This is not a certification by RBI or any regulator."})
+			Note: "Themes common to bank, NBFC and ISO 27001 endpoint audits, with references to RBI's Master Direction on IT Governance (2023), RBI's Cyber Security Framework (2016), CERT-In's 2022 Directions and the DPDP Rules 2025. A reference means ENFORIX provides technical evidence for that topic, not that the requirement is met. Bank checklist clause numbers are not shown until your bank's checklist is mapped. This is not a certification by RBI or any regulator."})
 	}
 }
 
