@@ -342,6 +342,7 @@ func (r *Result) PDF(w io.Writer) error {
 		if len(e.Controls) == 0 || (e.State != Compliant && e.State != NeedsAttention && e.State != Stale) {
 			continue
 		}
+		d.NewPage()
 		d.H("PC " + e.Computer + ": " + string(e.State))
 		kv := [][2]string{{"Installation ID", sign.InstallationID(e.EndpointID)}, {"Assessed", report.IST(e.AssessedAt)}, {"Policy", e.Policy},
 			{"Results", fmt.Sprintf("%d PASS, %d FAIL, %d REVIEW, %d NOT VERIFIED", e.Counts[evidence.Pass], e.Counts[evidence.Fail], e.Counts[evidence.Review], e.Counts[evidence.NotVerified])}}
