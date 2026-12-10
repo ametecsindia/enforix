@@ -101,7 +101,7 @@ const pricing = `<section class="wrap"><h1>Pricing</h1><div class="two">
 <div class="card price"><p class="eyebrow">ENFORIX annual licence</p><p class="big">₹1,500 <small>per PC per year</small></p><p>plus GST. One licence protects one PC. Paid annually in advance.</p>
 <ul class="ticks"><li>All controls marked "Included" on the <a href="features.html">features</a> page</li><li>Posture assessment, PDF reports and signed evidence</li><li>Audit Consolidator</li><li>Signed updates during the licence term</li><li>Support through the Customer Portal</li></ul>
 <p><a class="btn" href="` + portal + `/signup">Start free trial</a> <a class="btn ghost" href="` + portal + `/buy">Buy licences</a></p></div>
-<div><h2>Questions</h2><h3>Is there a free trial?</h3><p>Yes. Sign up in the Customer Portal with your company e-mail address and download ENFORIX with a free trial for your PCs. One trial per PC.</p>
+<div><h2>Questions</h2><h3>Is there a free trial?</h3><p>Yes. Sign up in the Customer Portal with your e-mail address and download ENFORIX with a free trial for your PCs. One trial per PC.</p>
 <h3>Which Windows versions are supported?</h3><p>Windows 11 and Windows 10 22H2 or LTSC 2021, 64-bit, in the Pro, Enterprise or Education editions. Windows Home is not supported for device control.</p>
 <h3>Does it work without internet?</h3><p>Yes. PCs without internet can be activated offline with a request file and a licence file from the Customer Portal.</p>
 <h3>Do you issue GST invoices?</h3><p>Yes, from the Customer Portal. Add your GSTIN when you sign up.</p></div></div></section>`
