@@ -173,10 +173,13 @@ func TestPortalFlow(t *testing.T) {
 		t.Fatal(names)
 	}
 
-	// personal e-mail: no trial, plain explanation, installer-only download still works
+	// personal e-mail gets the free trial too; installer-only download still works
 	g := signup("Gamma Traders", "gamma@gmail.com", "36")
-	if _, b := g("/download", nil); !strings.Contains(b, "personal e-mail address") || !strings.Contains(b, "Download installer only") || strings.Contains(b, `value="trial"`) {
+	if _, b := g("/download", nil); strings.Contains(b, "personal e-mail address") || !strings.Contains(b, "Download installer only") || !strings.Contains(b, `value="trial"`) {
 		t.Fatalf("free-mail download page: %.400s", b)
+	}
+	if _, tz := g("/download", url.Values{"kind": {"trial"}}); !strings.Contains(tz, "enforix-trial.json") {
+		t.Fatalf("free-mail trial download: %.200s", tz)
 	}
 	_, zb := g("/download", url.Values{"kind": {"installer"}})
 	zr2, err := zip.NewReader(bytes.NewReader([]byte(zb)), int64(len(zb)))

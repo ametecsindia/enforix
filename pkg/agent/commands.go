@@ -244,6 +244,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		return a.Engine.Apply(p, c.User)
 	})
 	d.Register("policy.rollback", S, func(c ipc.Caller, _ json.RawMessage) (any, error) { return a.Engine.Rollback(c.User) })
+	d.Register("policy.sample", A, func(ipc.Caller, json.RawMessage) (any, error) { return SamplePolicy(a.now()), nil })
 	d.Register("policy.export", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		if err := a.planError(licence.FeatCustomTemplates, "Saving the policy as your own template"); err != nil {
 			return nil, err

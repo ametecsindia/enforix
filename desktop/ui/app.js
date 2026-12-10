@@ -410,7 +410,9 @@ PAGES.approved = exceptionPage(false);
 PAGES.temporary = exceptionPage(true);
 PAGES.importexport = async () => head('Policy Import & Export', 'Configure one PC, deploy the signed policy to others in your organisation') + (!hasFeat('custom_templates') ? `<div class="wrap">${planLock('custom_templates', 'Saving a policy as your own template and loading it on other PCs is part of Enterprise. Built-in templates and every protection page work as usual.')}</div>` : '') + (!hasFeat('custom_templates') ? '' : `<div class="wrap"><div class="grid g2">
   <div class="card"><h3>Export</h3><p>Creates a <b>.enfxpolicy</b> file signed by this computer. It contains rules and exceptions only — never passwords, keys, activation codes or documents.</p>${isAdmin() ? '<button class="p" id="export">Export current policy</button>' : ''}</div>
-  <div class="card"><h3>Import</h3><p>Only policies exported by a licensed ENFORIX computer of <b>your own organisation</b> are accepted. You will see a full impact preview before anything changes.</p>${isAdmin() ? '<input type="file" id="impfile" accept=".enfxpolicy,.json"> <button class="p" id="import">Preview import</button>' : ''}</div></div></div>`);
+  <div class="card"><h3>Import</h3><p>Import a <b>.enfxpolicy</b> file exported by a licensed ENFORIX computer of <b>your own organisation</b>, or a policy <b>.json</b> file written in the sample format. You will see a full impact preview before anything changes.</p>${isAdmin() ? '<input type="file" id="impfile" accept=".enfxpolicy,.json"> <button class="p" id="import">Preview import</button>' : ''}
+    <p style="margin-top:12px"><button id="sample">Download sample file</button></p>
+    <p class="muted">The sample is a readable policy (.json): Corporate Security rules in Audit mode plus one approved USB exception. Edit the name, mode (<span class="mono">audit</span> or <span class="mono">enforce</span>), rules, exceptions and website lists in Notepad, then choose it above and click Preview import. Rule and exception categories are the ones listed under Security Policies.</p></div></div></div>`);
 async function eventsPage(kind, title, sub) {
   const evs = await api('events.list', { kind, days: 90, limit: 500 });
   return head(title, sub, kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + `<div class="wrap"><div class="card">${evs && evs.length ? `<table><tr><th>Time</th><th>Event</th><th>Control</th><th>Outcome</th><th>Actor</th><th>Detail</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(e.type)}</b></td><td>${esc(e.control_id || '')}</td><td>${esc(e.outcome || '')}</td><td>${esc(e.actor || '')}</td><td><small class="mono">${esc(JSON.stringify(e.detail || {})).slice(0, 260)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No events in the last 90 days.</div>'}</div>
@@ -535,7 +537,14 @@ function bind(page) {
   });
   on('diaghelp', saveDiagnostics);
   on('export', async () => { const b = await api('policy.export'); const p = await saveFiles([[`ENFORIX-policy-${new Date().toISOString().slice(0, 10)}.enfxpolicy`, b]]); toast('Saved ' + p[0]); });
-  on('import', async () => { const f = $('#impfile').files[0]; if (!f) throw new Error('Choose a .enfxpolicy file'); await previewAndApply({ package: await fileToB64(f), keep_exceptions: true }, 'imported policy'); });
+  on('sample', async () => { const p = await saveFiles([['ENFORIX-sample-policy.json', await api('policy.sample')]]); toast('Saved ' + p[0]); });
+  on('import', async () => {
+    const f = $('#impfile').files[0]; if (!f) throw new Error('Choose a .enfxpolicy or policy .json file');
+    let j = null; try { j = JSON.parse(await f.text()); } catch (e) { throw new Error('This file is not a valid policy file (JSON error: ' + e.message + ')'); }
+    // signed package from another PC, or a plain policy in the sample format
+    const src = j && j.policy && j.licence ? { package: await fileToB64(f) } : { policy: j };
+    await previewAndApply({ ...src, keep_exceptions: true }, 'imported policy');
+  });
   on('genreport', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing and signing…'; const r = await api('report.generate', { kind: ($('#repkind') || {}).value || '' });
     const fn = r.report_id + '-' + r.kind; const paths = await saveFiles([[fn + '.pdf', r.pdf], [fn + '.csv', r.csv], [fn + '.enfxevidence', r.evidence]]);
     $('#repout').innerHTML = `<div class="note">Report <b>${esc(r.report_id)}</b> saved:<ul class="clean">${paths.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul>Evidence SHA-256: <span class="mono">${esc(r.sha256)}</span></div>`;

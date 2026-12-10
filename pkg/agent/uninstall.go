@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -51,4 +52,22 @@ func UninstallAllowed(dataDir, recoveryKey string, now time.Time) error {
 	}
 	st.Append(store.Event{Kind: "security", Type: "uninstall.refused", Actor: "installer", Outcome: "blocked"})
 	return errors.New("uninstall refused: the ENFORIX administrator must authorise it first (ENFORIX > Settings > Uninstall ENFORIX), or pass UNINSTALLKEY=<recovery key> to msiexec")
+}
+
+// AdminExists reports whether the PC's ENFORIX data already holds an
+// ENFORIX administrator. Used by the MSI custom actions (as SYSTEM) to mark the
+// PC so a later install or upgrade does not ask for a new administrator.
+func AdminExists(dataDir string) bool {
+	db := filepath.Join(dataDir, "enforix.db")
+	if _, err := os.Stat(db); err != nil {
+		return false // never create the database here
+	}
+	st, err := store.Open(db)
+	if err != nil {
+		return false
+	}
+	defer st.Close()
+	s, _ := st.Get("admin")
+	var acc AdminAccount
+	return s != "" && json.Unmarshal([]byte(s), &acc) == nil && acc.Hash != ""
 }

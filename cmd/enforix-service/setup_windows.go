@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"enforix.in/enforix/pkg/agent"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
@@ -87,7 +88,25 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 			}
 		}
 	}
+	markAdmin(agent.AdminExists(dataDir()) || fileExists(agent.AdminInitFile(dataDir())))
 	return writeProvision(activationCode, licenceFile)
+}
+
+// markAdmin records in HKLM\SOFTWARE\AMETECS\ENFORIX (readable by the MSI UI)
+// that this PC already has an ENFORIX administrator, so a later install, upgrade
+// or reinstall skips the installer's "ENFORIX administrator" page. The value
+// survives an uninstall that keeps the data; REMOVEDATA=1 clears it.
+func markAdmin(on bool) {
+	k, _, err := registry.CreateKey(registry.LOCAL_MACHINE, `SOFTWARE\AMETECS\ENFORIX`, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	if on {
+		k.SetStringValue("AdminConfigured", "1")
+	} else {
+		k.DeleteValue("AdminConfigured")
+	}
 }
 
 // writeProvision stores what the agent activates at first start
@@ -122,6 +141,7 @@ func teardown(removeData bool) error {
 		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)
 	}
 	_ = eventlog.Remove(ServiceName)
+	markAdmin(!removeData && agent.AdminExists(dataDir()))
 	if removeData {
 		// The service still holds enforix.db open here (the MSI stops services
 		// later), so stop it first or the delete fails on locked files.

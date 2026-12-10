@@ -114,8 +114,9 @@ func ErrorPage(w http.ResponseWriter, product string, code int, msg string) {
 
 // ---- sign-up / sign-in -------------------------------------------------------
 
-// Free e-mail providers can buy, but the free trial needs a business domain
-// (one organisation per domain) so trials cannot be farmed with new mailboxes.
+// Free e-mail domains are never claimed as an organisation's domain (many
+// organisations share gmail.com). Any verified e-mail can start the free trial;
+// abuse is limited by one trial per customer and one trial per PC (hardware hash).
 var freeMail = map[string]bool{"gmail.com": true, "googlemail.com": true, "yahoo.com": true, "yahoo.co.in": true, "yahoo.in": true, "outlook.com": true, "hotmail.com": true,
 	"live.com": true, "msn.com": true, "rediffmail.com": true, "icloud.com": true, "me.com": true, "aol.com": true, "protonmail.com": true, "proton.me": true, "gmx.com": true,
 	"mail.com": true, "yandex.com": true, "zohomail.in": true, "tutanota.com": true}
@@ -128,11 +129,10 @@ func signupForm(msg string, v map[string]string) string {
 <label>GSTIN (optional; needed for a GST invoice with input tax credit)</label><input name="gstin" maxlength="15" value="` + e(v["gstin"]) + `" style="width:100%;text-transform:uppercase">
 <label>State (where the organisation is GST-registered or located)</label>` + StateSelect("state_code", v["state_code"], true, "") + `
 <label>Your name</label><input name="name" required value="` + e(v["name"]) + `" style="width:100%">
-<label>Work e-mail</label><input name="email" type="email" required value="` + e(v["email"]) + `" style="width:100%">
+<label>E-mail</label><input name="email" type="email" required value="` + e(v["email"]) + `" style="width:100%">
 <label>Password (at least 8 characters)</label><input name="password" type="password" required minlength="8" maxlength="128" style="width:100%" autocomplete="new-password">
 <label>Repeat password</label><input name="password2" type="password" required style="width:100%" autocomplete="new-password">
 <label style="font-size:13px;color:#1f2d3d"><input type="checkbox" name="agree" value="1" required> I agree to the <a href="` + TermsURL + `" target="_blank" rel="noopener">terms and conditions</a> and the <a href="` + PrivacyURL + `" target="_blank" rel="noopener">privacy policy</a>.</label>
-<p class="muted">The free trial needs a company e-mail address (not Gmail, Yahoo, Outlook and similar). One organisation per company domain.</p>
 <button class="p">Create account</button> <a href="/signin" style="margin-left:10px">I already have an account</a></form>`
 }
 
@@ -342,8 +342,6 @@ func (p *Portal) downloadPage(w http.ResponseWriter, r *http.Request, u *user) {
 }
 
 func (p *Portal) downloadWith(w http.ResponseWriter, r *http.Request, u *user, msg string, bad bool) {
-	var dom *string
-	p.DB.QueryRow(r.Context(), `SELECT email_domain FROM customers WHERE id=$1`, u.CustomerID).Scan(&dom)
 	var t licensing.TrialSettings
 	p.DB.QueryRow(r.Context(), `SELECT value FROM settings WHERE key='trial'`).Scan(&t)
 	var paid int
@@ -362,19 +360,16 @@ func (p *Portal) downloadWith(w http.ResponseWriter, r *http.Request, u *user, m
 	case paid > 0:
 		main = btn("paid", "Download ENFORIX with your licence", true)
 		why = `<p>The package holds the installer and a new activation code for your paid subscription. Each PC uses one licence when it activates.</p>`
-	case dom != nil:
+	default:
 		main = btn("trial", "Download ENFORIX with free trial", true)
 		why = `<p>The package holds the installer and your trial activation file. Each PC gets <b>` + e(t.Days) + ` days</b> from its first activation, up to <b>` + e(t.Seats) + ` PCs</b>. One trial per PC: reinstalling does not restart it.</p>`
 		if trialUsed {
 			why += `<p class="muted">Your organisation's trial is already running: this download adds more PCs to it (up to the limit above).</p>`
 		}
-	default:
-		why = `<div class="note e">The free trial is not available for this account because <b>` + e(u.Email) + `</b> is a personal e-mail address. Trials are given to organisations that sign up with their company e-mail (for example you@yourcompany.com), one trial per company.</div>
-<p><b>What you can do:</b></p><ol><li>Sign out (bottom left) and sign up again with your company e-mail to get the free trial, or</li><li><a href="/buy">Buy licences</a> on this account; the download then includes your licence, or</li><li>Download the installer now and activate it later with a licence code.</li></ol>`
 	}
 	body := note(msg, bad) + `<div class="card"><h2>Download ENFORIX</h2>` + why + `<div class="row" style="margin-top:12px">` + main + btn("installer", "Download installer only (activate later)", main == "") + `</div>
 <p class="muted">Windows 10 22H2, Windows 10 LTSC 2021 or Windows 11, 64-bit; Pro, Enterprise or Education.</p></div>
-<div class="g"><div class="card"><h2>How the free trial works</h2><ol><li>Sign up with your company e-mail and verify it.</li><li>Download ENFORIX with free trial and run the MSI as administrator on each PC (keep the activation file next to it).</li><li>Each PC is protected for ` + e(t.Days) + ` days. <a href="/buy">Buy licences</a> before it ends to keep protection.</li></ol></div>
+<div class="g"><div class="card"><h2>How the free trial works</h2><ol><li>Sign up with your e-mail and verify it.</li><li>Download ENFORIX with free trial and run the MSI as administrator on each PC (keep the activation file next to it).</li><li>Each PC is protected for ` + e(t.Days) + ` days. <a href="/buy">Buy licences</a> before it ends to keep protection.</li></ol></div>
 <div class="card"><h2>What you get</h2><ul><li>ENFORIX installer (MSI)</li><li>Your activation file, used automatically when it sits next to the MSI</li><li>Silent install: <span class="mono">msiexec /i ENFORIX-x64.msi /qn</span></li></ul></div></div>`
 	p.page(w, u, "Download & free trial", body)
 }
@@ -383,12 +378,6 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request, u *user) {
 	var code, file string
 	switch r.FormValue("kind") {
 	case "trial":
-		var dom *string
-		p.DB.QueryRow(r.Context(), `SELECT email_domain FROM customers WHERE id=$1`, u.CustomerID).Scan(&dom)
-		if dom == nil {
-			p.downloadWith(w, r, u, "The free trial needs a company e-mail domain.", true)
-			return
-		}
 		out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/customers/"+u.CustomerID+"/trial", map[string]any{})
 		if err != nil {
 			p.downloadWith(w, r, u, ErrText(err), true)

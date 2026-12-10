@@ -36,6 +36,11 @@
     <Property Id="WINBUILD">
       <RegistrySearch Id="WinBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentBuildNumber" Type="raw" Win64="yes" />
     </Property>
+    <!-- Set by the service's setup/teardown when this PC already has an ENFORIX administrator:
+         the installer then skips the "ENFORIX administrator" page (upgrade, reinstall). -->
+    <Property Id="ENFXADMIN">
+      <RegistrySearch Id="EnfxAdmin" Root="HKLM" Key="SOFTWARE\AMETECS\ENFORIX" Name="AdminConfigured" Type="raw" Win64="yes" />
+    </Property>
     <Property Id="WEBVIEW2">
       <RegistrySearch Id="WebView2" Root="HKLM" Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Win64="yes" />
     </Property>

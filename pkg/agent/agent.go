@@ -461,6 +461,21 @@ func (a *Agent) ExportPolicy(actor string) ([]byte, error) {
 	return b, nil
 }
 
+// SamplePolicy is the "Download sample file" of Policy Import & Export: a
+// readable, unsigned policy (Corporate Security, audit mode, one approved USB
+// exception) that an ENFORIX administrator can edit and import on this PC.
+// Signed .enfxpolicy packages remain the way to copy a policy between PCs.
+func SamplePolicy(now time.Time) []byte {
+	t, _ := policy.TemplateByID("corporate-security")
+	p := t.Policy
+	p.ID, p.Name, p.Version, p.Mode, p.CreatedAt = "my-company-policy", "My company policy (sample)", "1.0.0", policy.ModeAudit, now.UTC().Truncate(time.Second)
+	exp := p.CreatedAt.AddDate(0, 0, 90)
+	p.Exceptions = []policy.Exception{{ID: "EXC-USB-0001", Category: "usb_storage", Target: policy.Target{VendorID: "0781", ProductID: "5581", Serial: "4C530001234567891234"},
+		Action: policy.ReadOnly, Reason: "Accounts team pen drive for bank statements (sample; replace with your device)", ApprovedBy: "IT Manager", ApprovedAt: p.CreatedAt, ExpiresAt: &exp}}
+	b, _ := json.MarshalIndent(p, "", "  ")
+	return b
+}
+
 func (a *Agent) OpenPolicyPackage(b []byte) (*policy.Policy, string, error) {
 	var pkg PolicyPackage
 	if err := json.Unmarshal(b, &pkg); err != nil || pkg.Policy == nil {

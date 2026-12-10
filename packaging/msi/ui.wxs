@@ -61,8 +61,16 @@
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="EnfxWelcomeDlg" />
         </Control>
-        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;">
-          <Publish Event="NewDialog" Value="EnfxAdminDlg" />
+        <!-- Already installed (upgrade) or an ENFORIX administrator already exists on this PC:
+             keep that administrator and install straight from here (no administrator page). -->
+        <Control Id="Keep" Type="Text" X="15" Y="226" Width="340" Height="8" Hidden="yes" NoPrefix="yes" Text="{\Enfx_Small}ENFORIX is already set up on this PC: your administrator, settings and data are kept." ShowCondition="WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;" HideCondition="WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN">
+          <Publish Event="NewDialog" Value="EnfxAdminDlg" Condition="NOT (WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN)" />
+        </Control>
+        <Control Id="Install" Type="PushButton" ElevationShield="yes" X="236" Y="243" Width="62" Height="17" Hidden="yes" Text="&amp;Install" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;" ShowCondition="WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN">
+          <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="CostingComplete = 1" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="OutOfDiskSpace = 1" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />

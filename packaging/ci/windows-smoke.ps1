@@ -220,9 +220,16 @@ Check 'Device controls read back by verification (no FAIL)' {
 
 # ------------------------------------------------------- in-place upgrade (0.1.0 -> newer)
 if ($UpgradeMsi) {
-  Check 'In-place upgrade keeps administrator, policy, licence and enforcement' {
+  Check 'In-place upgrade (installer pages) skips the administrator page and keeps administrator, policy, licence and enforcement' {
     $before = Ctl @('status') | ConvertFrom-Json; $di = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
-    $c = Msiexec @('/i', "`"$UpgradeMsi`"", '/qn', '/l*v', "`"$Out\upgrade.log`""); if ($c -ne 0) { throw "msiexec exit $c (see upgrade.log)" }
+    # Setup marks the PC as having an ENFORIX administrator. Remove the mark to upgrade like a 0.1.5 PC
+    # (which has none): the installer must still skip the administrator page because ENFORIX is installed.
+    $mk = 'HKLM:\SOFTWARE\AMETECS\ENFORIX'
+    if ((RegVal $mk 'AdminConfigured') -ne '1') { throw 'setup did not record AdminConfigured' }
+    Remove-ItemProperty $mk 'AdminConfigured'
+    # Upgrade through the installer's own pages, as a person would (Welcome -> Licence -> Install).
+    $ui = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\msi-ui.ps1" -Msi $UpgradeMsi -Mode upgrade -Out $Out | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "installer UI: $ui (see msi-ui-upgrade.log and msi-upgrade-*.png)" }
     $deadline = (Get-Date).AddSeconds(60); while ((Get-Service ENFORIXService).Status -ne 'Running') { if ((Get-Date) -gt $deadline) { throw 'service not running after upgrade' }; Start-Sleep 2 }
     $after = Ctl @('status') | ConvertFrom-Json; $bad = @()
     if ($after.installation_id -ne $before.installation_id) { $bad += "installation id $($before.installation_id) -> $($after.installation_id)" }
@@ -232,7 +239,8 @@ if ($UpgradeMsi) {
     if ((RegVal $di 'DenyDeviceClasses') -ne 1) { $bad += 'device block values removed by upgrade' }
     foreach ($x in 'enforix-service.exe', 'enforix-desktop.exe', 'enforixctl.exe', 'enforix-consolidator.exe') { if (-not (Test-Path "C:\Program Files\ENFORIX\$x")) { $bad += "$x missing after upgrade" } }
     $prods = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'ENFORIX*' }); if ($prods.Count -ne 1) { $bad += "$($prods.Count) ENFORIX entries in Apps" }
-    if ($bad) { throw ($bad -join '; ') }; $script:Msi = $UpgradeMsi; "upgraded to $($prods[0].DisplayVersion); id, admin, policy, licence and enforcement kept"
+    if ((RegVal $mk 'AdminConfigured') -ne '1') { $bad += 'AdminConfigured not recorded after upgrade' }
+    if ($bad) { throw ($bad -join '; ') }; $script:Msi = $UpgradeMsi; "upgraded to $($prods[0].DisplayVersion) without the administrator page; id, admin, policy, licence and enforcement kept"
   }
 }
 
@@ -313,6 +321,12 @@ Check 'No leftovers' {
   $diff = Compare-Object (Get-Content "$Out\policies-before.reg") (Get-Content "$Out\policies-after.reg") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }
   if ($diff) { $left += "HKLM\SOFTWARE\Policies changed: $($diff -join ' ; ')" }
   if ($left) { throw ($left -join '; ') }; 'clean'
+}
+Check 'New install (installer pages) still asks for the ENFORIX administrator' {
+  $ui = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\msi-ui.ps1" -Msi $Msi -Mode fresh -Out $Out | Out-String
+  if ($LASTEXITCODE -ne 0) { throw "installer UI: $ui" }
+  if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { throw 'cancelled install left the service' }
+  'administrator page shown; cancelled'
 }
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
 if ($env:GITHUB_STEP_SUMMARY) {
