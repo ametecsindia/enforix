@@ -97,6 +97,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_one_trial ON subscriptions(custo
 -- one customer account per legal entity (GSTIN), so a second account cannot claim a second trial
 CREATE UNIQUE INDEX IF NOT EXISTS customers_gstin_unique ON customers(gstin) WHERE gstin IS NOT NULL;
 INSERT INTO schema_migrations(version) VALUES (2) ON CONFLICT DO NOTHING;
+-- plan entitlement, signed into every licence ('' = issued before plans = business features on the PC)
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT '';
+DO $$ BEGIN
+  ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_plan_check CHECK (plan IN ('','starter','business','enterprise'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- Fixed-window rate limits, shared by every Licence Manager instance.
 CREATE UNLOGGED TABLE IF NOT EXISTS rate_limits (

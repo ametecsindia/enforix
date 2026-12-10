@@ -22,18 +22,18 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"enforix.in/enforix/pkg/passwd"
 	"enforix.in/enforix/server/licensing"
+	"enforix.in/enforix/server/portal"
 )
 
 const (
 	sessionIdle = 30 * time.Minute
 	sessionMax  = 12 * time.Hour
 	cookieName  = "enfx_central"
-	minPassword = 12
+	minPassword = portal.MinPassword
 )
 
 type Role string
@@ -53,6 +53,13 @@ type Central struct {
 	AdminToken string
 	Secure     bool // Secure cookies (true behind HTTPS)
 	Now        func() time.Time
+	// Portal (orders, invoices, tickets) shares the database; nil hides payments.
+	Portal *portal.Portal
+	// For the System and Releases pages.
+	Version, KeyID string
+	UpdatesDir     string // e.g. /srv/enforix/updates/v1/stable (manifest.json + MSIs)
+	MSIPath        string // MSI the portal serves for downloads
+	Sandbox        bool   // ENFX_PAYMENT_SANDBOX is on (warn: never on production)
 }
 
 const schema = `
@@ -116,6 +123,7 @@ type sess struct {
 	staff
 	Token, CSRF string
 	MFA         bool
+	Path        string // for the sidebar
 }
 
 func (c *Central) now() time.Time {
@@ -168,9 +176,10 @@ func (c *Central) guard(min Role, h func(http.ResponseWriter, *http.Request, *se
 			return
 		}
 		if r.Method == http.MethodPost && subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(s.CSRF)) != 1 {
-			http.Error(w, "invalid form token; reload the page", http.StatusForbidden)
+			portal.ErrorPage(w, "ENFORIX Central", http.StatusForbidden, "This form has expired. Go back, reload the page and try again.")
 			return
 		}
+		s.Path = r.URL.Path
 		h(w, r, s)
 	}
 }
@@ -197,14 +206,16 @@ func (c *Central) api(r *http.Request, s *sess, method, path string, body any) (
 }
 
 func (c *Central) audit(ctx context.Context, actor, action, id string, detail any) {
-	pgx.BeginFunc(ctx, c.DB, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO audit_log(actor,action,entity,entity_id,detail) VALUES($1,$2,'staff',$3,$4)`, "central:"+actor, action, id, detail)
-		return err
-	})
+	c.auditAs(ctx, actor, action, "staff", id, detail)
+}
+
+func (c *Central) auditAs(ctx context.Context, actor, action, entity, id string, detail any) {
+	c.DB.Exec(ctx, `INSERT INTO audit_log(actor,action,entity,entity_id,detail) VALUES($1,$2,$3,$4,$5)`, "central:"+actor, action, entity, id, detail)
 }
 
 func (c *Central) Handler() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /static/pw.js", portal.ServePasswordJS)
 	m.HandleFunc("GET /login", c.loginPage)
 	m.HandleFunc("POST /login", c.login)
 	m.HandleFunc("GET /mfa", c.mfaPage)
@@ -223,18 +234,23 @@ func (c *Central) Handler() http.Handler {
 	m.HandleFunc("GET /settings", c.guard(Support, c.settings))
 	m.HandleFunc("POST /settings/trial", c.guard(Admin, c.saveTrial))
 	m.HandleFunc("POST /settings/smtp", c.guard(Admin, c.saveSMTP))
+	m.HandleFunc("POST /settings/razorpay", c.guard(Owner, c.saveRazorpay))
+	m.HandleFunc("POST /settings/razorpay/test", c.guard(Owner, c.testRazorpay))
+	m.HandleFunc("POST /settings/razorpay/remove", c.guard(Owner, c.removeRazorpay))
 	m.HandleFunc("GET /audit", c.guard(Support, c.auditPage))
 	m.HandleFunc("GET /staff", c.guard(Owner, c.staffPage))
 	m.HandleFunc("POST /staff", c.guard(Owner, c.addStaff))
 	m.HandleFunc("POST /staff/{id}/disable", c.guard(Owner, c.disableStaff))
 	m.HandleFunc("POST /staff/{id}/mfa", c.guard(Owner, c.setStaffMFA))
 	m.HandleFunc("POST /staff/mfa-all", c.guard(Owner, c.setAllMFA))
+	c.routes(m)
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
 	return securityHeaders(m)
 }
 
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
@@ -339,10 +355,8 @@ func (c *Central) password(w http.ResponseWriter, r *http.Request, s *sess) {
 		switch {
 		case !passwd.Check(hash, r.FormValue("old")):
 			msg = "Current password is incorrect."
-		case n1 != n2:
-			msg = "The new passwords do not match."
-		case len([]rune(n1)) < minPassword:
-			msg = fmt.Sprintf("Use at least %d characters.", minPassword)
+		case portal.PasswordProblem(n1, n2, s.Email) != "":
+			msg = portal.PasswordProblem(n1, n2, s.Email)
 		case weakPassword(n1, s.Email):
 			msg = "Use a mix of at least three of: capital letters, small letters, numbers and symbols, and do not include your e-mail name."
 		case passwd.Check(hash, n1):

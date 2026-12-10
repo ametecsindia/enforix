@@ -107,6 +107,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/v1/admin/settings/smtp", s.admin(s.handleSMTPSettings))
 	m.HandleFunc("POST /api/v1/admin-reset", s.rate(s.handleAdminReset))
 	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/codes", s.admin(s.handleNewCode))
+	m.HandleFunc("PUT /api/v1/admin/customers/{id}", s.admin(s.handleUpdateCustomer))
+	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/extend", s.admin(s.handleExtendSub))
+	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/seats", s.admin(s.handleSeats))
+	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/plan", s.admin(s.handlePlan))
+	m.HandleFunc("POST /api/v1/admin/activations/{id}/extend", s.admin(s.handleExtendActivation))
+	m.HandleFunc("POST /api/v1/admin/trials/{hwid}/reset", s.admin(s.handleTrialReset))
 	return secureHeaders(m)
 }
 
@@ -254,9 +260,11 @@ func (s *Server) audit(ctx context.Context, tx pgx.Tx, actor, action, entity, id
 
 type subRow struct {
 	ID, CustomerID, CustomerName, State string
+	CustomerStatus                      string
 	Seats, GraceDays                    int
 	TermStart, TermEnd                  time.Time
 	Trial                               bool
+	Plan                                string
 }
 
 func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validUntil *time.Time) (*sign.Envelope, error) {
@@ -276,15 +284,18 @@ func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validU
 	}
 	l := licence.Licence{LicenceID: actID, SubscriptionID: sub.ID, CustomerID: sub.CustomerID, CustomerName: sub.CustomerName,
 		DeviceFingerprint: fp, Product: "ENFORIX", Trial: sub.Trial, IssuedAt: now, ValidFrom: sub.TermStart, ValidUntil: end,
-		GraceDays: grace, RefreshAfter: refresh, Nonce: nonce, Offline: offline}
+		GraceDays: grace, RefreshAfter: refresh, Nonce: nonce, Offline: offline, Plan: sub.Plan}
+	if l.Trial || l.Plan == "" {
+		l.Plan = "business" // trials and pre-plan subscriptions get Business features
+	}
 	return sign.SignJSON(sign.TypeLicence, l, s.Signer, false)
 }
 
 func lockSub(ctx context.Context, tx pgx.Tx, id string) (subRow, error) {
 	var r subRow
-	err := tx.QueryRow(ctx, `SELECT s.id, s.customer_id, c.name, s.state, s.seats, s.grace_days, s.term_start, s.term_end, s.trial
+	err := tx.QueryRow(ctx, `SELECT s.id, s.customer_id, c.name, c.status, s.state, s.seats, s.grace_days, s.term_start, s.term_end, s.trial, s.plan
 		FROM subscriptions s JOIN customers c ON c.id = s.customer_id WHERE s.id=$1 FOR UPDATE OF s`, id).
-		Scan(&r.ID, &r.CustomerID, &r.CustomerName, &r.State, &r.Seats, &r.GraceDays, &r.TermStart, &r.TermEnd, &r.Trial)
+		Scan(&r.ID, &r.CustomerID, &r.CustomerName, &r.CustomerStatus, &r.State, &r.Seats, &r.GraceDays, &r.TermStart, &r.TermEnd, &r.Trial, &r.Plan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, fail(404, "not_found", "subscription not found")
 	}
@@ -345,6 +356,9 @@ func (s *Server) Activate(ctx context.Context, env *sign.Envelope, offline bool)
 	}
 	if sub.State != string(licence.SubPaid) {
 		return nil, fail(402, "not_paid", "subscription is not paid")
+	}
+	if sub.CustomerStatus != "active" {
+		return nil, fail(403, "customer_inactive", "this organisation's account is "+sub.CustomerStatus+"; contact ENFORIX support")
 	}
 	if !s.Now().Before(sub.TermEnd) {
 		return nil, fail(403, "expired", "subscription term has ended; renew to activate new devices")
@@ -479,8 +493,8 @@ func (s *Server) handleCustomerTrial(w http.ResponseWriter, r *http.Request) {
 			out.SubscriptionID = NewID("sub")
 			now := s.Now()
 			// ponytail: the trial bucket's own term is long; each PC's licence ends trial.days after its first activation.
-			if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,approved_by)
-				VALUES($1,$2,$3,'paid',$4,$5,0,true,'system: portal trial policy')`, out.SubscriptionID, cust, cfg.Seats, now, now.AddDate(5, 0, 0)); err != nil {
+			if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,approved_by,plan)
+				VALUES($1,$2,$3,'paid',$4,$5,0,true,'system: portal trial policy','business')`, out.SubscriptionID, cust, cfg.Seats, now, now.AddDate(5, 0, 0)); err != nil {
 				return err
 			}
 			if err := s.audit(r.Context(), tx, "customer-portal", "trial.subscription_created", "subscription", out.SubscriptionID, cfg); err != nil {
@@ -549,6 +563,10 @@ func (s *Server) Refresh(ctx context.Context, env *sign.Envelope, offline bool) 
 	}
 	if sub.State == string(licence.SubRevoked) {
 		return nil, fail(410, "revoked", "subscription revoked")
+	}
+	if sub.CustomerStatus != "active" {
+		// ponytail: PC keeps its current signed licence until it expires; it just gets no renewal
+		return nil, fail(403, "customer_inactive", "this organisation's account is "+sub.CustomerStatus+"; contact ENFORIX support")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE activations SET last_refresh_at=now(), last_request_ts=$2, app_version=COALESCE(NULLIF($3,''),app_version) WHERE id=$1`, req.LicenceID, req.CreatedAt, req.AppVersion); err != nil {
 		return nil, err
@@ -620,14 +638,14 @@ func (s *Server) handleCreateCustomer(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, nil, err)
 		return
 	}
-	if in.GSTIN != nil && !ValidGSTIN(*in.GSTIN) {
-		s.respond(w, nil, fail(400, "bad_gstin", "GSTIN format or checksum invalid"))
+	if err := checkCustomer(&in); err != nil {
+		s.respond(w, nil, err)
 		return
 	}
 	id := NewID("cus")
 	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), `INSERT INTO customers(id,name,gstin,state_code,email,phone) VALUES($1,$2,$3,$4,$5,$6)`, id, in.Name, in.GSTIN, in.StateCode, in.Email, in.Phone); err != nil {
-			return fail(400, "invalid", "customer rejected: "+pgMsg(err))
+			return fail(400, "invalid", pgMsg(err))
 		}
 		return s.audit(r.Context(), tx, actor(r), "customer.created", "customer", id, map[string]string{"name": in.Name})
 	})
@@ -640,8 +658,10 @@ type SubscriptionIn struct {
 	State         string          `json:"state"` // created | payment_pending | paid
 	TermStart     time.Time       `json:"term_start"`
 	Years         int             `json:"years"`
+	Months        int             `json:"months,omitempty"` // monthly plans: term in months instead of years
 	GraceDays     *int            `json:"grace_days,omitempty"`
 	Trial         bool            `json:"trial,omitempty"`
+	Plan          string          `json:"plan,omitempty"` // starter | business | enterprise
 	TrialDays     int             `json:"trial_days,omitempty"`
 	Complimentary bool            `json:"complimentary,omitempty"`
 	ApprovedBy    *string         `json:"approved_by,omitempty"`
@@ -657,7 +677,7 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 	if in.TermStart.IsZero() {
 		in.TermStart = s.Now()
 	}
-	end := in.TermStart.AddDate(in.Years, 0, 0)
+	end := in.TermStart.AddDate(in.Years, in.Months, 0)
 	if in.Trial {
 		end = in.TermStart.AddDate(0, 0, in.TrialDays)
 	}
@@ -682,9 +702,9 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 	id := NewID("sub")
 	code, hash := NewActivationCode()
 	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,complimentary,approved_by,price_snapshot)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, in.CustomerID, in.Seats, in.State, in.TermStart, end, grace, in.Trial, in.Complimentary, in.ApprovedBy, nullRaw(in.PriceSnapshot)); err != nil {
-			return fail(400, "invalid", "subscription rejected: "+pgMsg(err))
+		if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,complimentary,approved_by,price_snapshot,plan)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, id, in.CustomerID, in.Seats, in.State, in.TermStart, end, grace, in.Trial, in.Complimentary, in.ApprovedBy, nullRaw(in.PriceSnapshot), in.Plan); err != nil {
+			return fail(400, "invalid", pgMsg(err))
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO activation_codes(code_hash,subscription_id) VALUES($1,$2)`, hash, id); err != nil {
 			return err
@@ -699,13 +719,6 @@ func nullRaw(b json.RawMessage) any {
 		return nil
 	}
 	return b
-}
-
-func pgMsg(err error) string {
-	if i := strings.Index(err.Error(), "(SQLSTATE"); i > 0 {
-		return strings.TrimSpace(err.Error()[:i])
-	}
-	return err.Error()
 }
 
 func (s *Server) handleSubState(w http.ResponseWriter, r *http.Request) {
@@ -744,6 +757,7 @@ func (s *Server) handleSubState(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Years       int        `json:"years"`
+		Months      int        `json:"months,omitempty"` // monthly plans
 		CoTerminate *time.Time `json:"co_terminate,omitempty"`
 		Reference   string     `json:"reference"` // order / payment id
 	}
@@ -771,10 +785,12 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 				return fail(400, "bad_date", "co-termination date must be after the current end date")
 			}
 			newEnd = *in.CoTerminate
-		case in.Years >= 1 && in.Years <= 5:
+		case in.Years >= 1 && in.Years <= 5 && in.Months == 0:
 			newEnd = base.AddDate(in.Years, 0, 0)
+		case in.Years == 0 && in.Months >= 1 && in.Months <= 36:
+			newEnd = base.AddDate(0, in.Months, 0)
 		default:
-			return fail(400, "bad_years", "years must be 1-5")
+			return fail(400, "bad_years", "renew by 1-5 years or 1-36 months")
 		}
 		if in.Reference == "" {
 			return fail(400, "reference_required", "order or payment reference required")

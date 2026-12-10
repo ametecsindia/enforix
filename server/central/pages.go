@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"enforix.in/enforix/assets/brand"
 	"enforix.in/enforix/server/licensing"
+	"enforix.in/enforix/server/portal"
 )
 
 var ist = time.FixedZone("IST", 5*3600+1800)
@@ -26,40 +28,27 @@ func when(t *time.Time) string {
 	return t.In(ist).Format("02 Jan 2006 15:04")
 }
 
-const CSS = `*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Segoe UI",Inter,Arial,sans-serif;color:#1f2d3d;background:#f4f7fa}
-a{color:#0f8f7c}aside{position:fixed;inset:0 auto 0 0;width:220px;background:#102A43;color:#cfe0ee;padding:18px 14px}
-aside .b{display:flex;gap:10px;align-items:center;margin-bottom:24px}aside .b img{height:38px;background:#fff;border-radius:8px;padding:3px}
-aside .b b{color:#fff;font-size:17px;display:block}aside .b small{color:#24C7AD}aside a{display:block;color:#cfe0ee;text-decoration:none;padding:7px 10px;border-radius:7px}
-aside a:hover,aside a.on{background:rgba(36,199,173,.16);color:#fff}aside .me{position:absolute;bottom:14px;left:14px;right:14px;font-size:12px;color:#8aa0b6}
-main{margin-left:220px;padding:24px 32px}h1{color:#102A43;font-size:22px;margin:0 0 16px}h2{color:#102A43;font-size:16px;margin:0 0 10px}
-.card{background:#fff;border:1px solid #e3e9ef;border-radius:12px;padding:18px;margin-bottom:16px}.g{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
-.kpi b{display:block;font-size:26px;color:#102A43}.kpi span{color:#6b7c8f}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #eef2f6;vertical-align:top}
-th{color:#6b7c8f;font-weight:600;font-size:12px;text-transform:uppercase}input,select{padding:7px 9px;border:1px solid #cfd9e2;border-radius:7px;font:inherit}
-button{padding:7px 14px;border-radius:7px;border:1px solid #cfd9e2;background:#fff;font:inherit;cursor:pointer}button.p{background:#24C7AD;border-color:#24C7AD;color:#06302a;font-weight:600}
-button.d{color:#b91c1c}form.i{display:inline}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}label{display:block;font-size:12px;color:#6b7c8f;margin-top:8px}
-.note{background:#e8f8f5;border-left:4px solid #24C7AD;padding:10px 12px;border-radius:6px;margin-bottom:14px}.note.e{background:#fdecec;border-color:#b91c1c}
-.tag{display:inline-block;padding:1px 8px;border-radius:10px;background:#eef2f6;font-size:12px}.mono{font-family:Consolas,monospace}
-.solo{max-width:420px;margin:8vh auto}.solo .card{padding:28px}.muted{color:#6b7c8f}`
+// CSS is shared with the Customer Portal.
+const CSS = portal.CSS
 
-var nav = [][2]string{{"/", "Dashboard"}, {"/customers", "Customers & licences"}, {"/settings", "Trial & e-mail settings"}, {"/audit", "Audit log"}, {"/staff", "Staff accounts"}, {"/password", "Change password"}}
+var nav = [][2]string{{"/", "Dashboard"}, {"/customers", "Customers"}, {"/licences", "Licences"}, {"/pcs", "PCs"}, {"/trials", "Free trials"}, {"/orders", "Orders & invoices"}, {"/plans", "Plans & pricing"},
+	{"/tickets", "Support tickets"}, {"/offline", "Offline activation"}, {"/releases", "Releases & updates"}, {"/reports", "Reports & exports"}, {"/audit", "Audit log"},
+	{"/settings", "Settings & system"}, {"/staff", "Staff accounts"}, {"/password", "Change password"}}
 
 func (c *Central) page(w http.ResponseWriter, s *sess, title, body string) {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX Central</b><small>Enforce. Protect. Comply.</small></div></div>`)
-	for _, n := range nav {
-		if n[0] == "/staff" && s.Role != Owner {
-			continue
-		}
-		b.WriteString(`<a href="` + n[0] + `">` + n[1] + `</a>`)
-	}
-	b.WriteString(`<div class="me">` + e(s.Name) + ` · ` + e(s.Role) + `<br>` + e(s.Email) + `<form method="post" action="/logout">` + csrf(s) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + `</main></html>`)
+	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX Central</b><small>Enforce. Protect. Comply.</small></div></div>`)
+	b.WriteString(portal.Nav(s.Path, nav, func(p string) bool {
+		return (p == "/staff" && s.Role != Owner) || (p == "/offline" && rank[s.Role] < rank[Admin])
+	}, map[string]string{"/subscriptions/": "/customers", "/activations/": "/customers", "/portal-users/": "/customers", "/invoices/": "/orders", "/export/": "/reports"}))
+	b.WriteString(`<div class="me">` + e(s.Name) + ` · ` + e(s.Role) + `<br>` + e(s.Email) + `<form method="post" action="/logout">` + csrf(s) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + `</main><script src="/static/pw.js" defer></script></html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write([]byte(b.String()))
 }
 
 func (c *Central) bare(w http.ResponseWriter, title, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><div class="solo"><div class="card"><div class="row" style="margin-bottom:14px"><img src="` + shieldURI + `" style="height:44px" alt=""><div><b style="color:#102A43;font-size:18px">ENFORIX Central</b><br><small class="muted">Ametecs staff only</small></div></div>` + body + `</div></div></html>`))
+	w.Write([]byte(portal.AuthPage("ENFORIX Central", title, []string{"Customers, licences and free trials", "Orders, GST invoices and support tickets", "Audit log of every staff action"}, `<h2>`+e(title)+`</h2><p class="muted" style="margin-top:-6px">Ametecs staff only</p>`+body, "")))
 }
 
 func csrf(s *sess) string { return `<input type="hidden" name="csrf" value="` + e(s.CSRF) + `">` }
@@ -70,7 +59,7 @@ func loginForm(msg string) string {
 		m = `<div class="note e">` + e(msg) + `</div>`
 	}
 	return m + `<form method="post" action="/login"><label>E-mail</label><input name="email" type="email" required style="width:100%" autocomplete="username">
-<label>Password</label><input name="password" type="password" required style="width:100%" autocomplete="current-password"><div style="margin-top:14px"><button class="p">Continue</button></div></form>`
+<label>Password</label><input name="password" type="password" required minlength="8" style="width:100%" autocomplete="current-password"><div style="margin-top:14px"><button class="p">Continue</button></div></form>`
 }
 
 func mfaForm(s *sess, msg string) string {
@@ -93,7 +82,7 @@ func passwordForm(s *sess, msg string) string {
 		m = `<div class="note">Choose your own password before continuing.</div>`
 	}
 	return m + `<div class="card" style="max-width:460px"><form method="post">` + csrf(s) + `<label>Current password</label><input name="old" type="password" required style="width:100%">
-<label>New password (12+ characters)</label><input name="new1" type="password" required style="width:100%"><label>Repeat new password</label><input name="new2" type="password" required style="width:100%"><div style="margin-top:12px"><button class="p">Change password</button></div></form></div>`
+<label>New password (at least 8 characters, with three of: capitals, small letters, numbers, symbols)</label><input name="new1" type="password" required minlength="8" maxlength="128" style="width:100%" autocomplete="new-password"><label>Repeat new password</label><input name="new2" type="password" required style="width:100%" autocomplete="new-password"><div style="margin-top:12px"><button class="p">Change password</button></div></form></div>`
 }
 
 // ---- pages ------------------------------------------------------------------
@@ -105,10 +94,28 @@ func (c *Central) dashboard(w http.ResponseWriter, r *http.Request, s *sess) {
 	c.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT s.trial), count(*) FILTER (WHERE s.trial) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE a.state='active'`).Scan(&activePCs, &trialPCs)
 	c.DB.QueryRow(ctx, `SELECT coalesce(sum(seats),0) FROM subscriptions WHERE state='paid' AND NOT trial AND term_end>now()`).Scan(&paidSeats)
 	c.DB.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE state='paid' AND NOT trial AND term_end BETWEEN now() AND now()+interval '30 days'`).Scan(&expiring)
-	kpi := func(v int, l string) string {
-		return `<div class="card kpi"><b>` + e(v) + `</b><span>` + l + `</span></div>`
+	kpi := func(v int, l, tone string) string { return tile(tone, e(v), l, "") }
+	var openTickets, unpaid, stale int
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM activations WHERE state='active' AND coalesce(last_refresh_at, activated_at) < now()-interval '14 days'`).Scan(&stale)
+	if c.Portal != nil {
+		c.DB.QueryRow(ctx, `SELECT count(*) FROM tickets WHERE status='open'`).Scan(&openTickets)
+		c.DB.QueryRow(ctx, `SELECT count(*) FROM orders WHERE state IN ('created','failed')`).Scan(&unpaid)
 	}
-	body := `<div class="g">` + kpi(customers, "Customers") + kpi(paidSeats, "Paid PC licences (current)") + kpi(activePCs, "PCs active on paid licences") + kpi(trialPCs, "PCs on free trial") + kpi(expiring, "Subscriptions expiring in 30 days") + `</div>`
+	link := func(v int, l, href, tone string) string {
+		return strings.Replace(strings.Replace(tile(tone, e(v), l, "open →"), `<div class="card`, `<a style="text-decoration:none" href="`+href+`" class="card`, 1), `</div>`, `</a>`, 1)
+	}
+	bad := func(n int) string {
+		if n > 0 {
+			return "red"
+		}
+		return "teal"
+	}
+	body := `<h2 class="sec">Business</h2><div class="g g4">` + kpi(customers, "Customers", "navy") + kpi(paidSeats, "Paid PC licences (current)", "navy") + kpi(activePCs, "PCs active on paid licences", "teal") + link(trialPCs, "PCs on free trial", "/trials", "teal") + `</div>
+<h2 class="sec">Needs attention</h2><div class="g g4">` + link(expiring, "Subscriptions ending in 30 days", "/licences?expiring=30", warn(expiring)) + link(unpaid, "Orders awaiting payment", "/orders?state=created", warn(unpaid)) +
+		link(openTickets, "Tickets waiting for us", "/tickets", warn(openTickets)) + link(stale, "PCs with no check-in for 14+ days", "/pcs?state=stale", bad(stale)) + `</div>`
+	if c.Sandbox {
+		body = `<div class="note e">Sandbox payments are ON on this server: anyone can get licences without paying. Switch ENFX_PAYMENT_SANDBOX off on production.</div>` + body
+	}
 	rows, _ := c.DB.Query(ctx, `SELECT ts, actor, action, entity_id FROM audit_log ORDER BY id DESC LIMIT 10`)
 	body += `<div class="card"><h2>Recent activity</h2><table><tr><th>Time (IST)</th><th>Who</th><th>What</th><th>Item</th></tr>`
 	for rows != nil && rows.Next() {
@@ -128,12 +135,22 @@ func (c *Central) customers(w http.ResponseWriter, r *http.Request, s *sess) {
 }
 
 func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess, flash string) {
-	q := strings.TrimSpace(r.FormValue("q"))
+	q, status := strings.TrimSpace(r.FormValue("q")), r.FormValue("status")
 	rows, err := c.DB.Query(r.Context(), `SELECT c.id, c.name, coalesce(c.gstin,''), c.status, c.created_at,
 		(SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=c.id AND a.state='active'),
 		(SELECT coalesce(sum(seats),0) FROM subscriptions s WHERE s.customer_id=c.id AND s.state='paid' AND NOT s.trial AND s.term_end>now())
-		FROM customers c WHERE $1='' OR c.name ILIKE '%'||$1||'%' OR c.gstin ILIKE '%'||$1||'%' OR c.id=$1 ORDER BY c.created_at DESC LIMIT 200`, q)
-	body := flash + `<div class="card"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Search name, GSTIN or ID" style="flex:1"><button>Search</button></form></div>
+		FROM customers c WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR c.gstin ILIKE '%'||$1||'%' OR c.id=$1) AND ($2='' OR c.status=$2) ORDER BY c.created_at DESC LIMIT 200`, q, status)
+	opts := ""
+	for _, o := range [][2]string{{"", "All statuses"}, {"active", "Active"}, {"suspended", "Suspended"}, {"closed", "Closed"}} {
+		sel := ""
+		if o[0] == status {
+			sel = " selected"
+		}
+		opts += `<option value="` + o[0] + `"` + sel + `>` + o[1] + `</option>`
+	}
+	body := flash + c.sumBar(r.Context(), status, `SELECT status, count(*) FROM customers GROUP BY 1`,
+		sumItem{"ok", "active", "Active customers", "/customers?status=active"}, sumItem{"bad", "suspended", "Suspended", "/customers?status=suspended"}, sumItem{"info", "closed", "Closed", "/customers?status=closed"}) +
+		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Search name, GSTIN or ID" style="flex:1"><select name="status">` + opts + `</select><button>Search</button></form></div>
 <div class="card"><table><tr><th>Customer</th><th>GSTIN</th><th>Status</th><th>Paid PCs</th><th>Active PCs</th><th>Since</th></tr>`
 	if err == nil {
 		for rows.Next() {
@@ -141,14 +158,14 @@ func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess,
 			var created time.Time
 			var active, seats int
 			rows.Scan(&id, &name, &gstin, &st, &created, &active, &seats)
-			body += `<tr><td><a href="/customers/` + e(id) + `">` + e(name) + `</a><br><small class="mono muted">` + e(id) + `</small></td><td class="mono">` + e(gstin) + `</td><td><span class="tag">` + e(st) + `</span></td><td>` + e(seats) + `</td><td>` + e(active) + `</td><td>` + when(&created) + `</td></tr>`
+			body += `<tr><td><a href="/customers/` + e(id) + `">` + e(name) + `</a><br><small class="mono muted">` + e(id) + `</small></td><td class="mono">` + e(gstin) + `</td><td>` + badge(st) + `</td><td>` + e(seats) + `</td><td>` + e(active) + `</td><td>` + when(&created) + `</td></tr>`
 		}
 		rows.Close()
 	}
 	body += `</table></div>`
 	if rank[s.Role] >= rank[Admin] {
 		body += `<div class="card"><h2>New customer</h2><form method="post" action="/customers">` + csrf(s) + `<div class="g"><div><label>Legal name</label><input name="name" required style="width:100%"></div><div><label>GSTIN (optional)</label><input name="gstin" maxlength="15" style="width:100%;text-transform:uppercase"></div>
-<div><label>State code (2 digits)</label><input name="state_code" maxlength="2" style="width:100%"></div><div><label>Billing e-mail</label><input name="email" type="email" style="width:100%"></div></div><div style="margin-top:12px"><button class="p">Create customer</button></div></form></div>`
+<div><label>State</label>` + portal.StateSelect("state_code", "", false, "") + `</div><div><label>Billing e-mail</label><input name="email" type="email" style="width:100%"></div></div><div style="margin-top:12px"><button class="p">Create customer</button></div></form></div>`
 	}
 	c.page(w, s, "Customers & licences", body)
 }
@@ -165,7 +182,7 @@ func (c *Central) createCustomer(w http.ResponseWriter, r *http.Request, s *sess
 	g := opt(strings.ToUpper(r.FormValue("gstin")))
 	out, err := c.api(r, s, "POST", "/api/v1/admin/customers", licensing.CustomerIn{Name: strings.TrimSpace(r.FormValue("name")), GSTIN: g, StateCode: opt(r.FormValue("state_code")), Email: opt(r.FormValue("email"))})
 	if err != nil {
-		c.customersWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.customersWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	http.Redirect(w, r, "/customers/"+fmt.Sprint(out["id"]), http.StatusSeeOther)
@@ -191,16 +208,16 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 		return e(*p)
 	}
 	admin := rank[s.Role] >= rank[Admin]
-	body := flash + `<div class="card"><h2>` + e(name) + `</h2><div class="g"><div><label>Customer ID</label><span class="mono">` + e(id) + `</span></div><div><label>GSTIN</label><span class="mono">` + d(gstin) + `</span></div><div><label>State code</label>` + d(state) + `</div><div><label>Billing e-mail</label>` + d(email) + `</div><div><label>Status</label><span class="tag">` + e(status) + `</span></div></div></div>`
+	body := flash + `<div class="card"><h2>` + e(name) + `</h2><div class="g"><div><label>Customer ID</label><span class="mono">` + e(id) + `</span></div><div><label>GSTIN</label><span class="mono">` + d(gstin) + `</span></div><div><label>State code</label>` + d(state) + `</div><div><label>Billing e-mail</label>` + d(email) + `</div><div><label>Status</label>` + badge(status) + `</div></div></div>`
 
-	body += `<div class="card"><h2>Subscriptions</h2><table><tr><th>Subscription</th><th>Type</th><th>State</th><th>PCs used / bought</th><th>Term (IST)</th><th></th></tr>`
-	rows, _ := c.DB.Query(ctx, `SELECT s.id, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, (SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') FROM subscriptions s WHERE s.customer_id=$1 ORDER BY s.created_at DESC`, id)
+	body += `<div class="card"><h2>Subscriptions</h2><table><tr><th>Subscription</th><th>Type</th><th>Plan</th><th>State</th><th>PCs used / bought</th><th>Term (IST)</th><th></th></tr>`
+	rows, _ := c.DB.Query(ctx, `SELECT s.id, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, s.plan, (SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') FROM subscriptions s WHERE s.customer_id=$1 ORDER BY s.created_at DESC`, id)
 	for rows != nil && rows.Next() {
-		var sid, st string
+		var sid, st, plan string
 		var seats, used int
 		var trial, comp bool
 		var ts, te time.Time
-		rows.Scan(&sid, &seats, &st, &trial, &comp, &ts, &te, &used)
+		rows.Scan(&sid, &seats, &st, &trial, &comp, &ts, &te, &plan, &used)
 		typ := "Annual"
 		if trial {
 			typ = "Free trial"
@@ -212,32 +229,52 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 			if st == "paid" && !trial {
 				act += `<form class="i" method="post" action="/subscriptions/` + e(sid) + `/renew">` + csrf(s) + `<input type="hidden" name="back" value="` + e(id) + `"><input name="reference" placeholder="Order / payment ref" required style="width:150px"> <button>Renew 1 year</button></form> `
 			}
-			act += `<form class="i" method="post" action="/subscriptions/` + e(sid) + `/state">` + csrf(s) + `<input type="hidden" name="back" value="` + e(id) + `"><select name="state"><option value="paid">paid</option><option value="cancelled">cancelled</option><option value="revoked">revoked</option></select> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Set</button></form>`
+			if next := subNext[st]; len(next) > 0 {
+				o := ""
+				for _, n := range next {
+					o += `<option>` + n + `</option>`
+				}
+				act += `<form class="i" method="post" action="/subscriptions/` + e(sid) + `/state">` + csrf(s) + back(id) + `<select name="state">` + o + `</select> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Set</button></form>`
+			}
+			if st == "paid" {
+				act += `<details><summary>More</summary>`
+				if !trial {
+					act += `<form method="post" action="/subscriptions/` + e(sid) + `/extend">` + csrf(s) + back(id) + `<input name="days" type="number" min="1" max="366" placeholder="Days" required style="width:70px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Extend end date</button></form>`
+				}
+				act += `<form method="post" action="/subscriptions/` + e(sid) + `/seats">` + csrf(s) + back(id) + `<input name="seats" type="number" min="1" value="` + e(seats) + `" required style="width:80px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Change PCs</button></form>`
+				if !trial {
+					act += `<form method="post" action="/subscriptions/` + e(sid) + `/plan">` + csrf(s) + back(id) + planSelect(plan) + ` <input name="reason" placeholder="Reason" required style="width:120px"> <button>Change plan</button></form>`
+				}
+				act += `<form method="post" action="/subscriptions/` + e(sid) + `/code">` + csrf(s) + back(id) + `<input type="hidden" name="sub" value="` + e(sid) + `"><label style="display:inline"><input type="checkbox" name="revoke_old" value="1"> disable earlier codes</label> <button>New activation code</button></form></details>`
+			}
 		}
-		body += `<tr><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td><span class="tag">` + e(st) + `</span></td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&ts) + `<br>to ` + when(&te) + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + planLabel(plan, trial) + `</td><td>` + badge(st) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&ts) + `<br>to ` + when(&te) + `</td><td>` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
 	}
 	body += `</table></div>`
 
-	body += `<div class="card"><h2>PCs (activations)</h2><p class="muted">Only machine details are held here: PC name, versions, device key and a hash of the hardware ID. Employee and asset details stay on the PC.</p><table><tr><th>PC</th><th>ENFORIX / Windows</th><th>State</th><th>Activated</th><th>Last check-in</th><th></th></tr>`
-	rows, _ = c.DB.Query(ctx, `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, a.activated_at, a.last_refresh_at FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=$1 ORDER BY a.activated_at DESC LIMIT 500`, id)
+	body += `<div class="card"><h2>PCs (activations)</h2><p class="muted">Only machine details are held here: PC name, versions, device key and a hash of the hardware ID. Employee and asset details stay on the PC.</p><table><tr><th>PC</th><th>ENFORIX / Windows</th><th>State</th><th>Activated</th><th>Last check-in</th><th>Trial ends</th><th></th></tr>`
+	rows, _ = c.DB.Query(ctx, `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, a.activated_at, a.last_refresh_at, a.valid_until FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=$1 ORDER BY a.activated_at DESC LIMIT 500`, id)
 	for rows != nil && rows.Next() {
 		var aid, dn, av, ov, st string
 		var off bool
 		var at time.Time
-		var lr *time.Time
-		rows.Scan(&aid, &dn, &av, &ov, &st, &off, &at, &lr)
+		var lr, vu *time.Time
+		rows.Scan(&aid, &dn, &av, &ov, &st, &off, &at, &lr, &vu)
 		act := ""
 		if admin && st == "active" {
-			act = `<form class="i" method="post" action="/activations/` + e(aid) + `/revoke">` + csrf(s) + `<input type="hidden" name="back" value="` + e(id) + `"><input name="reason" placeholder="Reason" required style="width:140px"> <button class="d">Revoke</button></form>`
+			act = `<form class="i" method="post" action="/activations/` + e(aid) + `/revoke">` + csrf(s) + back(id) + `<input name="reason" placeholder="Reason" required style="width:140px"> <label style="display:inline"><input type="checkbox" name="transfer" value="1"> replacement PC</label> <button class="d">Revoke</button></form>`
+			if vu != nil {
+				act += `<form method="post" action="/activations/` + e(aid) + `/extend">` + csrf(s) + back(id) + `<input name="days" type="number" min="1" max="90" placeholder="Days" required style="width:70px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Extend trial</button></form>`
+			}
 		}
 		mode := ""
 		if off {
-			mode = ` <span class="tag">offline</span>`
+			mode = ` <span class="tag info">offline</span>`
 		}
-		body += `<tr><td>` + e(dn) + mode + `<br><small class="mono muted">` + e(aid) + `</small></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td><span class="tag">` + e(st) + `</span></td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td>` + e(dn) + mode + `<br><small class="mono muted">` + e(aid) + `</small></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td>` + badge(st) + `</td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(vu) + `</td><td>` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
@@ -245,12 +282,12 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 	body += `</table></div>`
 	if admin {
 		body += `<div class="g"><div class="card"><h2>New subscription</h2><form method="post" action="/customers/` + e(id) + `/subscriptions">` + csrf(s) + `
-<label>Number of PCs</label><input name="seats" type="number" min="1" max="100000" value="10" required style="width:100%"><label>Years</label><select name="years" style="width:100%"><option>1</option><option>2</option><option>3</option></select>
+<label>Number of PCs</label><input name="seats" type="number" min="1" max="100000" value="10" required style="width:100%"><label>Plan (features on the PCs)</label>` + planSelect("business") + `<label>Years</label><select name="years" style="width:100%"><option>1</option><option>2</option><option>3</option></select>
 <label>Payment</label><select name="state" style="width:100%"><option value="payment_pending">Awaiting payment (activates when paid)</option><option value="paid">Paid offline (bank transfer / cheque) — recorded as approved by you</option></select>
 <label><input type="checkbox" name="complimentary" value="1"> Complimentary (no charge; approved by you)</label><div style="margin-top:12px"><button class="p">Create and show activation code</button></div></form></div>
 <div class="card"><h2>Free trial code</h2><p class="muted">One trial subscription per customer; each PC gets the trial length from Settings once per hardware ID.</p><form method="post" action="/customers/` + e(id) + `/trial">` + csrf(s) + `<button>Generate trial activation code</button></form></div></div>`
 	}
-	c.page(w, s, "Customer", body)
+	c.page(w, s, "Customer", body+c.customerExtras(ctx, s, id))
 }
 
 func codeFlash(title, code string) string {
@@ -260,7 +297,7 @@ func codeFlash(title, code string) string {
 func (c *Central) createSubscription(w http.ResponseWriter, r *http.Request, s *sess) {
 	seats, _ := strconv.Atoi(r.FormValue("seats"))
 	years, _ := strconv.Atoi(r.FormValue("years"))
-	in := licensing.SubscriptionIn{CustomerID: r.PathValue("id"), Seats: seats, Years: years, State: r.FormValue("state"), Complimentary: r.FormValue("complimentary") == "1"}
+	in := licensing.SubscriptionIn{CustomerID: r.PathValue("id"), Seats: seats, Years: years, State: r.FormValue("state"), Complimentary: r.FormValue("complimentary") == "1", Plan: r.FormValue("plan")}
 	if in.State == "paid" || in.Complimentary {
 		in.ApprovedBy = &s.Email
 	}
@@ -269,7 +306,7 @@ func (c *Central) createSubscription(w http.ResponseWriter, r *http.Request, s *
 	}
 	out, err := c.api(r, s, "POST", "/api/v1/admin/subscriptions", in)
 	if err != nil {
-		c.customerWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.customerWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.customerWith(w, r, s, codeFlash("Subscription "+fmt.Sprint(out["id"])+" created", fmt.Sprint(out["activation_code"])))
@@ -278,7 +315,7 @@ func (c *Central) createSubscription(w http.ResponseWriter, r *http.Request, s *
 func (c *Central) trialCode(w http.ResponseWriter, r *http.Request, s *sess) {
 	out, err := c.api(r, s, "POST", "/api/v1/admin/customers/"+r.PathValue("id")+"/trial", map[string]any{})
 	if err != nil {
-		c.customerWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.customerWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.customerWith(w, r, s, codeFlash(fmt.Sprintf("Trial: %v days, up to %v PCs", out["days"], out["seats"]), fmt.Sprint(out["activation_code"])))
@@ -287,7 +324,7 @@ func (c *Central) trialCode(w http.ResponseWriter, r *http.Request, s *sess) {
 func (c *Central) back(w http.ResponseWriter, r *http.Request, s *sess, err error, ok string) {
 	r.SetPathValue("id", r.FormValue("back"))
 	if err != nil {
-		c.customerWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.customerWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.customerWith(w, r, s, `<div class="note">`+e(ok)+`</div>`)
@@ -304,8 +341,8 @@ func (c *Central) subState(w http.ResponseWriter, r *http.Request, s *sess) {
 }
 
 func (c *Central) revoke(w http.ResponseWriter, r *http.Request, s *sess) {
-	_, err := c.api(r, s, "POST", "/api/v1/admin/activations/"+r.PathValue("id")+"/revoke", map[string]any{"reason": r.FormValue("reason")})
-	c.back(w, r, s, err, "Activation revoked; the seat is free again.")
+	_, err := c.api(r, s, "POST", "/api/v1/admin/activations/"+r.PathValue("id")+"/revoke", map[string]any{"reason": r.FormValue("reason"), "transfer": r.FormValue("transfer") == "1"})
+	c.back(w, r, s, err, "Activation ended; the PC licence is free again. An offline PC keeps working until its signed licence ends.")
 }
 
 func (c *Central) settings(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -321,9 +358,9 @@ func (c *Central) settingsWith(w http.ResponseWriter, r *http.Request, s *sess, 
 	if rank[s.Role] < rank[Admin] {
 		dis = " disabled"
 	}
-	pw := `<span class="tag">not configured: reset e-mails are disabled</span>`
+	pw := `<span class="tag bad">not configured: reset e-mails are disabled</span>`
 	if c.Lic != nil && c.Lic.SMTPPassword != "" {
-		pw = `<span class="tag">configured on the server</span>`
+		pw = `<span class="tag ok">configured on the server</span>`
 	}
 	body := flash + `<div class="g"><div class="card"><h2>Free trial (portal downloads)</h2><form method="post" action="/settings/trial">` + csrf(s) + `
 <label>Trial length (days, 1-30)</label><input name="days" type="number" min="1" max="30" value="` + e(t.Days) + `" style="width:100%"` + dis + `>
@@ -334,8 +371,8 @@ func (c *Central) settingsWith(w http.ResponseWriter, r *http.Request, s *sess, 
 <label>User name</label><input name="username" value="` + e(m.Username) + `" style="width:100%"` + dis + `><label>From address</label><input name="from" value="` + e(m.From) + `" style="width:100%"` + dis + `>
 <label>From name</label><input name="from_name" value="` + e(m.FromName) + `" style="width:100%"` + dis + `>
 <label>Password</label>` + pw + `<p class="muted">The SMTP password (Google Workspace app password) is never stored in the database or shown here. Put it in the file named by ENFX_SMTP_PASSWORD_FILE on the server and restart the Licence Manager.</p>
-<div style="margin-top:12px"><button class="p"` + dis + `>Save e-mail settings</button></div></form></div></div>`
-	c.page(w, s, "Trial & e-mail settings", body)
+<div style="margin-top:12px"><button class="p"` + dis + `>Save e-mail settings</button></div></form></div></div>` + c.paymentsCard(r.Context(), s) + c.settingsExtras(r.Context(), s)
+	c.page(w, s, "Settings & system", body)
 }
 
 func (c *Central) saveTrial(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -353,28 +390,59 @@ func (c *Central) saveSMTP(w http.ResponseWriter, r *http.Request, s *sess) {
 
 func (c *Central) settingsDone(w http.ResponseWriter, r *http.Request, s *sess, err error, ok string) {
 	if err != nil {
-		c.settingsWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.settingsWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.settingsWith(w, r, s, `<div class="note">`+e(ok)+`</div>`)
 }
 
 func (c *Central) auditPage(w http.ResponseWriter, r *http.Request, s *sess) {
-	rows, err := c.DB.Query(r.Context(), `SELECT ts, actor, action, entity, entity_id, coalesce(detail::text,'') FROM audit_log ORDER BY id DESC LIMIT 300`)
-	body := `<div class="card"><p class="muted">Append-only record of licence, customer, settings and staff actions (latest 300).</p><table><tr><th>Time (IST)</th><th>Who</th><th>Action</th><th>Item</th><th>Detail</th></tr>`
+	q, from, to := strings.TrimSpace(r.FormValue("q")), r.FormValue("from"), r.FormValue("to")
+	page := max(atoi(r.FormValue("page")), 0)
+	day := func(v string, add int) *time.Time {
+		t, err := time.ParseInLocation("2006-01-02", v, ist)
+		if err != nil {
+			return nil
+		}
+		t = t.AddDate(0, 0, add)
+		return &t
+	}
+	const per = 100
+	rows, err := c.DB.Query(r.Context(), `SELECT ts, actor, action, entity, entity_id, coalesce(detail::text,'') FROM audit_log
+		WHERE ($1='' OR actor ILIKE '%'||$1||'%' OR action ILIKE '%'||$1||'%' OR entity_id=$1 OR detail::text ILIKE '%'||$1||'%')
+		  AND ($2::timestamptz IS NULL OR ts >= $2) AND ($3::timestamptz IS NULL OR ts < $3)
+		ORDER BY id DESC LIMIT $4 OFFSET $5`, q, day(from, 0), day(to, 1), per+1, page*per)
+	body := `<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Who, action (e.g. subscription.renewed) or item ID" style="flex:1"><label>From <input type="date" name="from" value="` + e(from) + `"></label><label>To <input type="date" name="to" value="` + e(to) + `"></label><button>Search</button></form>
+<p class="muted">Append-only record of licence, customer, order, ticket, settings and staff actions. Times are IST. <a href="/export/audit">Download the full log as CSV</a> (admin).</p></div><div class="card"><table><tr><th>Time (IST)</th><th>Who</th><th>Action</th><th>Item</th><th>Detail</th></tr>`
+	n := 0
 	if err == nil {
 		for rows.Next() {
+			if n++; n > per {
+				break
+			}
 			var ts time.Time
 			var a, act, ent, id, det string
 			rows.Scan(&ts, &a, &act, &ent, &id, &det)
-			if len(det) > 160 {
-				det = det[:160] + "…"
+			if len(det) > 200 {
+				det = det[:200] + "…"
 			}
 			body += `<tr><td>` + when(&ts) + `</td><td>` + e(a) + `</td><td>` + e(act) + `</td><td>` + e(ent) + `<br><small class="mono">` + e(id) + `</small></td><td><small class="mono">` + e(det) + `</small></td></tr>`
 		}
 		rows.Close()
+	} else {
+		body += `<tr><td colspan="5">` + e(portal.ErrText(err)) + `</td></tr>`
 	}
-	c.page(w, s, "Audit log", body+`</table></div>`)
+	body += `</table><div class="row" style="margin-top:10px">`
+	qs := func(p int) string {
+		return "/audit?" + url.Values{"q": {q}, "from": {from}, "to": {to}, "page": {strconv.Itoa(p)}}.Encode()
+	}
+	if page > 0 {
+		body += `<a href="` + e(qs(page-1)) + `">← Newer</a>`
+	}
+	if n > per {
+		body += `<a href="` + e(qs(page+1)) + `">Older →</a>`
+	}
+	c.page(w, s, "Audit log", body+`</div></div>`)
 }
 
 func (c *Central) staffPage(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -392,8 +460,20 @@ func (c *Central) staffWith(w http.ResponseWriter, r *http.Request, s *sess, fla
 		st, act := "active", ""
 		if dis {
 			st = "disabled"
+			act = `<form class="i" method="post" action="/staff/` + e(id) + `/enable">` + csrf(s) + `<button>Enable</button></form>`
 		} else if id != s.ID {
-			act = `<form class="i" method="post" action="/staff/` + e(id) + `/disable">` + csrf(s) + `<button class="d">Disable</button></form>`
+			opts := ""
+			for _, x := range []string{"support", "admin", "owner"} {
+				sel := ""
+				if x == ro {
+					sel = " selected"
+				}
+				opts += `<option` + sel + `>` + x + `</option>`
+			}
+			act = `<form class="i" method="post" action="/staff/` + e(id) + `/role">` + csrf(s) + `<select name="role">` + opts + `</select> <button>Set role</button></form>
+<form class="i" method="post" action="/staff/` + e(id) + `/reset">` + csrf(s) + `<input type="hidden" name="what" value="password"><button>New password</button></form>
+<form class="i" method="post" action="/staff/` + e(id) + `/reset">` + csrf(s) + `<input type="hidden" name="what" value="mfa"><button>Reset authenticator</button></form>
+<form class="i" method="post" action="/staff/` + e(id) + `/disable">` + csrf(s) + `<button class="d">Disable</button></form>`
 		}
 		m, next, label := "off", "on", "Turn on"
 		if req {
@@ -405,7 +485,7 @@ func (c *Central) staffWith(w http.ResponseWriter, r *http.Request, s *sess, fla
 		if !dis {
 			m += ` <form class="i" method="post" action="/staff/` + e(id) + `/mfa">` + csrf(s) + `<input type="hidden" name="mfa" value="` + next + `"><button>` + label + `</button></form>`
 		}
-		body += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + e(ro) + `</td><td>` + m + `</td><td>` + st + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + e(ro) + `</td><td>` + m + `</td><td>` + badge(st) + `</td><td>` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
@@ -419,7 +499,7 @@ func (c *Central) addStaff(w http.ResponseWriter, r *http.Request, s *sess) {
 	email := strings.TrimSpace(r.FormValue("email"))
 	pw, err := AddStaff(r.Context(), c.DB, email, r.FormValue("name"), Role(r.FormValue("role")))
 	if err != nil {
-		c.staffWith(w, r, s, `<div class="note e">`+e(err)+`</div>`)
+		c.staffWith(w, r, s, `<div class="note e">`+e(portal.ErrText(err))+`</div>`)
 		return
 	}
 	c.audit(r.Context(), s.Email, "staff.created", email, map[string]string{"role": r.FormValue("role")})
