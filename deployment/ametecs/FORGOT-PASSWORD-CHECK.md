@@ -14,11 +14,11 @@ sudo test -s /etc/enforix/smtp.password && echo "smtp.password present"
 timeout 8 bash -c '</dev/tcp/smtp.gmail.com/587' && echo "smtp.gmail.com:587 reachable"
 
 # 4. Does the address you tried have a portal account? (Central staff addresses are not portal accounts)
-read -rp "E-mail you tried: " M; sudo -u postgres psql enforix -Atc "SELECT email, verified, disabled FROM portal_users WHERE email=lower('$M')"
+read -rp "E-mail you tried: " M; echo "SELECT email, verified, disabled FROM portal_users WHERE email=lower(trim(:'m'))" | sudo -u postgres psql enforix -At -v m="$M"
 
 # 5. nginx: is the forgot/reset change in, and does the config test pass?
-grep -c 'forgot|reset' /etc/nginx/sites-available/portal.enforix.in
-grep -c 'location = /releases/upload' /etc/nginx/sites-available/central.enforix.in
+grep -c 'forgot|reset' "$(readlink -f /etc/nginx/sites-enabled/portal.enforix.in)"
+grep -c 'location = /releases/upload' "$(readlink -f /etc/nginx/sites-enabled/central.enforix.in)"
 sudo nginx -t
 ```
 
@@ -29,13 +29,14 @@ Expected: step 1 empty (or shows the real error), `1` or more + `smtp.password p
 Removes the first of the two identical blocks, tests, and reloads (graceful; other sites keep running):
 
 ```bash
-sudo cp -p /etc/nginx/sites-available/central.enforix.in ~/central.enforix.in.bak3
-sudo perl -0pi -e 's/    location = \/releases\/upload \{\n.*?\n    \}\n//s' /etc/nginx/sites-available/central.enforix.in
-grep -c 'location = /releases/upload' /etc/nginx/sites-available/central.enforix.in
+F=$(readlink -f /etc/nginx/sites-enabled/central.enforix.in); echo "$F"
+sudo cp -p "$F" ~/central.enforix.in.bak3
+sudo perl -0pi -e 's/    location = \/releases\/upload \{\n.*?\n    \}\n//s' "$F"
+grep -c 'location = /releases/upload' "$F"
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Expected `1`, then `test is successful`. If not: `sudo cp -p ~/central.enforix.in.bak3 /etc/nginx/sites-available/central.enforix.in && sudo nginx -t`.
+Expected `1`, then `test is successful`. If not: `sudo cp -p ~/central.enforix.in.bak3 "$F" && sudo nginx -t`.
 
 ## If step 1 shows `535` (Google rejected the app password)
 
