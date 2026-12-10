@@ -141,27 +141,31 @@ type lanProof struct {
 // Firewall rule exist only while sharing is on.
 func (a *Agent) ServeLAN(ctx context.Context) {
 	open := false
+	fw := func(want bool) {
+		if want != open && a.cfg.Firewall != nil {
+			if err := a.cfg.Firewall(want); err != nil {
+				a.Store.Append(store.Event{Kind: "security", Type: "lan.firewall_failed", Actor: "service", Outcome: "fail", Detail: map[string]any{"open": want, "error": err.Error()}})
+			}
+		}
+		open = want
+	}
 	for {
 		var ln net.Listener
 		s := a.LANSettings()
 		a.lan.set(false, "")
-		if s.Share && s.Collector != "" {
+		fw(s.Share && s.Collector != "") // rule first, so "sharing is on" means reachable
+		if open {
 			l, err := tls.Listen("tcp", a.lanAddr(), a.lanTLS())
 			if err != nil {
 				a.lan.set(false, "could not open port: "+err.Error())
 				a.Store.Append(store.Event{Kind: "security", Type: "lan.listen_failed", Actor: "service", Outcome: "fail", Detail: map[string]any{"error": err.Error()}})
+				fw(false)
 			} else {
 				ln = l
 				a.lan.set(true, "")
 				go a.acceptLAN(ctx, l)
 			}
 		}
-		if want := ln != nil; want != open && a.cfg.Firewall != nil {
-			if err := a.cfg.Firewall(want); err != nil {
-				a.Store.Append(store.Event{Kind: "security", Type: "lan.firewall_failed", Actor: "service", Outcome: "fail", Detail: map[string]any{"open": want, "error": err.Error()}})
-			}
-		}
-		open = ln != nil
 		select {
 		case <-ctx.Done():
 			if ln != nil {
