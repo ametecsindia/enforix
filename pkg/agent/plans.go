@@ -45,5 +45,5 @@ func (a *Agent) planFilter(p *policy.Policy) (string, error) {
 	if n == 0 {
 		return "", nil
 	}
-	return fmt.Sprintf("%d application control rule(s) left out: application control is available in the Business plan.", n), nil
+	return fmt.Sprintf("%d application control rule(s) left out: application control is not in this licence.", n), nil
 }

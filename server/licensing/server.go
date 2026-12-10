@@ -110,7 +110,6 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/v1/admin/customers/{id}", s.admin(s.handleUpdateCustomer))
 	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/extend", s.admin(s.handleExtendSub))
 	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/seats", s.admin(s.handleSeats))
-	m.HandleFunc("POST /api/v1/admin/subscriptions/{id}/plan", s.admin(s.handlePlan))
 	m.HandleFunc("POST /api/v1/admin/activations/{id}/extend", s.admin(s.handleExtendActivation))
 	m.HandleFunc("POST /api/v1/admin/trials/{hwid}/reset", s.admin(s.handleTrialReset))
 	return secureHeaders(m)
@@ -284,10 +283,7 @@ func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validU
 	}
 	l := licence.Licence{LicenceID: actID, SubscriptionID: sub.ID, CustomerID: sub.CustomerID, CustomerName: sub.CustomerName,
 		DeviceFingerprint: fp, Product: "ENFORIX", Trial: sub.Trial, IssuedAt: now, ValidFrom: sub.TermStart, ValidUntil: end,
-		GraceDays: grace, RefreshAfter: refresh, Nonce: nonce, Offline: offline, Plan: sub.Plan}
-	if l.Trial || l.Plan == "" {
-		l.Plan = "business" // trials and pre-plan subscriptions get Business features
-	}
+		GraceDays: grace, RefreshAfter: refresh, Nonce: nonce, Offline: offline, Plan: "standard"} // one edition: every licence is Standard
 	return sign.SignJSON(sign.TypeLicence, l, s.Signer, false)
 }
 
@@ -661,7 +657,7 @@ type SubscriptionIn struct {
 	Months        int             `json:"months,omitempty"` // monthly plans: term in months instead of years
 	GraceDays     *int            `json:"grace_days,omitempty"`
 	Trial         bool            `json:"trial,omitempty"`
-	Plan          string          `json:"plan,omitempty"` // starter | business | enterprise
+	Plan          string          `json:"plan,omitempty"` // ignored: every subscription is "standard"
 	TrialDays     int             `json:"trial_days,omitempty"`
 	Complimentary bool            `json:"complimentary,omitempty"`
 	ApprovedBy    *string         `json:"approved_by,omitempty"`
@@ -703,7 +699,7 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 	code, hash := NewActivationCode()
 	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), `INSERT INTO subscriptions(id,customer_id,seats,state,term_start,term_end,grace_days,trial,complimentary,approved_by,price_snapshot,plan)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, id, in.CustomerID, in.Seats, in.State, in.TermStart, end, grace, in.Trial, in.Complimentary, in.ApprovedBy, nullRaw(in.PriceSnapshot), in.Plan); err != nil {
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, id, in.CustomerID, in.Seats, in.State, in.TermStart, end, grace, in.Trial, in.Complimentary, in.ApprovedBy, nullRaw(in.PriceSnapshot), "standard"); err != nil {
 			return fail(400, "invalid", pgMsg(err))
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO activation_codes(code_hash,subscription_id) VALUES($1,$2)`, hash, id); err != nil {

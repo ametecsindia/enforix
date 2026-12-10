@@ -72,7 +72,7 @@ func evalLicence(args []string) {
 	from := fs.String("from", "", "start, RFC3339")
 	until := fs.String("until", "", "end, RFC3339")
 	out := fs.String("out", "enforix-licence.json", "")
-	plan := fs.String("plan", "", "starter, business or enterprise (empty = business)")
+	plan := fs.String("plan", "standard", "plan field (only edition: standard)")
 	fs.Parse(args)
 	k, err := os.ReadFile(*keyFile)
 	must(err)

@@ -50,6 +50,9 @@ document.querySelectorAll('input[type=password]').forEach(function(i){
   h.textContent=m;i.setCustomValidity(m);}
  i.addEventListener('input',check);if(first)first.addEventListener('input',check);
 });
+var q=document.getElementById('calc-qty');if(q){var f=function(v){return '\u20b9'+(v/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});},c=function(){
+ var n=Math.max(1,Math.floor(+q.value||1)),u=+q.getAttribute('data-unit'),s=n*u,g=Math.round(s*(+q.getAttribute('data-gst'))/10000);
+ document.getElementById('calc-sub').textContent=f(s);document.getElementById('calc-gst').textContent=f(g);document.getElementById('calc-tot').textContent=f(s+g);};q.addEventListener('input',c);c();}
 document.querySelectorAll('button[data-copy]').forEach(function(b){b.addEventListener('click',function(){
  var t=b.getAttribute('data-copy'),l=b.textContent;
  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied';},function(){b.textContent='Select and copy';}).then(function(){setTimeout(function(){b.textContent=l;},1500);});

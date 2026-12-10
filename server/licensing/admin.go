@@ -214,34 +214,3 @@ func (s *Server) handleTrialReset(w http.ResponseWriter, r *http.Request) {
 	})
 	s.respond(w, map[string]string{"reset": hw}, err)
 }
-
-// handlePlan changes a subscription's plan (upgrade / downgrade). PCs pick
-// up the new features at their next licence refresh (offline PCs: renewal file).
-func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Plan   string `json:"plan"`
-		Reason string `json:"reason"`
-	}
-	if err := decode(r, &in); err != nil {
-		s.respond(w, nil, err)
-		return
-	}
-	id := r.PathValue("id")
-	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		sub, err := lockSub(r.Context(), tx, id)
-		if err != nil {
-			return err
-		}
-		if err := reasonOK(in.Reason); err != nil {
-			return err
-		}
-		if in.Plan != "starter" && in.Plan != "business" && in.Plan != "enterprise" {
-			return fail(400, "bad_plan", "plan must be starter, business or enterprise")
-		}
-		if _, err := tx.Exec(r.Context(), `UPDATE subscriptions SET plan=$2 WHERE id=$1`, id, in.Plan); err != nil {
-			return err
-		}
-		return s.audit(r.Context(), tx, actor(r), "subscription.plan_changed", "subscription", id, map[string]any{"old": sub.Plan, "new": in.Plan, "reason": in.Reason})
-	})
-	s.respond(w, map[string]string{"plan": in.Plan}, err)
-}

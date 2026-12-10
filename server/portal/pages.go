@@ -48,7 +48,7 @@ func note(msg string, bad bool) string {
 	return `<div class="note">` + e(msg) + `</div>`
 }
 
-const footer = `<p class="muted" style="margin-top:30px;font-size:12px"><a href="https://enforix.in/privacy-policy.html" target="_blank" rel="noopener">Privacy policy</a> · <a href="https://enforix.in/terms.html" target="_blank" rel="noopener">Terms and conditions</a> · <a href="https://enforix.in/refund-policy.html" target="_blank" rel="noopener">Refund and cancellation</a> · <a href="https://enforix.in/subscription-billing-policy.html" target="_blank" rel="noopener">Subscription and billing</a> · <a href="https://enforix.in/shipping-delivery-policy.html" target="_blank" rel="noopener">Delivery policy</a> · <a href="https://enforix.in/contact.html" target="_blank" rel="noopener">Contact</a><br>Ametecs India Private Limited · Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India · enforix.in · ametecsindia.com</p>`
+const footer = `<p class="muted" style="margin-top:30px;font-size:12px"><a href="https://enforix.in/privacy-policy.html" target="_blank" rel="noopener">Privacy policy</a> · <a href="https://enforix.in/terms.html" target="_blank" rel="noopener">Terms and conditions</a> · <a href="https://enforix.in/refund-policy.html" target="_blank" rel="noopener">Refund and cancellation</a> · <a href="https://enforix.in/subscription-billing-policy.html" target="_blank" rel="noopener">Subscription and billing</a> · <a href="https://enforix.in/shipping-delivery-policy.html" target="_blank" rel="noopener">Delivery policy</a> · <a href="https://enforix.in/contact.html" target="_blank" rel="noopener">Contact</a><br>Ametecs India Private Limited · Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India · <a href="mailto:sales@ametecsindia.com">sales@ametecsindia.com</a> · enforix.in · ametecsindia.com</p>`
 
 var nav = [][2]string{{"/", "Overview"}, {"/download", "Download & free trial"}, {"/buy", "Buy licences"}, {"/pcs", "PCs & licences"}, {"/invoices", "Orders & invoices"}, {"/offline", "Offline activation"}, {"/support", "Support"}, {"/account", "Account & team"}}
 
@@ -333,7 +333,7 @@ func (p *Portal) dashboard(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	body := `<div class="g">` + kpi(purchased, "PC licences bought") + kpi(available, "Licences free to use") + kpi(active-trialPCs, "PCs protected (paid)") + kpi(trialPCs, "PCs on free trial") + kpi(next, "Next renewal date") + `</div>
 <div class="g"><div class="card"><h2>Get started</h2><ol><li><a href="/download">Download ENFORIX</a> with a free trial for your PCs.</li><li>Install it on each Windows 10/11 PC (Pro, Enterprise or Education) and create the ENFORIX administrator.</li><li><a href="/buy">Buy licences</a> before the trial ends; ENFORIX keeps your protection in place.</li></ol></div>
-<div class="card"><h2>Pricing</h2>` + p.priceList(r.Context()) + `<p>Per PC, plus GST. One licence protects one PC. Pay monthly or yearly; <a href="/buy">compare plans and buy</a>.</p><p class="muted">ENFORIX reports are technical evidence of configuration, not a regulatory certification.</p></div></div>`
+<div class="card"><h2>Pricing</h2>` + p.priceList(r.Context()) + `<p>Plus GST. One annual licence protects one PC, with every feature. <a href="/buy">Buy licences</a>.</p><p class="muted">ENFORIX reports are technical evidence of configuration, not a regulatory certification.</p></div></div>`
 	p.page(w, u, "Welcome, "+u.Name, body)
 }
 
@@ -468,16 +468,13 @@ func (p *Portal) pcsWith(w http.ResponseWriter, r *http.Request, u *user, msg st
 		}
 		rows.Close()
 	}
-	body += `</table></div><div class="card"><h2>Lost an activation code?</h2><p>Your licences and their plan (the plan decides which features work on your PCs). Codes are shown once. Issue a new one for a subscription:</p>`
+	body += `</table></div><div class="card"><h2>Lost an activation code?</h2><p>Your licences. Codes are shown once. Issue a new one for a subscription:</p>`
 	subs, _ := p.DB.Query(r.Context(), `SELECT id, seats, term_end, plan FROM subscriptions WHERE customer_id=$1 AND state='paid' AND NOT trial AND term_end>now()`, u.CustomerID)
 	for subs != nil && subs.Next() {
 		var id, plan string
 		var seats int
 		var end time.Time
 		subs.Scan(&id, &seats, &end, &plan)
-		if plan == "" {
-			plan = "business" // licences from before plans carry Business features
-		}
 		body += `<form class="row" method="post" action="/subscriptions/` + e(id) + `/code">` + csrf(u) + `<span class="mono">` + e(id) + `</span> · ` + e(planName(plan)) + ` plan · ` + e(seats) + ` PCs · until ` + when(&end) + ` <button>New activation code</button></form>`
 	}
 	if subs != nil {
@@ -764,9 +761,6 @@ func ErrText(err error) string {
 
 // priceList shows the current plans from Plans & pricing (Central).
 func (p *Portal) priceList(ctx context.Context) string {
-	b := `<table><tr><th>Plan</th><th>Monthly</th><th>Yearly</th></tr>`
-	for _, pl := range p.Plans(ctx) {
-		b += `<tr><td><a href="/buy?plan=` + e(pl.ID) + `&amp;cycle=yearly">` + e(pl.Name) + `</a></td><td>₹` + rupees(pl.Monthly) + `</td><td>₹` + rupees(pl.Yearly) + `</td></tr>`
-	}
-	return b + `</table>`
+	pl := p.Standard(ctx)
+	return `<p><b style="font-size:22px">₹` + rupees(pl.Yearly) + `</b> / PC / year (` + e(pl.Name) + `)<br><span class="muted">Equivalent to ₹` + rupees(pl.Yearly/12) + ` per month, billed annually.</span></p>`
 }

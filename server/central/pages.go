@@ -242,9 +242,6 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 					act += `<form method="post" action="/subscriptions/` + e(sid) + `/extend">` + csrf(s) + back(id) + `<input name="days" type="number" min="1" max="366" placeholder="Days" required style="width:70px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Extend end date</button></form>`
 				}
 				act += `<form method="post" action="/subscriptions/` + e(sid) + `/seats">` + csrf(s) + back(id) + `<input name="seats" type="number" min="1" value="` + e(seats) + `" required style="width:80px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Change PCs</button></form>`
-				if !trial {
-					act += `<form method="post" action="/subscriptions/` + e(sid) + `/plan">` + csrf(s) + back(id) + planSelect(plan) + ` <input name="reason" placeholder="Reason" required style="width:120px"> <button>Change plan</button></form>`
-				}
 				act += `<form method="post" action="/subscriptions/` + e(sid) + `/code">` + csrf(s) + back(id) + `<input type="hidden" name="sub" value="` + e(sid) + `"><label style="display:inline"><input type="checkbox" name="revoke_old" value="1"> disable earlier codes</label> <button>New activation code</button></form></details>`
 			}
 		}
@@ -282,7 +279,7 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 	body += `</table></div>`
 	if admin {
 		body += `<div class="g"><div class="card"><h2>New subscription</h2><form method="post" action="/customers/` + e(id) + `/subscriptions">` + csrf(s) + `
-<label>Number of PCs</label><input name="seats" type="number" min="1" max="100000" value="10" required style="width:100%"><label>Plan (features on the PCs)</label>` + planSelect("business") + `<label>Years</label><select name="years" style="width:100%"><option>1</option><option>2</option><option>3</option></select>
+<label>Number of PCs</label><input name="seats" type="number" min="1" max="100000" value="10" required style="width:100%"><label>Years</label><select name="years" style="width:100%"><option>1</option><option>2</option><option>3</option></select>
 <label>Payment</label><select name="state" style="width:100%"><option value="payment_pending">Awaiting payment (activates when paid)</option><option value="paid">Paid offline (bank transfer / cheque) — recorded as approved by you</option></select>
 <label><input type="checkbox" name="complimentary" value="1"> Complimentary (no charge; approved by you)</label><div style="margin-top:12px"><button class="p">Create and show activation code</button></div></form></div>
 <div class="card"><h2>Free trial code</h2><p class="muted">One trial subscription per customer; each PC gets the trial length from Settings once per hardware ID.</p><form method="post" action="/customers/` + e(id) + `/trial">` + csrf(s) + `<button>Generate trial activation code</button></form></div></div>`
@@ -297,7 +294,7 @@ func codeFlash(title, code string) string {
 func (c *Central) createSubscription(w http.ResponseWriter, r *http.Request, s *sess) {
 	seats, _ := strconv.Atoi(r.FormValue("seats"))
 	years, _ := strconv.Atoi(r.FormValue("years"))
-	in := licensing.SubscriptionIn{CustomerID: r.PathValue("id"), Seats: seats, Years: years, State: r.FormValue("state"), Complimentary: r.FormValue("complimentary") == "1", Plan: r.FormValue("plan")}
+	in := licensing.SubscriptionIn{CustomerID: r.PathValue("id"), Seats: seats, Years: years, State: r.FormValue("state"), Complimentary: r.FormValue("complimentary") == "1"}
 	if in.State == "paid" || in.Complimentary {
 		in.ApprovedBy = &s.Email
 	}

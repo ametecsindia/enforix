@@ -1,20 +1,14 @@
 package licence
 
-// Plans (user decision 2026-12-09). The signed licence carries only the plan
-// name; the features of each plan are fixed here so the server and the PC
-// cannot disagree about what a plan contains.
-//
-//	starter:    device control, website control, posture checks, PDF reports
-//	business:   + application control, banking templates, evidence for the
-//	              Audit Consolidator, offline activation
-//	enterprise: + custom policy templates (policy import/export)
-//
-// Licences with no plan field (trials, and licences issued before plans
-// existed) are business; the server issues trials as business. An unknown plan name gets starter, the smallest plan.
+// One edition (user decision 2026-12-10): every licence is ENFORIX Standard
+// with all features, sold at one per-PC annual price. The signed licence
+// still carries a "plan" field; older values (starter, business,
+// enterprise, none, unknown) all map to Standard, so licences issued before
+// this change keep working with every feature. The feature list and the
+// checks stay so a second edition can be added later without a new licence
+// format.
 const (
-	PlanStarter    = "starter"
-	PlanBusiness   = "business"
-	PlanEnterprise = "enterprise"
+	PlanStandard = "standard"
 
 	FeatAppControl        Feature = "app_control"
 	FeatBankingTemplates  Feature = "banking_templates"
@@ -24,24 +18,14 @@ const (
 )
 
 var planFeatures = map[string][]Feature{
-	PlanStarter:    nil,
-	PlanBusiness:   {FeatAppControl, FeatBankingTemplates, FeatConsolidator, FeatOfflineActivation},
-	PlanEnterprise: {FeatAppControl, FeatBankingTemplates, FeatConsolidator, FeatOfflineActivation, FeatCustomTemplates},
+	PlanStandard: {FeatAppControl, FeatBankingTemplates, FeatConsolidator, FeatOfflineActivation, FeatCustomTemplates},
 }
 
 // PlanNames is how the app names each plan.
-var PlanNames = map[string]string{PlanStarter: "Starter", PlanBusiness: "Business", PlanEnterprise: "Enterprise"}
+var PlanNames = map[string]string{PlanStandard: "Standard"}
 
-// EffectivePlan is the plan this licence is treated as.
-func (l *Licence) EffectivePlan() string {
-	if l.Plan == "" {
-		return PlanBusiness // trials and licences from before plans existed
-	}
-	if _, ok := planFeatures[l.Plan]; ok {
-		return l.Plan
-	}
-	return PlanStarter
-}
+// EffectivePlan is the plan this licence is treated as: always Standard.
+func (l *Licence) EffectivePlan() string { return PlanStandard }
 
 // PlanAllows reports whether the licence plan includes f. With no licence
 // it returns true: the licence-state gates (Entitled) already decide what an
@@ -66,15 +50,5 @@ func (s Status) PlanFeatures() []Feature {
 	return append([]Feature{}, planFeatures[s.Licence.EffectivePlan()]...)
 }
 
-// LowestPlanWith names the smallest plan that has f, for "Available in the
-// Business plan" messages.
-func LowestPlanWith(f Feature) string {
-	for _, p := range []string{PlanStarter, PlanBusiness, PlanEnterprise} {
-		for _, x := range planFeatures[p] {
-			if x == f {
-				return PlanNames[p]
-			}
-		}
-	}
-	return PlanNames[PlanEnterprise]
-}
+// LowestPlanWith names the plan that has f, for "Available in the … plan" messages.
+func LowestPlanWith(Feature) string { return PlanNames[PlanStandard] }
