@@ -1,6 +1,6 @@
-# Update the Licence Manager to the single Standard licence (build 83f2df2)
+# Update the Licence Manager to the single Standard licence (build a80213d)
 
-One Standard licence at ₹999 per PC per year plus GST, everywhere (portal, Central, invoices, licences). Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched.
+The portal footer also shows sales@ametecsindia.com. One Standard licence at ₹999 per PC per year plus GST, everywhere (portal, Central, invoices, licences). Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched.
 Database change: every subscription's plan becomes `standard`. The check still accepts the old plan names, so the old binary still starts if you roll back.
 
 Before this, publish the ENFORIX 0.1.5 Windows installer in Central → Releases & updates (and as the portal download). PCs on 0.1.4 or older read the new "standard" licence as the smallest old plan until they update.
@@ -10,12 +10,12 @@ Run as `gulab`:
 ```bash
 # 1. Download the new binary (paste your GitHub token when asked) and check it
 cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=claude/project-thread-q7tgkb"; unset T
-echo "823d30ef4e142c50cd851f0a29fb0bd79a9944a2c65c2cb43ebc5f29ed7138e3  licence-manager" | sha256sum -c -
+echo "cb637941e3d0ad5be94c772fa83ffd8fbf0b3b9db06f1bd02db45b21ae08f615  licence-manager" | sha256sum -c -
 # must print: licence-manager: OK
 
 # 2. Back up the database and keep the current binary
 sudo install -d -m 0700 /var/backups/enforix
-sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-standard-83f2df2.dump > /dev/null
+sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-standard-a80213d.dump > /dev/null
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
 
 # 3. Install and restart only ENFORIX
@@ -27,7 +27,7 @@ curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 sudo -u postgres psql enforix -Atc "SELECT plan, count(*) FROM subscriptions GROUP BY plan"
 ```
 
-Expected: `active`, `"version":"83f2df2"`, `Central 200`, and only `standard|<number>` in the last line. Then in Central open **Plans & pricing**: one Standard licence at ₹999.00 per PC per year. If you had saved prices for the old plans, they are ignored; press **Save price** once to store the Standard price.
+Expected: `active`, `"version":"a80213d"`, `Central 200`, and only `standard|<number>` in the last line. Then in Central open **Plans & pricing**: one Standard licence at ₹999.00 per PC per year. If you had saved prices for the old plans, they are ignored; press **Save price** once to store the Standard price.
 
 ## Roll back (only if something is wrong)
 
