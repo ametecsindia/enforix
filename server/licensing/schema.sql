@@ -97,11 +97,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_one_trial ON subscriptions(custo
 -- one customer account per legal entity (GSTIN), so a second account cannot claim a second trial
 CREATE UNIQUE INDEX IF NOT EXISTS customers_gstin_unique ON customers(gstin) WHERE gstin IS NOT NULL;
 INSERT INTO schema_migrations(version) VALUES (2) ON CONFLICT DO NOTHING;
--- plan entitlement, signed into every licence ('' = issued before plans = business features on the PC)
-ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT '';
+-- plan, signed into every licence. One edition since 2026-12-10: every
+-- subscription is 'standard'. The constraint still accepts the old values so
+-- an older Licence Manager binary can start on this database (rollback).
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT 'standard';
+ALTER TABLE subscriptions ALTER COLUMN plan SET DEFAULT 'standard';
 DO $$ BEGIN
-  ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_plan_check CHECK (plan IN ('','starter','business','enterprise'));
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='subscriptions_plan_check' AND pg_get_constraintdef(oid) LIKE '%standard%') THEN
+    ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_plan_check;
+    ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_plan_check CHECK (plan IN ('','starter','business','enterprise','standard'));
+  END IF;
+END $$;
+UPDATE subscriptions SET plan='standard' WHERE plan<>'standard';
 
 -- Fixed-window rate limits, shared by every Licence Manager instance.
 CREATE UNLOGGED TABLE IF NOT EXISTS rate_limits (

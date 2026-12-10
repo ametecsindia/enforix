@@ -24,24 +24,30 @@ type Plan struct {
 	Popular  bool     `json:"popular"`
 }
 
-// DefaultPlans (proposal 2026-12-09; yearly ~16% below 12 x monthly).
+// StandardID is the only edition (user decision 2026-12-10): one annual
+// licence per PC, all features, default ₹999 per PC per year plus GST.
+const StandardID = "standard"
+
+// DefaultPlans is the single Standard licence until Central saves a price.
 var DefaultPlans = []Plan{
-	{ID: "starter", Name: "Starter", Tagline: "For small offices getting audit-ready", Monthly: 14900, Yearly: 149900, MinPCs: 1, MaxPCs: 25,
-		Features: []string{"USB and device control", "Website control (Chrome and Edge)", "Security posture checks", "Audit reports (PDF)", "3-day free trial", "Ticket and e-mail support"}},
-	{ID: "business", Name: "Business", Tagline: "For banking recovery agencies and NBFC partners", Monthly: 19900, Yearly: 199900, MinPCs: 5, MaxPCs: 500, Popular: true,
-		Features: []string{"Everything in Starter", "Application control", "Banking policy templates", "Auditor evidence consolidator", "Offline activation", "Priority support (next business day)"}},
-	{ID: "enterprise", Name: "Enterprise", Tagline: "For larger and multi-site organisations", Monthly: 24900, Yearly: 249900, MinPCs: 50, MaxPCs: 100000,
-		Features: []string{"Everything in Business", "Guided onboarding", "Custom policy templates", "Named account manager"}},
+	{ID: StandardID, Name: "Standard", Tagline: "One PC. One annual licence.", Yearly: 99900, MinPCs: 1, MaxPCs: 100000,
+		Features: []string{"Standalone Windows endpoint protection", "Built-in policy templates and local configuration", "Online and offline activation", "Security updates and compliance reports", "Annual renewal without reinstallation"}},
 }
 
-// Plans returns the configured plans (defaults until Central saves some).
+// Plans returns the Standard licence as saved in Central (defaults until
+// then). Plans saved before 2026-12-10 (starter/business/enterprise) are ignored.
 func (p *Portal) Plans(ctx context.Context) []Plan {
 	var pl []Plan
-	if p.DB.QueryRow(ctx, `SELECT value FROM settings WHERE key='plans'`).Scan(&pl) != nil || len(pl) == 0 {
-		return DefaultPlans
+	p.DB.QueryRow(ctx, `SELECT value FROM settings WHERE key='plans'`).Scan(&pl)
+	if x := findPlan(pl, StandardID); x != nil {
+		x.Monthly = 0
+		return []Plan{*x}
 	}
-	return pl
+	return DefaultPlans
 }
+
+// Standard is the one plan on sale.
+func (p *Portal) Standard(ctx context.Context) *Plan { return &p.Plans(ctx)[0] }
 
 func findPlan(pl []Plan, id string) *Plan {
 	for i := range pl {
@@ -52,26 +58,27 @@ func findPlan(pl []Plan, id string) *Plan {
 	return nil
 }
 
-// SavePlans validates and stores plans (Central).
+// SavePlans validates and stores the Standard licence price (Central).
 func (p *Portal) SavePlans(ctx context.Context, pl []Plan) error {
-	if len(pl) == 0 {
-		return fmt.Errorf("keep at least one plan")
+	if len(pl) != 1 || pl[0].ID != StandardID {
+		return fmt.Errorf("there is one Standard licence; no other plans")
 	}
-	for _, x := range pl {
-		switch {
-		case strings.TrimSpace(x.Name) == "":
-			return fmt.Errorf("every plan needs a name")
-		case x.Monthly < 100 || x.Yearly < 100 || x.Monthly > 1e8 || x.Yearly > 1e9:
-			return fmt.Errorf("%s: prices must be between ₹1 and ₹10,00,000", x.Name)
-		case x.MinPCs < 1 || x.MaxPCs < x.MinPCs || x.MaxPCs > 100000:
-			return fmt.Errorf("%s: PC limits must be 1-100000 and the minimum not above the maximum", x.Name)
-		}
+	x := pl[0]
+	switch {
+	case strings.TrimSpace(x.Name) == "":
+		return fmt.Errorf("the licence needs a name")
+	case x.Yearly < 100 || x.Yearly > 1e9:
+		return fmt.Errorf("the price must be between ₹1 and ₹10,00,000 per PC per year")
+	case x.MinPCs < 1 || x.MaxPCs < x.MinPCs || x.MaxPCs > 100000:
+		return fmt.Errorf("PC limits must be 1-100000 and the minimum not above the maximum")
 	}
+	pl[0].Monthly = 0
 	_, err := p.DB.Exec(ctx, `INSERT INTO settings(key,value,updated_at) VALUES('plans',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1, updated_at=now()`, pl)
 	return err
 }
 
-// cycleMonths: "monthly" = 1 month, "yearly" = 12 months.
+// cycleMonths: "monthly" = 1 month (only Razorpay renewals started before
+// 2026-12-10), "yearly" = 12 months.
 func cycleMonths(c string) int {
 	if c == "monthly" {
 		return 1
@@ -100,7 +107,7 @@ func (p *Portal) planQuote(ctx context.Context, pl *Plan, cycle, buyerState stri
 	base := unit * int64(seats)
 	t := licensing.ComputeGST(base, int(pr.GSTbp), pr.SupplierState, buyerState)
 	return quote{Seats: seats, Years: 1, Unit: unit, Rate: pr.GSTbp, Taxable: base, CGST: t.CGSTPaise, SGST: t.SGSTPaise, IGST: t.IGSTPaise, Total: t.TotalPaise,
-		Label: "ENFORIX " + pl.Name + " plan × " + fmt.Sprint(seats) + " PCs × " + termLabel(cycle)}
+		Label: "ENFORIX " + pl.Name + " licence × " + fmt.Sprint(seats) + " PCs × " + termLabel(cycle)}
 }
 
 // unitWithGST is the per-PC amount charged by Razorpay Subscriptions.

@@ -185,11 +185,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// policy export from pc1, import on pc2 (same org) and pc3 (other org).
-	// Policy import/export is an Enterprise plan feature: refused on the
-	// Business licence, then the PCs get an Enterprise licence (an upgrade).
-	if r := call(t, pc1, admin, "policy.export", nil); r.OK || !strings.Contains(r.Error, "Enterprise plan") {
-		t.Fatalf("export on Business plan: %+v", r)
-	}
+	// The PCs get a renewed licence carrying an old plan value; it is Standard.
 	for _, pc := range []*agent.Agent{pc1, pc2, pc3} {
 		l := *pc.LicenceStatus().Licence
 		l.Plan, l.IssuedAt = "enterprise", l.IssuedAt.Add(time.Minute)

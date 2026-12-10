@@ -125,7 +125,7 @@ func (p *Portal) SendReminders(ctx context.Context) (int, error) {
 		amt := unitWithGST(unit, gst) * int64(seats)
 		list = append(list, due{key: "predebit:" + id + ":" + at.UTC().Format(time.RFC3339), cid: cid,
 			subject: "ENFORIX renewal: ₹" + rupees(amt) + " will be charged on " + at.In(ist).Format("02 Jan 2006"),
-			body: fmt.Sprintf("This is advance notice of the automatic renewal of %s's ENFORIX %s plan (%d PCs, %s billing).\n\nAmount: Rs. %s including GST\nCharge date: %s IST\nRazorpay subscription: %s\n\nTo stop it, cancel the automatic renewal under Orders & invoices in the Customer Portal before that time: %s/invoices\n",
+			body: fmt.Sprintf("This is advance notice of the automatic renewal of %s's ENFORIX %s licence (%d PCs, %s billing).\n\nAmount: Rs. %s including GST\nCharge date: %s IST\nRazorpay subscription: %s\n\nTo stop it, cancel the automatic renewal under Orders & invoices in the Customer Portal before that time: %s/invoices\n",
 				name, planName(plan), seats, cyc, rupees(amt), at.In(ist).Format("02 Jan 2006 15:04"), id, PublicURL)})
 	}
 	rows.Close()

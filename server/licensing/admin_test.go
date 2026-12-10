@@ -60,22 +60,12 @@ func TestAdminSuspendExtendSeatsTrial(t *testing.T) {
 		t.Fatalf("reactivated customer: %d", st)
 	}
 
-	// plan: none set = Business features; change needs a reason and a known plan; signed into the next licence
-	if l1.Licence.Plan != "business" {
-		t.Fatalf("pre-plan licence plan %q", l1.Licence.Plan)
+	// one edition: every licence is signed as Standard; there is no plan-change API
+	if l1.Licence.Plan != "standard" {
+		t.Fatalf("licence plan %q", l1.Licence.Plan)
 	}
-	if st, _ := call(t, ts, "/api/v1/admin/subscriptions/"+sub+"/plan", map[string]any{"plan": "gold", "reason": "x"}, true); st != 400 {
-		t.Fatal("unknown plan accepted")
-	}
-	if st, _ := call(t, ts, "/api/v1/admin/subscriptions/"+sub+"/plan", map[string]any{"plan": "starter"}, true); st != 400 {
-		t.Fatal("plan change without reason")
-	}
-	if st, _ := call(t, ts, "/api/v1/admin/subscriptions/"+sub+"/plan", map[string]any{"plan": "starter", "reason": "downgrade"}, true); st != 200 {
-		t.Fatal("plan change")
-	}
-	env, _ = licence.SignRefresh(licence.RefreshRequest{LicenceID: l1.Licence.LicenceID, Nonce: nonce(), CreatedAt: time.Now().UTC()}, dev)
-	if st, m := call(t, ts, "/api/v1/licences/verify", env, false); st != 200 || licence.Verify(licEnv(t, m), kr, dev.Public(), time.Now()).Licence.Plan != "starter" {
-		t.Fatalf("refreshed licence lacks new plan: %d", st)
+	if st, _ := call(t, ts, "/api/v1/admin/subscriptions/"+sub+"/plan", map[string]any{"plan": "starter", "reason": "x"}, true); st != 404 && st != 405 {
+		t.Fatalf("plan change API still served: %d", st)
 	}
 
 	// PCs cannot drop below those in use; extension moves the end date
@@ -108,7 +98,7 @@ func TestAdminSuspendExtendSeatsTrial(t *testing.T) {
 		t.Fatalf("trial activation %d %s", st, m)
 	}
 	tl := licence.Verify(licEnv(t, m), kr, tdev.Public(), time.Now())
-	if tl.Licence.Plan != "business" {
+	if tl.Licence.Plan != "standard" {
 		t.Fatalf("trial plan %q", tl.Licence.Plan)
 	}
 	if st, _ := call(t, ts, "/api/v1/admin/activations/"+l1.Licence.LicenceID+"/extend", map[string]any{"days": 5, "reason": "x"}, true); st != 409 {

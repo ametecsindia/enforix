@@ -33,13 +33,7 @@ type quote struct {
 	Unit, Taxable, CGST, SGST, IGST int64
 	Total                           int64
 	Rate                            int64  // basis points
-	Label                           string // plan orders: "ENFORIX Business plan × 10 PCs × 1 year"
-}
-
-func calcQuote(pr pricing, buyerState string, seats, years int) quote {
-	base := pr.PricePerPCPaise * int64(seats) * int64(years)
-	t := licensing.ComputeGST(base, int(pr.GSTbp), pr.SupplierState, buyerState) // no state => IGST
-	return quote{Seats: seats, Years: years, Unit: pr.PricePerPCPaise, Rate: pr.GSTbp, Taxable: base, CGST: t.CGSTPaise, SGST: t.SGSTPaise, IGST: t.IGSTPaise, Total: t.TotalPaise}
+	Label                           string // "ENFORIX Standard licence × 10 PCs × 1 year"
 }
 
 func rupees(paise int64) string {
@@ -102,64 +96,28 @@ const (
 
 func (p *Portal) buyWith(w http.ResponseWriter, r *http.Request, u *user, msg string) {
 	ctx := r.Context()
-	plans := p.Plans(ctx)
+	x := p.Standard(ctx)
 	pr := p.pricing(ctx)
-	sel := r.FormValue("plan")
-	if findPlan(plans, sel) == nil {
-		sel = plans[0].ID
-		for _, x := range plans {
-			if x.Popular {
-				sel = x.ID
-			}
-		}
-	}
-	cyc := r.FormValue("cycle")
-	if cyc != "monthly" {
-		cyc = "yearly"
-	}
-	cards := ""
-	opts := ""
-	for _, x := range plans {
-		pop := ""
-		if x.Popular {
-			pop = ` <span class="tag ok">Most popular</span>`
-		}
-		f := ""
-		for _, ft := range x.Features {
-			f += `<li>` + e(ft) + `</li>`
-		}
-		save := ""
-		if m12 := x.Monthly * 12; m12 > x.Yearly && x.Yearly > 0 {
-			save = fmt.Sprintf(" (save %d%%)", (m12-x.Yearly)*100/m12)
-		}
-		cards += `<div class="card"><h2>` + e(x.Name) + pop + `</h2><p class="muted">` + e(x.Tagline) + `</p><p><b style="font-size:22px">₹` + rupees(x.Monthly) + `</b> per PC / month<br>or <b>₹` + rupees(x.Yearly) + `</b> per PC / year` + save + `</p><p class="muted">` + e(x.MinPCs) + ` to ` + e(x.MaxPCs) + ` PCs · GST ` + fmt.Sprintf("%g", float64(pr.GSTbp)/100) + `% extra</p><ul>` + f + `</ul></div>`
-		s := ""
-		if x.ID == sel {
-			s = " selected"
-		}
-		opts += `<option value="` + e(x.ID) + `"` + s + `>` + e(x.Name) + `</option>`
-	}
-	cy := func(v, l string) string {
-		s := ""
-		if v == cyc {
-			s = " selected"
-		}
-		return `<option value="` + v + `"` + s + `>` + l + `</option>`
-	}
 	seats := r.FormValue("seats")
 	if seats == "" {
 		seats = "10"
 	}
+	f := ""
+	for _, ft := range x.Features {
+		f += `<li>` + e(ft) + `</li>`
+	}
+	gst := fmt.Sprintf("%g", float64(pr.GSTbp)/100)
 	auto := ""
 	if p.Rzp() != nil {
-		auto = `<label><input type="checkbox" name="autopay" value="1" checked> Renew automatically every billing cycle (Razorpay subscription; cancel any time in the portal)</label>`
+		auto = `<label><input type="checkbox" name="autopay" value="1" checked> Renew automatically every year (Razorpay subscription; cancel any time in the portal)</label>`
 	}
-	p.page(w, u, "Buy licences", note(msg, true)+`<div class="g">`+cards+`</div>
-<div class="card"><h2>Your order</h2><form method="post" action="/buy">`+csrf(u)+`<div class="row">
-<label>Plan<select name="plan">`+opts+`</select></label><label>Billing<select name="cycle">`+cy("yearly", "Yearly")+cy("monthly", "Monthly")+`</select></label>
-<label>Number of PCs<input name="seats" type="number" min="1" max="100000" value="`+e(seats)+`" required style="width:120px"></label></div>`+auto+`
+	p.page(w, u, "Buy licences", note(msg, true)+`<div class="g"><div class="card"><h2>`+e(x.Name)+` · one PC, one annual licence</h2><p class="muted">`+e(x.Tagline)+` All features included during the active licence period.</p><ul>`+f+`</ul></div>
+<div class="card"><p class="muted" style="margin:0">ENFORIX annual licence</p><p><b style="font-size:28px">₹`+rupees(x.Yearly)+`</b> / PC / year<br><span class="muted">Equivalent to ₹`+rupees(x.Yearly/12)+` per month, billed annually.</span></p>
+<form method="post" action="/buy">`+csrf(u)+`<input type="hidden" name="plan" value="`+e(x.ID)+`"><input type="hidden" name="cycle" value="yearly">
+<label>Number of PCs<input id="calc-qty" name="seats" type="number" min="`+e(x.MinPCs)+`" max="`+e(x.MaxPCs)+`" value="`+e(seats)+`" required style="width:120px" data-unit="`+e(x.Yearly)+`" data-gst="`+e(pr.GSTbp)+`"></label>
+<table><tr><td>Annual subtotal</td><td id="calc-sub" style="text-align:right"></td></tr><tr><td>GST (`+gst+`%)</td><td id="calc-gst" style="text-align:right"></td></tr><tr><td><b>Total annual payment</b></td><td style="text-align:right"><b id="calc-tot"></b></td></tr></table>`+auto+`
 <div style="margin-top:12px"><button class="p">Review order</button></div></form>
-<p class="muted">Prices are per PC and exclude GST; the GST split (CGST+SGST or IGST) follows the state on your account. See the <a href="`+BillingURL+`" target="_blank" rel="noopener">subscription and billing policy</a> and <a href="`+RefundURL+`" target="_blank" rel="noopener">refund and cancellation policy</a>.</p></div>`)
+<p class="muted">Price per PC per year, GST extra; the GST split (CGST+SGST or IGST) follows the state on your account and the next page shows the exact amount. See the <a href="`+BillingURL+`" target="_blank" rel="noopener">subscription and billing policy</a> and <a href="`+RefundURL+`" target="_blank" rel="noopener">refund and cancellation policy</a>.</p></div></div>`)
 }
 
 // gateway names who takes the money when Razorpay is not configured: the
@@ -173,28 +131,16 @@ func (p *Portal) gateway() string {
 
 func (p *Portal) buy(w http.ResponseWriter, r *http.Request, u *user) {
 	ctx := r.Context()
-	pl := findPlan(p.Plans(ctx), r.FormValue("plan"))
-	cycle := r.FormValue("cycle")
+	pl, cycle := p.Standard(ctx), "yearly" // one annual Standard licence; old plan/cycle links land here too
 	seats, _ := strconv.Atoi(r.FormValue("seats"))
-	switch {
-	case pl == nil:
-		p.buyWith(w, r, u, "Choose a plan.")
-		return
-	case cycle != "monthly" && cycle != "yearly":
-		p.buyWith(w, r, u, "Choose monthly or yearly billing.")
-		return
-	case seats < pl.MinPCs || seats > pl.MaxPCs:
-		p.buyWith(w, r, u, fmt.Sprintf("The %s plan is for %d to %d PCs.", pl.Name, pl.MinPCs, pl.MaxPCs))
+	if seats < pl.MinPCs || seats > pl.MaxPCs {
+		p.buyWith(w, r, u, fmt.Sprintf("Choose %d to %d PCs.", pl.MinPCs, pl.MaxPCs))
 		return
 	}
 	q := p.planQuote(ctx, pl, cycle, p.buyerState(ctx, u.CustomerID), seats)
 	id := "ord_" + randToken(9)
-	years := 1
-	if cycle == "monthly" {
-		years = 0
-	}
 	_, err := p.DB.Exec(ctx, `INSERT INTO orders(id,customer_id,seats,years,taxable_paise,cgst_paise,sgst_paise,igst_paise,total_paise,state,gateway,plan,cycle,term_months)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'created',$10,$11,$12,$13)`, id, u.CustomerID, seats, years, q.Taxable, q.CGST, q.SGST, q.IGST, q.Total, p.gatewayName(), pl.ID, cycle, cycleMonths(cycle))
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'created',$10,$11,$12,$13)`, id, u.CustomerID, seats, 1, q.Taxable, q.CGST, q.SGST, q.IGST, q.Total, p.gatewayName(), pl.ID, cycle, cycleMonths(cycle))
 	if err != nil {
 		p.buyWith(w, r, u, ErrText(err))
 		return
@@ -229,21 +175,15 @@ func (o *order) quote(rate int64) quote {
 	q := quote{Seats: o.Seats, Years: o.Years, Taxable: o.Taxable, CGST: o.CGST, SGST: o.SGST, IGST: o.IGST, Total: o.Total, Rate: rate}
 	if o.Plan != nil && o.Cycle != nil {
 		q.Unit = o.Taxable / int64(o.Seats) / int64(max(o.TermMonths/12, 1))
-		q.Label = "ENFORIX " + planName(*o.Plan) + " plan × " + fmt.Sprint(o.Seats) + " PCs × " + monthsLabel(o.TermMonths)
+		q.Label = "ENFORIX " + planName(*o.Plan) + " licence × " + fmt.Sprint(o.Seats) + " PCs × " + monthsLabel(o.TermMonths)
 	} else if o.Years > 0 {
 		q.Unit = o.Taxable / int64(o.Seats*o.Years)
 	}
 	return q
 }
 
-func planName(id string) string {
-	for _, x := range DefaultPlans {
-		if x.ID == id {
-			return x.Name
-		}
-	}
-	return strings.ToUpper(id[:1]) + id[1:]
-}
+// planName: every order, old plan names included, is the Standard licence.
+func planName(string) string { return "Standard" }
 
 func (p *Portal) payPage(w http.ResponseWriter, r *http.Request, u *user) {
 	o, err := p.order(r.Context(), r.PathValue("id"), u.CustomerID)
@@ -450,17 +390,14 @@ func (p *Portal) RecordPayment(ctx context.Context, orderID, reference, mode, st
 }
 
 // CreateOrder makes an order on a customer's behalf (offline sale). unit is
-// the price per PC per year in paise; 0 uses the list price.
-func (p *Portal) CreateOrder(ctx context.Context, customerID, planID, term string, seats int, unit int64) (string, error) {
-	pl := findPlan(p.Plans(ctx), planID)
-	months := map[string]int{"monthly": 1, "1y": 12, "2y": 24, "3y": 36}[term]
-	if pl == nil || months == 0 || seats < 1 || seats > 100000 {
-		return "", fmt.Errorf("choose a plan, a term and 1-100000 PCs")
+// the price per PC per year in paise; 0 uses the Standard list price.
+func (p *Portal) CreateOrder(ctx context.Context, customerID, term string, seats int, unit int64) (string, error) {
+	pl := p.Standard(ctx)
+	months := map[string]int{"1y": 12, "2y": 24, "3y": 36}[term]
+	if months == 0 || seats < 1 || seats > 100000 {
+		return "", fmt.Errorf("choose a term of 1-3 years and 1-100000 PCs")
 	}
 	cycle, mult := "yearly", int64(months/12)
-	if months == 1 {
-		cycle, mult = "monthly", 1
-	}
 	q := p.planQuote(ctx, pl, cycle, p.buyerState(ctx, customerID), seats)
 	base := pl.unit(cycle)
 	if unit > 0 {
@@ -541,7 +478,7 @@ func (p *Portal) issueInvoice(ctx context.Context, orderID string, sandbox bool)
 			"supplier": map[string]any{"name": "Ametecs India Private Limited", "address": companyAddress, "gstin": p.SupplierGSTIN, "state_code": pr.SupplierState},
 			"seats":    o.Seats, "years": o.Years, "taxable_paise": o.Tx, "cgst_paise": o.C, "sgst_paise": o.S, "igst_paise": o.I, "total_paise": o.T, "gst_bp": pr.GSTbp, "sac": "997331"}
 		if plan != nil && cycle != nil {
-			snap["description"] = fmt.Sprintf("ENFORIX %s plan, %d PCs x %s (%s billing)", planName(*plan), o.Seats, monthsLabel(months), *cycle)
+			snap["description"] = fmt.Sprintf("ENFORIX %s licence, %d PCs x %s", planName(*plan), o.Seats, monthsLabel(months))
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO invoices(id,order_id,customer_id,issued_at,sandbox,snapshot) VALUES($1,$2,$3,$4,$5,$6)`, "inv_"+randToken(9), orderID, o.Cid, p.now(), sandbox, snap)
 		return err
