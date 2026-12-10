@@ -281,6 +281,12 @@ func TestPortalFlow(t *testing.T) {
 	if _, b := client()("/forgot", url.Values{"email": {"nobody@nowhere.example"}}); !strings.Contains(b, "If that e-mail has a portal account") || lastMail != "" {
 		t.Fatal("forgot: unknown e-mail handled wrongly")
 	}
+	// mail down: say so, and a retry right after is not swallowed by the 2-minute limit
+	lic.Mail = func(to, subject, body string) error { return fmt.Errorf("smtp down") }
+	if _, b := client()("/forgot", url.Values{"email": {"ops@beta.example"}}); !strings.Contains(b, "could not send the e-mail") {
+		t.Fatal("forgot: mail failure hidden")
+	}
+	lic.Mail = func(to, subject, body string) error { lastMail = body; return nil }
 	client()("/forgot", url.Values{"email": {"ops@beta.example"}})
 	tokRe := regexp.MustCompile(`/reset\?t=([A-Za-z0-9_-]+)`)
 	m := tokRe.FindStringSubmatch(lastMail)

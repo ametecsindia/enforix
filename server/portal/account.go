@@ -39,6 +39,11 @@ func (p *Portal) sendSetPassword(ctx context.Context, userID, email, subject, in
 	if err != nil && p.DevShowCodes {
 		return "/reset?t=" + tok, nil
 	}
+	if err != nil {
+		// no mail went out: void the link so the next request is not held by the 2-minute limit
+		p.DB.Exec(ctx, `UPDATE portal_users SET reset_hash=NULL, reset_until=NULL WHERE id=$1`, userID)
+		p.Lic.Log.Error("portal set-password mail", "err", err, "user", userID)
+	}
 	return "", err
 }
 
@@ -48,8 +53,14 @@ func (p *Portal) forgot(w http.ResponseWriter, r *http.Request) {
 	var recent bool
 	// ponytail: one link per account per 2 minutes; nginx rate-limits the address too
 	if p.DB.QueryRow(r.Context(), `SELECT id, coalesce(reset_until > $2, false) FROM portal_users WHERE email=$1 AND NOT disabled`, email, p.now().Add(28*time.Minute)).Scan(&id, &recent) == nil && !recent {
-		if dev, _ := p.sendSetPassword(r.Context(), id, email, "Reset your ENFORIX portal password", "Someone (hopefully you) asked to reset the password of your ENFORIX Customer Portal account. Set a new password here:"); dev != "" {
+		dev, err := p.sendSetPassword(r.Context(), id, email, "Reset your ENFORIX portal password", "Someone (hopefully you) asked to reset the password of your ENFORIX Customer Portal account. Set a new password here:")
+		if dev != "" {
 			p.bare(w, "Reset password", forgotForm("E-mail is not configured on this test server. Your link: "+dev))
+			return
+		}
+		if err != nil {
+			// ponytail: says the account exists only while mail is down; better than a silent "on its way"
+			p.bare(w, "Reset password", forgotForm("We could not send the e-mail right now. Please try again in a few minutes or write to sales@ametecsindia.com."))
 			return
 		}
 	}
