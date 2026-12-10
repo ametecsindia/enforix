@@ -328,6 +328,9 @@ Check 'New install (installer pages) still asks for the ENFORIX administrator' {
   if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { throw 'cancelled install left the service' }
   'administrator page shown; cancelled'
 }
+# Installer-page screenshots into the job log (artifacts are not always downloadable): EVIDENCE <file> <base64>
+Get-ChildItem "$Out\msi-*.png" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "EVIDENCE $($_.Name) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }
+Get-ChildItem "$Out\msi-ui-*-elements.txt" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "ELEMENTS $($_.Name)"; Get-Content $_.FullName | ForEach-Object { Write-Host "ELEMENTS $_" } }
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
 if ($env:GITHUB_STEP_SUMMARY) {
   "## ENFORIX Windows smoke test ($((Get-CimInstance Win32_OperatingSystem).Caption), build $([Environment]::OSVersion.Version.Build))`n`n| Check | Result | Detail |`n|---|---|---|" | Out-File $env:GITHUB_STEP_SUMMARY -Append

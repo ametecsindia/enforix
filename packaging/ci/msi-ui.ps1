@@ -10,6 +10,8 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 
 function Shot([string]$name) {
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $w = $AE::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, (New-Object Windows.Automation.PropertyCondition($AE::NameProperty, 'ENFORIX Setup')))
+  if ($w) { $r = $w.Current.BoundingRectangle; if ($r.Width -gt 50) { $b = New-Object Drawing.Rectangle ([int]$r.X), ([int]$r.Y), ([int]$r.Width), ([int]$r.Height) } }
   $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
   $g = [Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
   $bmp.Save("$Out\msi-$Mode-$name.png", [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()
