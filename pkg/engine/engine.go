@@ -327,7 +327,11 @@ func (e *Engine) verify(p *policy.Policy, compiled map[string]*policy.CategorySt
 		if ex.ExpiresAt != nil {
 			exp = "until " + ex.ExpiresAt.Format(time.RFC3339)
 		}
-		out = append(out, evidence.ControlResult{ID: ex.ID, Title: "Approved exception: " + ex.Category, Module: "exception", Status: evidence.Exception,
+		title := ex.Category
+		if c, ok := policy.LookupCategory(ex.Category); ok {
+			title = c.Title
+		}
+		out = append(out, evidence.ControlResult{ID: ex.ID, Title: "Approved exception: " + title, Module: "exception", Status: evidence.Exception,
 			Detail: fmt.Sprintf("%s approved by %s at %s (%s)", ex.Reason, ex.ApprovedBy, ex.ApprovedAt.Format(time.RFC3339), exp), CheckedAt: now})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })

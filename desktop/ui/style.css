@@ -52,3 +52,4 @@ ul.clean{margin:6px 0;padding-left:18px}ul.clean li{margin:3px 0}
 small.ah{display:block;max-width:220px;margin-top:4px;color:var(--muted,#5b6b7c)}
 td details summary{cursor:pointer;margin-top:4px}
 td details summary small{display:inline}
+[hidden]{display:none!important}

@@ -348,7 +348,7 @@ func (p *Policy) Validate() []Issue {
 			add("error", r.ID, "expiry before effective date")
 		}
 		if c.Status != Implemented && c.Status != Verified && r.Action != Allow {
-			add("warning", r.ID, "%s enforcement is %s in this build; rule will be reported UNSUPPORTED/NOT VERIFIED", r.Category, c.Status)
+			add("warning", r.ID, "%s is not available in this version of ENFORIX: the rule is kept, but nothing is blocked", c.Title)
 		}
 		if r.Scope.userSpecific() && c.Method != BrowserPolicy && c.Module == ModDevice {
 			add("warning", r.ID, "%s is enforced machine-wide; user scope cannot be honoured", r.Category)

@@ -6,8 +6,39 @@
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const IST = (t) => { if (!t) return '-'; const d = new Date(t); if (isNaN(d) || d.getFullYear() < 2000) return '-'; return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' IST'; };
-const badge = (s) => `<span class="b ${esc(String(s).replace(' ', ''))}">${esc(s)}</span>`;
+// Result words in plain language on screen (tester 2026-12-10: "why is it showing NOT VERIFIED?").
+// Reports for auditors keep the standard words (PASS, FAIL, REVIEW, NOT VERIFIED).
+const RESULT_LABEL = { PASS: 'Working', FAIL: 'Not working', REVIEW: 'Check this', 'NOT VERIFIED': 'Set, not tested yet', UNSUPPORTED: 'Not available', 'NOT APPLICABLE': 'Not needed', EXCEPTION: 'Exception approved' };
+const badge = (s) => `<span class="b ${esc(String(s).replace(' ', ''))}">${esc(RESULT_LABEL[s] || s)}</span>`;
+// Engine detail (technical, kept for support under Details) -> one plain sentence.
+function plainDetail(c) {
+  const d = String(c.detail || '');
+  const rules = [
+    [/^verified by functional test/, 'Tested: blocking was seen working on this PC.'],
+    [/NOT effective/, 'Tested: it was NOT blocked. Restart the PC; if it stays like this, send the diagnostics file from Help & Support.'],
+    [/^readback mismatch/, 'The Windows setting was changed by someone or something else. ENFORIX puts it back automatically within 15 minutes.'],
+    [/^configuration conflict/, 'Another management tool (Group Policy or Intune) sets this differently. ENFORIX leaves it alone; ask your IT team which should apply.'],
+    [/no removable drive inserted/, 'In place. It will be tested the next time a pen drive or memory card is plugged in.'],
+    [/^policy configured and read back/, 'In place in Windows. Not tested yet because nothing has tried to use it.'],
+    [/^no enforcement values required/, 'Nothing needs to change in Windows for this setting.'],
+    [/^App Control policy is active/, 'Windows App Control rules are active on this PC.'],
+    [/^App Control policy is not active/, 'Windows App Control rules are not active. Apply the policy again; if it stays like this, send the diagnostics file from Help & Support.'],
+    [/^audit only/, 'Recorded, not blocked (Audit). Change it to Block when you are ready.'],
+    [/not available in this build|cannot be enforced by the machine-wide/, 'Not available in this version of ENFORIX, so nothing is blocked.'],
+    [/ approved by .* at /, 'Approved: ' + d.replace(/ at \S+ \((permanent|until (\S+))\)$/, (m, a, u) => u ? ', ends ' + IST(u) : '')],
+    [/^no verification available/, 'Set; ENFORIX cannot test this one automatically.'],
+  ];
+  for (const [re, t] of rules) if (re.test(d)) return t;
+  return d;
+}
 
+// Service errors that are technical (Go, JSON, database, Windows pipe) become one plain sentence;
+// the original text stays at the end in brackets for support.
+function plainError(msg) {
+  if (/no response|not reachable|pipe|not running/i.test(msg)) return 'ENFORIX cannot reach its Windows service. Wait a minute and try again; if it continues, restart the PC. (' + msg + ')';
+  if (/json:|unmarshal|invalid character|sql|database|sqlite|EOF|context deadline|i\/o timeout/i.test(msg)) return 'ENFORIX could not complete this. Please try again; if it happens again, send the diagnostics file from Help & Support. (' + msg + ')';
+  return msg;
+}
 async function api(cmd, args) {
   const r = await window.enfx(cmd, args === undefined ? null : args);
   if (!r || !r.ok) {
@@ -22,7 +53,7 @@ async function api(cmd, args) {
       if (ended) { window.__tok = ''; setTimeout(() => refreshStatus().then(() => { route(); signIn(e.message); }), 0); }
       throw e;
     }
-    throw new Error(msg);
+    throw new Error(plainError(msg));
   }
   return r.data;
 }
@@ -57,10 +88,10 @@ const STATUS_HELP = {
   PASS: 'Checked by ENFORIX and working as the policy requires.',
   FAIL: 'Checked and NOT working as required. Action is needed (see the detail).',
   REVIEW: 'Needs a person to look at it. Usually the rule is in Audit mode (recorded, not blocked yet), or Windows does not let ENFORIX check it automatically.',
-  'NOT VERIFIED': 'Set up, but ENFORIX could not test it yet (for example no such device has been plugged in).',
+  'NOT VERIFIED': 'The setting is in place in Windows, but nothing has tried to use it yet (for example no pen drive has been plugged in), so blocking has not been seen.',
 };
 const statusLegend = () => `<div class="note"><b>What the results mean</b><ul class="clean" style="margin:6px 0 0">${Object.entries(STATUS_HELP).map(([k, v]) => `<li>${badge(k)} ${esc(v)}</li>`).join('')}</ul></div>`;
-const MODE_HELP = `<b>Audit mode</b> means ENFORIX only <b>records</b> what it would block (for example a pen drive being plugged in, or a blocked website being opened). Nothing is stopped, so work is not disrupted while you check that the rules suit your office. Results show REVIEW.<br>
+const MODE_HELP = `<b>Audit mode</b> means ENFORIX only <b>records</b> what it would block (for example a pen drive being plugged in, or a blocked website being opened). Nothing is stopped, so work is not disrupted while you check that the rules suit your office. Results show "Check this".<br>
   <b>Enforce mode</b> means the rules are <b>applied</b>: blocked devices, websites and applications are stopped on this PC. To switch, an ENFORIX administrator opens <b>Security Policies</b>, picks the template and clicks <b>Review and enforce</b>. To go back, click <b>Preview in audit mode</b> on the same page.`;
 // Plain names and explanations for the Windows security checks.
 const POSTURE_HELP = {
@@ -206,7 +237,7 @@ const ACTION_HELP = {
   allow: 'Works normally. ENFORIX does not stop it.',
   block: 'Stopped on this PC. Staff cannot use it unless you approve an exception.',
   readonly: 'Files on the device can be opened, but nothing can be copied or saved onto it.',
-  audit: 'Not stopped. Shown as REVIEW in reports, and use is recorded where Windows reports it (for example pen drives and blocked programs). Use it to see who needs something before you choose Block.',
+  audit: 'Not stopped. Shown as "Check this" here and REVIEW in audit reports, and use is recorded where Windows reports it (for example pen drives and blocked programs). Use it to see who needs something before you choose Block.',
 };
 // Licence plan: one Standard edition with every feature. No licence or no plan info: nothing is shown as locked;
 // the service still decides.
@@ -252,23 +283,32 @@ function resultFor(cat) {
   const ids = rulesFor(cat).map((r) => r.id);
   return results().find((x) => ids.includes(x.id));
 }
-const targetText = (t) => Object.entries(t || {}).filter(([k, v]) => v && k !== 'any').map(([k, v]) => `${k.replace('_', ' ')}: ${v}`).join(', ') || (t && t.any ? 'all' : '-');
+// Plain description of what a rule or exception points at (tester 2026-12-10: no "domain: x" style text).
+const targetText = (t) => { t = t || {}; const out = [];
+  if (t.domain) out.push(t.domain); if (t.web_category) out.push('Website category: ' + t.web_category.replace(/_/g, ' '));
+  if (t.path) out.push(t.path); if (t.product_name) out.push(t.product_name); if (t.publisher) out.push('by ' + t.publisher); if (t.file_hash) out.push('file fingerprint ' + t.file_hash.slice(0, 12) + '…');
+  if (t.package_family) out.push(t.package_family);
+  if (t.vendor_id) out.push(`USB ID ${t.vendor_id}${t.product_id ? ':' + t.product_id : ''}`); if (t.serial) out.push('serial ' + t.serial);
+  if (t.instance_id) { const d = (S.excDevs || []).find((x) => x.instance_id === t.instance_id); out.push(d ? `${d.name} (${t.instance_id})` : 'Device ' + t.instance_id); }
+  if (t.device_class) out.push(t.device_class);
+  return out.join(', ') || (t.any ? 'Everything in this control' : '-'); };
 
 function categoryTable(module, locked) {
   const cats = S.catalog.filter((c) => c.Module === module);
   return `${actionLegend([...new Set(cats.filter((c) => c.Status !== 'planned' && !(c.Actions.length === 1 && c.Actions[0] === 'audit')).flatMap((c) => c.Actions))])}<table><tr><th>Control</th><th>Setting</th><th>How it works</th><th>Last check on this PC</th></tr>${cats.map((c) => {
     const act = categoryAction(c.ID); const res = resultFor(c.ID);
-    // Not enforced in this build: no choice to make (tester 2026-12-10: "what does Audit only mean here?").
+    // Not enforced in this version: no choice to make (tester 2026-12-10: "what does Audit only mean here?").
     const sel = c.Status === 'planned' ? `<b>Not available yet</b><small class="ah">ENFORIX cannot control this in this version, so there is nothing to choose. It is listed so you know it is planned.</small>`
       : !available(c) ? `<b>Not available</b><small class="ah">Windows offers no reliable way to control this for the whole PC, so ENFORIX does not offer it.</small>`
       : c.Actions.length === 1 && c.Actions[0] === 'audit' ? `<b>Check only</b><small class="ah">ENFORIX checks this setting and shows the result in reports. It never changes it and never blocks anything.</small>`
       : c.ID === 'web_domain' ? `<b>${act === 'block' ? 'Only allowed websites' : 'Block chosen websites'}</b><small class="ah">Change it under Website mode below.</small>`
       : c.ID === 'web_category' ? `<b>Per category</b><small class="ah">Choose each category in the list below.</small>`
       : locked ? `<span class="tag plan">${FEAT_PLAN.app_control} plan</span>` : isAdmin() ? actionSelect(`data-cat="${c.ID}"`, c.Actions, act) : `<b>${actionLabel[act]}</b>${actionNote(act)}`;
-    return `<tr><td><b>${esc(c.Title)}</b><small>${esc(CONTROL_HELP[c.ID] || '')}</small><details><summary class="muted"><small>Details</small></summary><small>How it works: ${esc(c.Mechanism)}</small>${c.Limitation ? `<small>Limits: ${esc(c.Limitation)}</small>` : ''}</details></td>
+    return `<tr><td><b>${esc(c.Title)}</b><small>${esc(CONTROL_HELP[c.ID] || '')}</small><details><summary class="muted"><small>Technical details</small></summary><small>How it works: ${esc(c.Mechanism)}</small>${c.Limitation ? `<small>Limits: ${esc(c.Limitation)}</small>` : ''}</details></td>
+      <td>${sel}</td>
       <td>${available(c) ? esc(methodName[c.Method]) : '<span class="muted">—</span>'}</td>
-      <td>${!available(c) ? '<span class="muted">—</span>' : res ? badge(res.status) + `<small>${esc(STATUS_HELP[res.status] || '')}</small><details><summary class="muted"><small>Details</small></summary><small>${esc(res.detail)}</small></details>` : '<small class="muted">Not checked yet: ENFORIX checks a control after a policy that uses it is applied.</small>'}</td></tr>`;
-  }).join('')}</table><p class="muted" style="margin-top:10px"><small><b>Last check on this PC:</b> after every change, and every 15 minutes, ENFORIX reads each Windows or browser setting back to confirm it is really in place. PASS means blocking was also seen working; NOT VERIFIED means the setting is in place but nothing has tried to use it yet (for example no pen drive was plugged in).</small></p>`;
+      <td>${!available(c) ? '<span class="muted">—</span>' : res ? badge(res.status) + `<small>${esc(plainDetail(res))}</small><details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(res.detail)}</small></details>` : '<small class="muted">Not checked yet: ENFORIX checks a control after a policy that uses it is applied.</small>'}</td></tr>`;
+  }).join('')}</table><p class="muted" style="margin-top:10px"><small><b>Last check on this PC:</b> after every change, and every 15 minutes, ENFORIX reads each Windows or browser setting back to confirm it is really in place. "Working" means blocking was also seen working; "Set, not tested yet" means the setting is in place but nothing has tried to use it yet (for example no pen drive was plugged in).</small></p>`;
 }
 
 async function basePolicy() {
@@ -316,8 +356,8 @@ function showApplyResult(r) {
   S.verify = null; // settings changed: the next page checks them again
   const cs = r.controls || [];
   modal(`<h3>Result: ${esc(r.status)}</h3>${r.error ? `<div class="note e">${esc(r.error)}</div>` : ''}
-    ${r.status === 'applied' ? '<div class="note">Policy applied. PASS appears only where enforcement was observed; configured but untested controls show NOT VERIFIED.</div>' : ''}
-    ${cs.length ? `<table><tr><th>Control</th><th>Result</th><th>Detail</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td></tr>`).join('')}</table>` : ''}
+    ${r.status === 'applied' ? '<div class="note">Policy applied. "Working" appears where ENFORIX saw blocking happen; settings that are in place but have not been tried yet show "Set, not tested yet".</div>' : ''}
+    ${cs.length ? `<table><tr><th>Setting</th><th>Result</th><th>What it means</th></tr>${cs.map((c) => `<tr><td><b>${esc(String(c.title).replace(/_/g, " "))}</b><small class="muted">${esc(c.id)}</small></td><td>${badge(c.status)}</td><td><small>${esc(plainDetail(c))}</small>${plainDetail(c) !== c.detail ? `<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(c.detail)}</small></details>` : ''}</td></tr>`).join('')}</table>` : ''}
     <div class="row" style="margin-top:12px"><button class="p" data-close>Close</button></div>`);
   refreshStatus().then(route);
 }
@@ -342,13 +382,13 @@ PAGES.overview = async () => {
     <p>${st.policy ? `${esc(st.policy.name)} v${esc(st.policy.version)} · applied ${IST(st.policy.applied_at)}` : 'An administrator must choose and apply a policy.'}</p></div></div>
   ${st.policy && st.policy.mode === 'audit' && !st.recovery_mode ? `<div class="note w" style="margin-top:12px">${MODE_HELP}${isAdmin() ? '<div style="margin-top:8px"><button class="p" data-go="policies">Go to Security Policies to switch to Enforce</button></div>' : ''}</div>` : ''}
   <div class="grid g4" style="margin-top:16px">
-    <div class="card kpi"><div class="v">${isAuditor() ? tot('PASS') : (counts.PASS || 0)}</div><div class="l">Verified controls (PASS)</div></div>
-    <div class="card kpi"><div class="v">${isAuditor() ? tot('FAIL') : (counts.FAIL || 0)}</div><div class="l">Failed controls</div></div>
-    <div class="card kpi"><div class="v">${isAuditor() ? tot('NOT VERIFIED') + tot('REVIEW') : (counts['NOT VERIFIED'] || 0) + (counts.REVIEW || 0)}</div><div class="l">Need review / not verified</div></div>
+    <div class="card kpi"><div class="v">${isAuditor() ? tot('PASS') : (counts.PASS || 0)}</div><div class="l">Working</div></div>
+    <div class="card kpi"><div class="v">${isAuditor() ? tot('FAIL') : (counts.FAIL || 0)}</div><div class="l">Not working</div></div>
+    <div class="card kpi"><div class="v">${isAuditor() ? tot('NOT VERIFIED') + tot('REVIEW') : (counts['NOT VERIFIED'] || 0) + (counts.REVIEW || 0)}</div><div class="l">To check / not tested yet</div></div>
     <div class="card kpi"><div class="v">${lic && lic.state !== 'not_activated' ? esc(lic.days_remaining) : '—'}</div><div class="l">Licence days remaining · ${esc(lic ? lic.state.replace(/_/g, ' ') : 'unknown')}${lic && lic.licence && lic.licence.trial ? ' · free trial' : ''}</div></div>
   </div>
-  ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Control verification <button id="reverify">Verify now</button></h3>
-    ${cs.length ? `<table><tr><th>Control</th><th>Result</th><th>Detail</th></tr>${cs.map((c) => `<tr><td><b>${esc(c.id)}</b><small>${esc(c.title)}</small></td><td>${badge(c.status)}</td><td><small>${esc(c.detail)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}${cs.length ? statusLegend() : ''}
+  ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Check of each setting <button id="reverify">Check now</button></h3>
+    ${cs.length ? `<table><tr><th>Setting</th><th>Result</th><th>What it means</th></tr>${cs.map((c) => `<tr><td><b>${esc(String(c.title).replace(/_/g, " "))}</b><small class="muted">${esc(c.id)}</small></td><td>${badge(c.status)}</td><td><small>${esc(plainDetail(c))}</small>${plainDetail(c) !== c.detail ? `<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(c.detail)}</small></details>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}${cs.length ? statusLegend() : ''}
     ${S.verify ? `<p class="muted">Audit log: ${S.verify.log_records} records, ${S.verify.log_broken_at ? `<b style="color:var(--fail)">integrity broken at record ${S.verify.log_broken_at}</b>` : 'hash chain intact'}.</p>` : ''}</div>`
       : `<div class="note" style="margin-top:16px">This computer is protected by your organisation's ENFORIX security policy. Contact your IT administrator for exceptions. ENFORIX does not take screenshots, record your screen, log keystrokes or track your browsing.</div>`}
   </div>`;
@@ -360,13 +400,13 @@ function modulePage(module, title, sub, extra = async () => '') {
     return head(title, sub, isAdmin() ? '' : '<span class="lock">Read-only — run as administrator to change</span>') + `<div class="wrap">
       ${!S.current ? '<div class="note w">No policy is applied yet. Changes here start a new custom policy in enforcement mode — consider applying a template in audit mode first (Security Policies).</div>' : ''}
       ${module === 'application' && !hasFeat('app_control') ? planLock('app_control', 'Application Control blocks programs such as remote-access tools and unapproved installers.') : ''}
-      ${S.verifySlow ? '<div class="note">Windows is busy (for example a security assessment is running), so the read-back check is still going. The Last verification column shows the previous result; open the page again in a minute for the new one.</div>' : ''}
+      ${S.verifySlow ? '<div class="note">Windows is busy (for example a security assessment is running), so the check of each setting is still going. The "Last check on this PC" column shows the previous result; open the page again in a minute for the new one.</div>' : ''}
       <div class="card">${categoryTable(module, module === 'application' && !hasFeat('app_control'))}</div>${await extra()}</div>`;
   };
 }
 async function itemList(cats, label) {
   const items = ((S.current && S.current.policy.rules) || []).filter((r) => cats.includes(r.category) && !r.target.any);
-  return `<div class="card" style="margin-top:16px"><h3>${esc(label)}</h3>${items.length ? `<table><tr><th>Rule</th><th>Target</th><th>Action</th><th></th></tr>${items.map((r) => `<tr><td><b>${esc(r.id)}</b><small>${esc(r.category)}</small></td><td>${esc(targetText(r.target))}</td><td>${esc(actionLabel[r.action])}</td><td>${isAdmin() ? `<button class="d" data-delrule="${esc(r.id)}">Remove</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No device- or site-specific rules.</div>'}</div>`;
+  return `<div class="card" style="margin-top:16px"><h3>${esc(label)}</h3>${items.length ? `<table><tr><th>Rule</th><th>Device, website or program</th><th>Setting</th><th></th></tr>${items.map((r) => `<tr><td><b>${esc(r.title || r.id)}</b><small class="muted">${esc((S.catalog.find((c) => c.ID === r.category) || {}).Title || r.category)}</small></td><td>${esc(targetText(r.target))}</td><td>${isAdmin() ? `<select data-ruleact="${esc(r.id)}">${((S.catalog.find((c) => c.ID === r.category) || {}).Actions || ['allow', 'block']).map((a) => `<option value="${a}" ${a === r.action ? 'selected' : ''}>${actionLabel[a]}</option>`).join('')}</select>` : esc(actionLabel[r.action])}</td><td>${isAdmin() ? `<button class="d" data-delrule="${esc(r.id)}">Remove</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">None yet.</div>'}</div>`;
 }
 
 PAGES.device = modulePage('device', 'Device Control', 'USB storage, phones, Bluetooth, printers, scanners and network adapters', async () => {
@@ -379,8 +419,11 @@ PAGES.device = modulePage('device', 'Device Control', 'USB storage, phones, Blue
       : '<div class="empty">No device inventory yet. Run a security assessment from System Security.</div>'}
     <div class="note">Devices are identified by Windows device instance ID, never by display name. Keyboards, mice and headsets are not affected by storage, printer or tethering rules.</div></div>`;
 });
-PAGES.application = modulePage('application', 'Application Control', 'Allow-listing and block-listing by publisher, hash and path', async () =>
-  `<div class="note w">Application rules use Windows App Control for Business. In Audit mode ENFORIX only records what would be blocked; in Enforce mode application block rules are deployed as an App Control policy. Installer (MSI) and script blocking use Windows policies. Checked on a Windows Server test machine; not yet checked on Windows 10/11 client PCs. Unmanaged browsers are detected by the System Security assessment.</div>`);
+PAGES.application = modulePage('application', 'Application Control', 'Block or allow programs on this PC', async () =>
+  (await itemList(APP_CATS, 'Programs blocked, recorded or allowed')) + (isAdmin() && hasFeat('app_control') ? `<div class="card" style="margin-top:16px"><h3>Add a program</h3>
+  <div class="row"><input id="newapp" placeholder="Program file, e.g. anydesk.exe" style="min-width:280px"><select id="newappact"><option value="block">Block</option><option value="audit">Record only</option><option value="allow">Allow</option></select><button class="p" id="addapp">Add</button></div>
+  <p class="muted"><small>Programs are matched by their original file name (right-click the program → Properties → Details → Original filename).</small></p></div>` : '') +
+  `<div class="note w" style="margin-top:16px">Application rules use Windows App Control for Business. In Audit mode ENFORIX only records what would be blocked; in Enforce mode the programs you block cannot start. Installer (MSI) and script blocking use Windows settings. Unmanaged browsers are detected by the System Security assessment.</div>`);
 // Plain words for each website category (tester 2026-12-10: "nothing shows which websites are blocked").
 const WEBCAT_HELP = {
   social_media: 'Facebook, Instagram, X (Twitter), Snapchat, ShareChat and similar.',
@@ -509,28 +552,55 @@ PAGES.policies = async () => {
   return head('Security Policies', 'Built-in templates, version history and rollback', isAdmin() && hist.length > 1 ? '<button id="rollback">Roll back to previous version</button>' : '') + `<div class="wrap">
   <div class="card"><h3>Effective policy</h3>${cur ? `<p><b>${esc(cur.name)}</b> v${esc(cur.version)} · mode <b>${esc(cur.mode)}</b> · ${cur.rules.length} rules · ${(cur.exceptions || []).length} exceptions ${S.current.next_change ? `· next scheduled change ${IST(S.current.next_change)}` : ''}</p>` : '<p class="muted">No policy applied.</p>'}</div>
   <div class="grid g2" style="margin-top:16px">${ts.map((t) => `<div class="card"><h3>${esc(t.Name)} <span class="tag">v${esc(t.Version)}</span></h3><p>${esc(t.Applicability)}</p>
-    <p class="muted">${t.Rules} rules · default mode ${esc(t.Mode)}</p><details><summary class="muted">Known limitations</summary><ul class="clean">${t.Limitations.map((l) => `<li><small>${esc(l)}</small></li>`).join('')}</ul></details>
-    ${t.Locked ? `<div class="row" style="margin-top:10px"><span class="tag plan">Available in the ${esc(t.Locked)} plan</span></div>` : isAdmin() ? `<div class="row" style="margin-top:10px"><button data-tmpl="${t.ID}" data-mode="audit">Preview in audit mode</button><button class="p" data-tmpl="${t.ID}" data-mode="enforce">Review and enforce</button></div>` : ''}</div>`).join('')}</div>
+    <p class="muted">${t.Rules} rules · default mode ${esc(t.Mode)}</p><details><summary class="muted">Things to know</summary><ul class="clean">${t.Limitations.map((l) => `<li><small>${esc(l)}</small></li>`).join('')}</ul></details>
+    ${t.Locked ? `<div class="row" style="margin-top:10px"><span class="tag plan">Available in the ${esc(t.Locked)} plan</span></div>` : isAdmin() ? `<div class="row" style="margin-top:10px"><button data-tmpledit="${t.ID}">View and edit</button><button data-tmpl="${t.ID}" data-mode="audit">Preview in audit mode</button><button class="p" data-tmpl="${t.ID}" data-mode="enforce">Review and enforce</button></div>` : ''}</div>`).join('')}</div>
   <div class="card" style="margin-top:16px"><h3>Version history</h3><table><tr><th>#</th><th>Policy</th><th>Status</th><th>By</th><th>When</th></tr>${hist.map((h) => `<tr><td>${h.seq}</td><td>${esc(h.policy_id)} v${esc(h.version)}</td><td>${esc(h.status)}</td><td>${esc(h.actor)}</td><td>${IST(h.created_at)}</td></tr>`).join('')}</table></div></div>`;
 };
+// Exceptions (tester 2026-12-10: "the list is completely mixed up"): pick what kind of thing first, then only
+// the fields for that kind are shown; devices are picked from the ones Windows has seen. The list is grouped.
+const EXC_KINDS = {
+  device: { label: 'A device', help: 'A pen drive, phone, printer or other device. Pick it from the list of devices seen on this PC.' },
+  web: { label: 'A website', help: 'A website that is blocked by the policy, for example a training video site.' },
+  app: { label: 'A program', help: 'A program that is blocked by the policy, for example one remote-support tool.' },
+  any: { label: 'A whole control', help: 'Everything in one control, for example all pen drives. Use only for a short time.' },
+};
+const DEV_CATS = ['usb_storage', 'sd_card', 'cd_dvd', 'mobile_mtp', 'bluetooth_adapter', 'usb_network', 'printer', 'scanner'];
+const excKind = (e) => e.target.any ? 'any' : e.target.domain ? 'web' : APP_CATS.includes(e.category) ? 'app' : 'device';
+const catTitle = (id) => (S.catalog.find((c) => c.ID === id) || {}).Title || id;
 function exceptionPage(temp) {
   return async () => {
     await loadCurrent(); const now = Date.now();
     const exs = ((S.current && S.current.policy.exceptions) || []).filter((e) => temp ? !!e.expires_at : !e.expires_at);
-    const cats = S.catalog.filter((c) => c.Status !== 'unsupported');
-    return head(temp ? 'Temporary Exceptions' : 'Approved Exceptions', temp ? 'Time-limited approvals; the original policy is restored automatically on expiry' : 'Permanent authorised deviations from policy') + `<div class="wrap">
-    <div class="card"><table><tr><th>ID</th><th>Category</th><th>Target</th><th>Reason</th><th>Approved by</th><th>${temp ? 'Expires' : 'Approved'}</th><th></th></tr>
-      ${exs.length ? exs.map((e) => `<tr><td><b>${esc(e.id)}</b></td><td>${esc(e.category)}</td><td>${esc(targetText(e.target))}</td><td>${esc(e.reason)}</td><td>${esc(e.approved_by)}</td>
-        <td>${temp ? `${IST(e.expires_at)}${new Date(e.expires_at) < now ? ' <span class="tag">expired</span>' : ''}` : IST(e.approved_at)}</td><td>${isAdmin() ? `<button class="d" data-delexc="${esc(e.id)}">Revoke</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="7" class="empty">None</td></tr>'}</table></div>
-    ${isAdmin() ? `<div class="card" style="margin-top:16px"><h3>New ${temp ? 'temporary' : 'permanent'} exception</h3><div class="grid g3">
-      <div><label>Control</label><select id="ecat">${cats.map((c) => `<option value="${c.ID}">${esc(c.Title)}</option>`).join('')}</select></div>
-      <div><label>Website domain (web controls)</label><input id="edom" placeholder="youtube.com"></div>
-      <div><label>Device instance ID or VID:PID (device controls)</label><input id="edev" placeholder="USBSTOR\\DISK&VEN_… or 0781:5581"></div>
-      <div><label>Access granted</label><select id="eact"><option value="allow">Allow</option><option value="readonly">Read-only (storage)</option></select></div>
-      ${temp ? `<div><label>Duration</label><select id="emin"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440">24 hours</option><option value="custom">Custom date/time</option></select></div><div><label>Custom expiry</label><input id="eexp" type="datetime-local"></div>` : ''}
-      <div><label>Windows users (optional, comma-separated DOMAIN\\user)</label><input id="eusers"></div></div>
-      <label>Business justification (required)</label><input id="ereason" style="width:100%" placeholder="e.g. Bank-mandated training video">
-      <div class="row" style="margin-top:12px"><button class="p" id="addexc" data-temp="${temp ? 1 : ''}">Approve exception</button><span class="muted">Recorded with your Windows identity and time.</span></div></div>` : ''}</div>`;
+    let devs = []; if (isAdmin()) { try { devs = ((await api('inventory.get')) || {}).devices || []; } catch { } }
+    S.excDevs = devs.filter((d) => deviceCategory(d));
+    const ok = (id) => { const c = S.catalog.find((x) => x.ID === id); return c && available(c); };
+    const devCats = DEV_CATS.filter(ok), wholeCats = S.catalog.filter((c) => available(c) && c.Actions.includes('block') && c.ID !== 'web_category');
+    const list = Object.entries(EXC_KINDS).map(([k, v]) => { const rows = exs.filter((e) => excKind(e) === k); if (!rows.length) return '';
+      return `<h4>${{ device: 'Devices', web: 'Websites', app: 'Programs', any: 'Whole controls' }[k]}</h4><table><tr><th style="width:26%">${k === 'any' ? 'Control' : 'Allowed'}</th><th style="width:12%">Access</th><th>Reason</th><th style="width:15%">Approved by</th><th style="width:15%">${temp ? 'Ends' : 'Approved'}</th><th style="width:9%"></th></tr>
+        ${rows.map((e) => `<tr><td><b>${esc(k === 'any' ? catTitle(e.category) : targetText(e.target))}</b><small class="muted">${esc(k === 'any' ? '' : catTitle(e.category) + ' · ')}${esc(e.id)}</small></td><td>${esc(actionLabel[e.action] || e.action)}</td><td>${esc(e.reason)}</td><td>${esc(e.approved_by)}</td>
+        <td>${temp ? `${IST(e.expires_at)}${new Date(e.expires_at) < now ? ' <span class="tag">ended</span>' : ''}` : IST(e.approved_at)}</td><td>${isAdmin() ? `<button class="d" data-delexc="${esc(e.id)}">Revoke</button>` : ''}</td></tr>`).join('')}</table>`; }).join('');
+    const step = (n, t) => `<h4 style="margin:18px 0 6px">${n}. ${t}</h4>`;
+    return head(temp ? 'Temporary Exceptions' : 'Approved Exceptions', temp ? 'Allow something for a limited time; the policy comes back by itself when the time ends' : 'Permanent approvals: things the policy would block but your organisation has approved') + `<div class="wrap">
+    <div class="card"><h3>${temp ? 'Current temporary exceptions' : 'Current approved exceptions'}</h3>${list || '<div class="empty">None yet.</div>'}</div>
+    ${isAdmin() ? `<div class="card" style="margin-top:16px" id="excform"><h3>New ${temp ? 'temporary' : 'permanent'} exception</h3>
+      ${step(1, 'What do you want to allow?')}<div class="grid g4">${Object.entries(EXC_KINDS).map(([k, v], i) => `<label class="card" style="margin:0;cursor:pointer;color:inherit"><input type="radio" name="ekind" value="${k}" ${i ? '' : 'checked'}> <b>${v.label}</b><small class="muted" style="display:block;margin-top:4px">${v.help}</small></label>`).join('')}</div>
+      ${step(2, 'Choose it')}
+      <div data-ek="device"><div class="grid g2"><div><label>Type of device</label><select id="edcat">${devCats.map((c) => `<option value="${c}">${esc(catTitle(c))}</option>`).join('')}</select></div>
+        <div><label>Access</label><select id="edact"><option value="allow">Allow</option><option value="readonly">Read-only (open files, no copying out)</option></select></div></div>
+        <label>Device seen on this PC</label><div id="edlist"></div>
+        <details style="margin-top:8px"><summary class="muted"><small>The device is not in the list (enter its ID)</small></summary><input id="edev" style="width:100%" placeholder="Device instance ID from Device Manager, or VID:PID such as 0781:5581"></details></div>
+      <div data-ek="web" hidden><label>Website</label><input id="edom" style="min-width:320px" placeholder="example.com"><small class="muted" style="display:block">Includes its sub-sites (for example www.example.com).</small></div>
+      <div data-ek="app" hidden><label>Program file name</label><input id="eapp" style="min-width:320px" placeholder="e.g. anydesk.exe"><small class="muted" style="display:block">Right-click the program → Properties → Details → Original filename.</small></div>
+      <div data-ek="any" hidden><div class="grid g2"><div><label>Control</label><select id="eacat">${wholeCats.map((c) => `<option value="${c.ID}">${esc(c.Title)}</option>`).join('')}</select></div>
+        <div><label>Access</label><select id="eaact"><option value="allow">Allow</option><option value="readonly">Read-only (storage only)</option></select></div></div>
+        <div class="note w">This switches the whole control off${temp ? ' until the time ends' : ''}. Prefer a single device, website or program when you can.</div></div>
+      ${step(3, temp ? 'For how long, and why?' : 'Why?')}
+      <div class="grid g2">${temp ? `<div><label>Allow for</label><select id="emin"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option><option value="10080">7 days</option><option value="custom">Until a date and time…</option></select>
+        <input id="eexp" type="datetime-local" hidden style="margin-top:6px"></div>` : ''}
+        <div><label>Reason (required, shown in audit reports)</label><input id="ereason" style="width:100%" placeholder="e.g. Bank-mandated training video"></div></div>
+      ${step(temp ? 4 : 4, 'Who it applies to')}<p style="margin:0"><b>Everyone who uses this PC</b> (standard users, guests and administrators).</p>
+      <small class="muted" style="display:block">ENFORIX applies device, website and program rules through Windows and Chrome/Edge settings that work for the whole PC, so an exception cannot yet be limited to some Windows accounts.</small>
+      <div class="row" style="margin-top:14px"><button class="p" id="addexc" data-temp="${temp ? 1 : ''}">Approve exception</button><span class="muted">Recorded with your Windows identity and the time.</span></div></div>` : ''}</div>`;
   };
 }
 PAGES.approved = exceptionPage(false);
@@ -540,9 +610,23 @@ PAGES.importexport = async () => head('Policy Import & Export', 'Configure one P
   <div class="card"><h3>Import</h3><p>Import a <b>.enfxpolicy</b> file exported by a licensed ENFORIX computer of <b>your own organisation</b>, or a policy <b>.json</b> file written in the sample format. You will see a full impact preview before anything changes.</p>${isAdmin() ? '<input type="file" id="impfile" accept=".enfxpolicy,.json"> <button class="p" id="import">Preview import</button>' : ''}
     <p style="margin-top:12px"><button id="sample">Download sample file</button></p>
     <p class="muted">The sample is a readable policy (.json): Corporate Security rules in Audit mode plus one approved USB exception. Edit the name, mode (<span class="mono">audit</span> or <span class="mono">enforce</span>), rules, exceptions and website lists in Notepad, then choose it above and click Preview import. Rule and exception categories are the ones listed under Security Policies.</p></div></div></div>`);
+// Plain words for each recorded event; the technical record stays under Technical detail.
+const EVENT_TEXT = {
+  'admin.created': 'ENFORIX administrator created', 'admin.email_changed': 'Administrator recovery e-mail changed', 'admin.login': 'Administrator signed in',
+  'admin.password_changed': 'Administrator password changed', 'admin.password_reset': 'Administrator password reset', 'admin.recovery_key_created': 'New recovery key created',
+  'admin.reset_code_requested': 'Password reset code requested', 'asset.updated': 'PC details updated', 'certificate.documents_copy': 'Installation certificate copied to Documents',
+  'certificate.generated': 'Installation certificate created', 'exception.created': 'Exception approved', 'exception.expired': 'Temporary exception ended; policy restored',
+  'exception.removed': 'Exception revoked', 'licence.activation_failed': 'Licence activation failed', 'licence.offline_request_created': 'Offline activation request created',
+  'licence.released': 'Licence released from this PC', 'org.logo_removed': 'Company logo removed', 'org.logo_set': 'Company logo changed', 'org.updated': 'Company details updated',
+  'policy.applied': 'Security policy applied', 'policy.apply_failed': 'Security policy could not be applied (previous settings kept)', 'policy.conflict': 'Another tool (Group Policy or Intune) sets the same Windows setting',
+  'policy.reconcile_failed': 'Could not put a changed setting back', 'policy.reconciled': 'A Windows setting had been changed; ENFORIX put it back', 'policy.rejected': 'Policy refused because it had errors',
+  'policy.rollback': 'Rolled back to the previous policy', 'policy.verify_failed': 'Check after applying failed; changes were undone', 'recovery.entered': 'Emergency recovery switched ON (restrictions removed)',
+  'recovery.exited': 'Emergency recovery switched off (restrictions back)', 'setup.completed': 'First-time setup completed', 'setup.terms_accepted': 'Licence terms accepted',
+  'uninstall.authorised': 'Uninstall authorised by the administrator', 'update.install_started': 'ENFORIX update started',
+};
 async function eventsPage(kind, title, sub) {
   const evs = await api('events.list', { kind, days: 90, limit: 500 });
-  return head(title, sub, kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + `<div class="wrap"><div class="card">${evs && evs.length ? `<table><tr><th>Time</th><th>Event</th><th>Control</th><th>Outcome</th><th>Actor</th><th>Detail</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(e.type)}</b></td><td>${esc(e.control_id || '')}</td><td>${esc(e.outcome || '')}</td><td>${esc(e.actor || '')}</td><td><small class="mono">${esc(JSON.stringify(e.detail || {})).slice(0, 260)}</small></td></tr>`).join('')}</table>` : '<div class="empty">No events in the last 90 days.</div>'}</div>
+  return head(title, sub, kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + `<div class="wrap"><div class="card">${evs && evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(EVENT_TEXT[e.type] || e.type)}</b>${e.control_id ? `<small class="muted">${esc(e.control_id)}</small>` : ''}<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(e.type)} · ${esc(e.outcome || '')} · ${esc(JSON.stringify(e.detail || {})).slice(0, 600)}</small></details></td><td>${esc(e.actor === 'service' ? 'ENFORIX (automatic)' : e.actor || '')}</td></tr>`).join('')}</table>` : '<div class="empty">No events in the last 90 days.</div>'}</div>
   <p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
 }
 PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, conflict, drift and service health events');
@@ -620,6 +704,43 @@ PAGES.pcdetails = async () => { const a = await api('asset.get'); const s = awai
     ${isAdmin() ? '<div class="row" style="margin-top:14px"><button class="p" id="saveasset">Save</button></div>' : ''}
     <div class="note">Entered by an administrator and stored only on this PC and in the audit reports you generate. ENFORIX does not collect these details automatically or send them anywhere.</div></div></div>`; };
 
+// Template editor (tester 2026-12-10): see every rule of a template, change Allow/Block/etc., remove it,
+// add any website or program, then preview and apply the edited copy. The built-in template is not changed.
+const APP_CATS = ['app_execution', 'remote_access_apps', 'app_installers', 'scripts'];
+async function editTemplate(id) {
+  const t = await api('templates.get', { id }); const p = t.policy; p.rules = p.rules || [];
+  const cat = (c) => S.catalog.find((x) => x.ID === c) || { Title: c, Actions: ['allow', 'block', 'audit'], Status: 'verified' };
+  const what = (r) => r.target.any ? cat(r.category).Title : r.target.web_category ? 'Website category: ' + (WEBCAT_HELP[r.target.web_category] ? r.target.web_category.replace(/_/g, ' ') : r.target.web_category) : targetText(r.target);
+  const group = (r) => r.category === 'web_domain' && !r.target.any || r.category === 'web_category' ? 'web' : APP_CATS.includes(r.category) ? 'app' : 'other';
+  const m = modal('<div id="ted"></div>');
+  const draw = () => {
+    const row = (r, i) => { const c = cat(r.category); const acts = available(c) ? c.Actions : [];
+      return `<tr><td>${esc(what(r))}${r.target.web_category && WEBCAT_HELP[r.target.web_category] ? `<small>${esc(WEBCAT_HELP[r.target.web_category])}</small>` : ''}</td>
+        <td>${acts.length > 1 ? `<select data-ti="${i}">${acts.map((a) => `<option value="${a}" ${a === r.action ? 'selected' : ''}>${actionLabel[a]}</option>`).join('')}</select>` : acts.length ? `<b>${actionLabel[r.action]}</b>` : '<span class="muted">Not available</span>'}</td>
+        <td><button class="d" data-tdel="${i}">Remove</button></td></tr>`; };
+    const sec = (g, title, empty) => { const rs = p.rules.map((r, i) => [r, i]).filter(([r]) => group(r) === g);
+      return `<h4>${title}</h4>${rs.length ? `<table><tr><th>What</th><th>Setting</th><th></th></tr>${rs.map(([r, i]) => row(r, i)).join('')}</table>` : `<p class="muted">${empty}</p>`}`; };
+    m.querySelector('#ted').innerHTML = `<h3>${esc(t.name || p.name)}: view and edit</h3>
+      <p class="muted">Change any setting, remove a line, or add websites and programs. Your changes apply to this PC only; the built-in template stays as it is.</p>
+      <div style="max-height:52vh;overflow:auto">${sec('other', 'Devices, media, data and system', 'None in this template.')}
+      ${sec('web', 'Websites and website categories', 'No websites in this template.')}
+      <div class="row"><input id="tdom" placeholder="example.com"><select id="tdact"><option value="block">Block</option><option value="allow">Allow</option></select><button id="tdadd">Add website</button></div>
+      ${sec('app', 'Applications', 'No applications in this template.')}
+      <div class="row"><input id="tapp" placeholder="Program file, e.g. firefox.exe"><select id="taact"><option value="block">Block</option><option value="audit">Record only</option><option value="allow">Allow</option></select><button id="taadd">Add application</button></div>
+      <p class="muted"><small>Programs are matched by their original file name (shown in the program's Properties → Details). Blocking uses Windows App Control.</small></p></div>
+      <div class="row" style="margin-top:12px"><button data-tgo="audit">Preview in audit mode</button><button class="p" data-tgo="enforce">Review and enforce</button><button data-close>Cancel</button></div>`;
+    m.querySelectorAll('[data-ti]').forEach((s) => s.onchange = () => { p.rules[+s.dataset.ti].action = s.value; });
+    m.querySelectorAll('[data-tdel]').forEach((b) => b.onclick = () => { p.rules.splice(+b.dataset.tdel, 1); draw(); });
+    m.querySelector('#tdadd').onclick = () => { const d = normDomain(m.querySelector('#tdom').value); if (!validDomain(d)) return toast('Enter a website like example.com', true);
+      try { addItem(p, 'web_domain', { domain: d }, m.querySelector('#tdact').value); draw(); } catch (e) { toast(e.message, true); } };
+    m.querySelector('#taadd').onclick = () => { const f = m.querySelector('#tapp').value.trim().replace(/^.*[\\/]/, '');
+      if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) return toast('Enter the program file name, for example firefox.exe', true);
+      try { addItem(p, 'app_execution', { path: f }, m.querySelector('#taact').value, 'Application: ' + f); draw(); } catch (e) { toast(e.message, true); } };
+    m.querySelectorAll('[data-tgo]').forEach((b) => b.onclick = async () => { m.remove(); await previewAndApply({ policy: p, mode: b.dataset.tgo, keep_exceptions: true }, `${p.name} (edited, ${b.dataset.tgo})`).catch((e) => toast(e.message, true)); });
+  };
+  draw();
+}
+
 // ---------------------------------------------------------------- actions
 async function applyPolicyEdit(mut, title) {
   try { const p = await basePolicy(); mut(p); await previewAndApply({ policy: p }, title); }
@@ -638,15 +759,20 @@ function bind(page) {
       p.rules = (p.rules || []).filter((r) => !(r.category === 'web_category' && r.target.web_category === s.dataset.webcat));
       if (s.value !== 'allow') addItem(p, 'web_category', { web_category: s.dataset.webcat }, s.value, 'Website category: ' + s.dataset.webcat); }, `category ${s.dataset.webcat} → ${s.value}`);
   });
+  document.querySelectorAll('[data-ruleact]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => { const r = p.rules.find((x) => x.id === s.dataset.ruleact); if (r) r.action = s.value; }, `${s.dataset.ruleact} → ${actionLabel[s.value]}`));
   document.querySelectorAll('[data-delrule]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => { p.rules = p.rules.filter((r) => r.id !== b.dataset.delrule); }, 'remove ' + b.dataset.delrule));
   const devCat = (cls, id) => { const c = deviceCategory({ class: cls, instance_id: id }); if (!c) throw new Error('ENFORIX cannot control this kind of device'); return c; };
   document.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.approve), { instance_id: b.dataset.approve }, 'allow', 'Approved device'), 'approve device'));
   document.querySelectorAll('[data-blockdev]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.blockdev), { instance_id: b.dataset.blockdev }, 'block', 'Blocked device'), 'block device'));
   document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
+  document.querySelectorAll('[data-tmpledit]').forEach((b) => b.onclick = () => editTemplate(b.dataset.tmpledit).catch((e) => toast(e.message, true)));
   document.querySelectorAll('[data-tmpl]').forEach((b) => b.onclick = () => previewAndApply({ template: b.dataset.tmpl, mode: b.dataset.mode, keep_exceptions: true }, `${b.dataset.tmpl} (${b.dataset.mode})`).catch((e) => toast(e.message, true)));
   document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason })); } catch (e) { toast(e.message, true); } });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
   on('reverify', () => route());
+  on('addapp', () => { const f = $('#newapp').value.trim().replace(/^.*[\\/]/, '');
+    if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) throw new Error('Enter the program file name, for example anydesk.exe');
+    return applyPolicyEdit((p) => addItem(p, 'app_execution', { path: f }, $('#newappact').value, 'Application: ' + f), `${actionLabel[$('#newappact').value]} ${f}`); });
   document.querySelectorAll('[data-addsite]').forEach((b) => b.onclick = () => { const act = b.dataset.addsite; const d = normDomain($('#add-' + act).value); if (!validDomain(d)) { toast('Enter a website like example.com', true); return; }
     return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, act, `${act === 'allow' ? 'Allowed' : 'Blocked'} website: ${d}`), `${act === 'allow' ? 'allow' : 'block'} ${d}`); });
   document.querySelectorAll('[data-webmode]').forEach((b) => b.onclick = () => {
@@ -678,15 +804,28 @@ function bind(page) {
   on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
   on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });
   on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback')); });
+  const ef = $('#excform');
+  if (ef) {
+    const fillDevs = () => { const c = $('#edcat').value; const ds = (S.excDevs || []).filter((d) => deviceCategory(d) === c);
+      $('#edlist').innerHTML = ds.length ? ds.map((d, i) => `<label style="display:block;font-weight:400;color:inherit"><input type="radio" name="edpick" value="${esc(d.instance_id)}" ${i ? '' : 'checked'}> ${esc(d.name)} <small class="mono muted">${esc(d.instance_id)}</small></label>`).join('')
+        : '<p class="muted"><small>No device of this type was seen at the last security assessment. Plug it in, run the assessment in System Security, then come back; or enter its ID below.</small></p>';
+      $('#edact').querySelector('[value=readonly]').disabled = !['usb_storage', 'sd_card', 'cd_dvd'].includes(c); if ($('#edact').selectedOptions[0].disabled) $('#edact').value = 'allow'; };
+    if ($('#edcat')) { $('#edcat').onchange = fillDevs; fillDevs(); }
+    ef.querySelectorAll('[name=ekind]').forEach((r) => r.onchange = () => ef.querySelectorAll('[data-ek]').forEach((d) => { d.hidden = d.dataset.ek !== r.value; }));
+    const em = $('#emin'); if (em) em.onchange = () => { $('#eexp').hidden = em.value !== 'custom'; };
+  }
   on('addexc', async (el) => {
-    const cat = $('#ecat').value, dom = $('#edom').value.trim(), dev = $('#edev').value.trim(), reason = $('#ereason').value.trim();
-    if (!reason) throw new Error('A business justification is required');
-    const target = {}; if (dom) target.domain = dom.toLowerCase();
-    if (dev) { const m = dev.match(/^([0-9a-f]{4}):([0-9a-f]{4})$/i); if (m) { target.vendor_id = m[1]; target.product_id = m[2]; } else target.instance_id = dev; }
-    if (!dom && !dev) throw new Error('Enter a website domain or a device identifier');
-    const args = { category: cat, target, action: $('#eact').value, reason };
-    const users = ($('#eusers').value || '').split(',').map((x) => x.trim()).filter(Boolean); if (users.length) args.users = users;
-    if (el.dataset.temp) { const v = $('#emin').value; if (v === 'custom') { const t = $('#eexp').value; if (!t) throw new Error('Choose the custom expiry'); args.expires_at = new Date(t).toISOString(); } else args.minutes = +v; }
+    const kind = (ef.querySelector('[name=ekind]:checked') || {}).value, reason = $('#ereason').value.trim();
+    let category, target = {}, action = 'allow';
+    if (kind === 'device') { category = $('#edcat').value; action = $('#edact').value; const typed = $('#edev').value.trim(), picked = (ef.querySelector('[name=edpick]:checked') || {}).value;
+      const id = typed || picked; if (!id) throw new Error('Pick a device from the list, or enter its ID');
+      const m = id.match(/^([0-9a-f]{4}):([0-9a-f]{4})$/i); if (m) { target.vendor_id = m[1]; target.product_id = m[2]; } else target.instance_id = id; }
+    else if (kind === 'web') { const d = normDomain($('#edom').value); if (!validDomain(d)) throw new Error('Enter a website like example.com'); category = 'web_domain'; target.domain = d; }
+    else if (kind === 'app') { const f = $('#eapp').value.trim().replace(/^.*[\\/]/, ''); if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) throw new Error('Enter the program file name, for example anydesk.exe'); category = 'app_execution'; target.path = f; }
+    else { category = $('#eacat').value; target.any = true; action = $('#eaact').value; }
+    if (!reason) throw new Error('Enter the reason for this exception');
+    const args = { category, target, action, reason };
+        if (el.dataset.temp) { const v = $('#emin').value; if (v === 'custom') { const t = $('#eexp').value; if (!t) throw new Error('Choose the date and time the exception ends'); args.expires_at = new Date(t).toISOString(); } else args.minutes = +v; }
     showApplyResult(await api('exception.add', args));
   });
   on('diaghelp', saveDiagnostics);

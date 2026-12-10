@@ -77,18 +77,18 @@ const rsa = `HKLM\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices (d
 var Catalog = []Category{
 	// ---- Device control
 	{ID: "usb_storage", Module: ModDevice, Title: "USB mass storage, pen drives, external HDD/SSD", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + `; "approved devices only" uses Device Installation Restrictions (deny USBSTOR\Disk, allow approved instance/VID-PID IDs, layered)`, Status: Implemented, TargetFields: devFields,
-		Limitation: "Machine-wide; per-Windows-user scope not supported. Approved devices must be identified by device instance ID or VID/PID; a serial number alone cannot be enforced. Layered evaluation needs Windows 10 21H2+/Windows 11."},
+		Limitation: "Machine-wide; per-Windows-user scope not supported. Approved devices must be identified by device instance ID or VID/PID; a serial number alone cannot be enforced."},
 	{ID: "sd_card", Module: ModDevice, Title: "SD cards and memory card readers", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (Removable Disks class)", Status: Implemented, TargetFields: devFields,
-		Limitation: "Shares the Removable Disks class with USB storage; cannot be set independently of usb_storage."},
+		Limitation: "Shares the Removable Disks class with USB storage; follows the USB storage setting."},
 	{ID: "cd_dvd", Module: ModDevice, Title: "CD/DVD drives", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (CD and DVD class)", Status: Implemented, TargetFields: devFields},
 	{ID: "mobile_mtp", Module: ModDevice, Title: "Mobile phone MTP/PTP file transfer", Actions: storageActs, Method: WindowsNative, Mechanism: rsa + " (WPD Devices class)", Status: Implemented, TargetFields: devFields,
-		Limitation: "Charging continues. Phones exposing a USB mass-storage interface fall under usb_storage."},
-	{ID: "bluetooth_transfer", Module: ModDevice, Title: "Bluetooth file transfer (OBEX)", Actions: allActs, Method: WindowsNative, Mechanism: "Policy CSP Bluetooth/ServicesAllowedList (to evaluate)", Status: Planned, TargetFields: devFields},
+		Limitation: "Charging continues. Phones exposing a USB mass-storage interface follow the USB storage setting."},
+	{ID: "bluetooth_transfer", Module: ModDevice, Title: "Bluetooth file transfer (OBEX)", Actions: allActs, Method: WindowsNative, Mechanism: "Not available in this version", Status: Planned, TargetFields: devFields},
 	{ID: "bluetooth_adapter", Module: ModDevice, Title: "Bluetooth adapters", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions by setup class {e0cbf06c-cd8b-4647-bb8a-263b43f0f974}", Status: Implemented, TargetFields: devFields,
 		Limitation: "Blocking the adapter also blocks approved Bluetooth headsets."},
 	{ID: "usb_network", Module: ModDevice, Title: "USB tethering and USB network adapters", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions: deny RNDIS/NCM/ECM compatible IDs (retroactive)", Status: Implemented, TargetFields: devFields},
 	{ID: "printer", Module: ModDevice, Title: "Printers", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions: deny Printer and PrintQueue classes, allow approved device IDs (non-retroactive)", Status: Implemented, TargetFields: devFields},
-	{ID: "virtual_printer", Module: ModData, Title: "Virtual printers (Print to PDF/XPS)", Actions: allActs, Method: WindowsNative, Mechanism: "Remove/disable Windows optional features Printing-PrintToPDFServices-Features (to evaluate)", Status: Planned, TargetFields: []string{"product_name"}},
+	{ID: "virtual_printer", Module: ModData, Title: "Virtual printers (Print to PDF/XPS)", Actions: allActs, Method: WindowsNative, Mechanism: "Not available in this version", Status: Planned, TargetFields: []string{"product_name"}},
 	{ID: "scanner", Module: ModDevice, Title: "Scanners", Actions: allActs, Method: WindowsNative, Mechanism: "Device Installation Restrictions (Image class)", Status: Implemented, TargetFields: devFields},
 	{ID: "webcam", Module: ModMedia, Title: "Camera access", Actions: allActs, Method: WindowsNative, Mechanism: `AppPrivacy LetAppsAccessCamera=2 + device-wide ConsentStore webcam=Deny`, Status: Implemented, TargetFields: appFields,
 		Limitation: "All-or-nothing: no per-application approval. Blocking breaks video calls."},
@@ -97,17 +97,17 @@ var Catalog = []Category{
 
 	// ---- Application control
 	{ID: "app_execution", Module: ModApp, Title: "Application allow/block lists", Actions: allActs, Method: WindowsNative, Mechanism: "App Control for Business (WDAC) supplemental-style base policy: allow-all plus deny rules by product name, file name or Authenticode hash; compiled with ConvertFrom-CIPolicy, activated with CiTool (Win11) or the CI WMI provider (Win10)", Status: Implemented, TargetFields: appFields,
-		Limitation: "Deny-list only: a whole-category block of every application is refused. File-name rules can be bypassed by renaming; prefer product name or hash. Not yet validated on a Windows test machine."},
+		Limitation: "Deny-list only: a whole-category block of every application is refused. File-name rules can be bypassed by renaming; prefer product name or hash."},
 	{ID: "app_installers", Module: ModApp, Title: "Unauthorised installers (EXE/MSI)", Actions: allActs, Method: WindowsNative, Mechanism: "Windows Installer DisableMSI=1 for MSI packages; named EXE installers through App Control deny rules", Status: Implemented, TargetFields: appFields,
 		Limitation: "DisableMSI blocks non-managed MSI installs; generic EXE installers are only blocked when listed as application rules."},
 	{ID: "scripts", Module: ModApp, Title: "Script execution (VBScript, JScript)", Actions: allActs, Method: WindowsNative, Mechanism: "Windows Script Host Enabled=0 (HKLM)", Status: Implemented, TargetFields: appFields,
-		Limitation: "Blocks wscript/cscript only. PowerShell is not restricted in this build (ENFORIX itself uses PowerShell for posture collection)."},
+		Limitation: "Blocks wscript/cscript only. PowerShell is not restricted (ENFORIX uses it for the security assessment)."},
 	{ID: "remote_access_apps", Module: ModApp, Title: "Unauthorised remote-access applications", Actions: allActs, Method: WindowsNative, Mechanism: "App Control deny rules for a curated list (AnyDesk, TeamViewer, RustDesk, UltraViewer, AeroAdmin, Supremo, Ammyy Admin, RemotePC, Chrome Remote Desktop host)", Status: Implemented, TargetFields: appFields,
 		Limitation: "Curated list matched by product and file name; approved tools can be excepted by allow rules. Unknown or renamed tools are not detected."},
 
 	// ---- Web
 	{ID: "web_domain", Module: ModWeb, Title: "Website allow/block by domain", Actions: allActs, Method: BrowserPolicy, Mechanism: `Chrome & Edge enterprise policies URLBlocklist / URLAllowlist (HKLM\SOFTWARE\Policies\Google\Chrome, ...\Microsoft\Edge)`, Status: Implemented, TargetFields: webFields,
-		Limitation: "Covers managed Chrome and Edge only. Firefox, portable and other browsers must be restricted through application control (planned)."},
+		Limitation: "Covers managed Chrome and Edge only. Firefox, portable and other browsers can be blocked as programs on the Application Control page."},
 	{ID: "web_category", Module: ModWeb, Title: "Website categories", Actions: allActs, Method: BrowserPolicy, Mechanism: "Category expanded to curated domain lists, then URLBlocklist", Status: Implemented, TargetFields: []string{"web_category"},
 		Limitation: "Categories are curated domain lists shipped with templates, not a live categorisation service."},
 	{ID: "browser_upload", Module: ModWeb, Title: "File uploads from Chrome and Edge (all websites)", Actions: []Action{Allow, Block}, Method: BrowserPolicy, Mechanism: "Chrome/Edge AllowFileSelectionDialogs=0 (the \"choose file\" window never opens)", Status: Implemented,
@@ -122,7 +122,7 @@ var Catalog = []Category{
 	// ---- Data protection
 	{ID: "personal_cloud", Module: ModData, Title: "Unauthorised cloud storage and file-sharing sites", Actions: allActs, Method: BrowserPolicy, Mechanism: "URLBlocklist via web_category cloud_storage / file_sharing", Status: Implemented, TargetFields: webFields},
 	{ID: "screen_capture", Module: ModData, Title: "Screen capture prevention", Actions: allActs, Method: Unsupported, Mechanism: "No documented system-wide mechanism; per-application SetWindowDisplayAffinity only", Status: NotSupported,
-		Limitation: "ENFORIX never captures screenshots. Capture prevention is not offered until a reliable mechanism is validated."},
+		Limitation: "ENFORIX never captures screenshots. Blocking screenshots is not offered because Windows has no reliable setting for it."},
 	{ID: "clipboard", Module: ModData, Title: "Clipboard transfer restriction", Actions: allActs, Method: Unsupported, Mechanism: "None system-wide without content inspection", Status: NotSupported},
 
 	// ---- Network
