@@ -66,7 +66,10 @@ try {
     Press $install
     $finish = WaitFor 'Finish' 300 'Recovery e-mail:'
     $open = Visible 'Open ENFORIX now'; if ($open) { Untick $open }
-    Shot '3-finish'; Press $finish
+    Shot '3-finish'
+    if (-not (Visible '*ENFORIX was updated*')) { throw 'finish page does not say ENFORIX was updated' }
+    if (Visible '*finish the setup wizard*') { throw 'finish page still asks to finish the setup wizard' }
+    Press $finish
   } else {
     Shot '2-licence'
     if (Visible 'Install') { throw 'fresh install: licence page shows Install instead of Next' }

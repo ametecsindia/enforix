@@ -53,17 +53,17 @@
         <Control Id="Title" Type="Text" X="15" Y="7" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Licence agreement" />
         <Control Id="Description" Type="Text" X="15" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Please read the licence terms before installing ENFORIX." />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
-        <Control Id="LicenseText" Type="ScrollableText" X="15" Y="52" Width="340" Height="150" Sunken="yes" TabSkip="no">
+        <Control Id="LicenseText" Type="ScrollableText" X="15" Y="52" Width="340" Height="146" Sunken="yes" TabSkip="no">
           <Text SourceFile="build/EULA.rtf" />
         </Control>
-        <Control Id="Accept" Type="CheckBox" X="15" Y="210" Width="340" Height="16" CheckBoxValue="1" Property="LicenseAccepted" Text="I &amp;accept the terms of the ENFORIX licence agreement" />
+        <Control Id="Accept" Type="CheckBox" X="15" Y="203" Width="340" Height="16" CheckBoxValue="1" Property="LicenseAccepted" Text="I &amp;accept the terms of the ENFORIX licence agreement" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="EnfxWelcomeDlg" />
         </Control>
         <!-- Already installed (upgrade) or an ENFORIX administrator already exists on this PC:
              keep that administrator and install straight from here (no administrator page). -->
-        <Control Id="Keep" Type="Text" X="15" Y="226" Width="340" Height="8" Hidden="yes" NoPrefix="yes" Text="{\Enfx_Small}ENFORIX is already set up on this PC: your administrator, settings and data are kept." ShowCondition="WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN" />
+        <Control Id="Keep" Type="Text" X="15" Y="221" Width="340" Height="11" Hidden="yes" NoPrefix="yes" Text="{\Enfx_Small}ENFORIX is already set up on this PC: your administrator, settings and data are kept." ShowCondition="WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN" />
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;" HideCondition="WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN">
           <Publish Event="NewDialog" Value="EnfxAdminDlg" Condition="NOT (WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN)" />
         </Control>
@@ -120,7 +120,8 @@
         <Control Id="Title" Type="Text" X="135" Y="18" Width="225" Height="24" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Hero}ENFORIX is ready" />
         <Control Id="Tagline" Type="Text" X="135" Y="44" Width="225" Height="14" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Teal}Enforce. Protect. Comply." />
         <Control Id="Done" Type="Text" X="135" Y="66" Width="222" Height="30" Transparent="yes" NoPrefix="yes" Text="{\Enfx_Lead}The ENFORIX Security Service is installed and running in Audit mode." />
-        <Control Id="Next" Type="Text" X="135" Y="98" Width="222" Height="44" Transparent="yes" NoPrefix="yes" Text="Next step: open ENFORIX from the Start menu and sign in as the ENFORIX administrator to finish the setup wizard. You will print a recovery key and receive an installation certificate on your Desktop." />
+        <Control Id="Next" Type="Text" X="135" Y="98" Width="222" Height="44" Transparent="yes" NoPrefix="yes" Text="Next step: open ENFORIX from the Start menu and sign in as the ENFORIX administrator to finish the setup wizard. You will print a recovery key and receive an installation certificate on your Desktop." HideCondition="WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN" />
+        <Control Id="Updated" Type="Text" X="135" Y="98" Width="222" Height="44" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="ENFORIX was updated. Your ENFORIX administrator, settings, policy and data were kept: open ENFORIX and sign in as usual." ShowCondition="WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED OR ENFXADMIN" />
         <Control Id="NoWebView" Type="Text" X="135" Y="144" Width="222" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="{\Enfx_Warn}The Microsoft Edge WebView2 Runtime was not found. Install it from microsoft.com/edge/webview2 to open the ENFORIX window. Protection already works without it." ShowCondition="NOT WEBVIEW2 AND NOT Installed" />
         <Control Id="Launch" Type="CheckBox" X="135" Y="190" Width="222" Height="16" Hidden="yes" Property="WIXUI_EXITDIALOGOPTIONALCHECKBOX" CheckBoxValue="1" Text="&amp;Open ENFORIX now" ShowCondition="NOT Installed" />
         <Control Id="Web1" Type="Hyperlink" Transparent="yes" X="135" Y="212" Width="60" Height="10" Text="&lt;a href=&quot;https://enforix.in&quot;&gt;enforix.in&lt;/a&gt;" />
