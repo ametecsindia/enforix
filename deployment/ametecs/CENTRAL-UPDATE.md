@@ -1,23 +1,22 @@
-# Update the Licence Manager to the single Standard licence (build 331faee)
+# Update the Licence Manager (build 4a33259: free trial for every e-mail type)
 
-Build 331faee = a80213d plus a portal "Forgot password" fix: if the e-mail cannot be sent, the page now says so (instead of a silent "link is on its way"), the error is written to the service log, and the user can try again at once.
+Build 4a33259 = 331faee (₹999 Standard licence, sales@ametecsindia.com, forgot-password fix) plus: any verified e-mail address, including Gmail, Yahoo and Outlook, can now download ENFORIX with the free trial. The other trial limits stay: one trial per customer account and one trial per PC (hardware hash), so reinstalling or signing up again on the same PC does not give a new trial.
 
-The portal footer also shows sales@ametecsindia.com. One Standard licence at ₹999 per PC per year plus GST, everywhere (portal, Central, invoices, licences). Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched.
-Database change: every subscription's plan becomes `standard`. The check still accepts the old plan names, so the old binary still starts if you roll back.
+Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched. No database change beyond what 331faee already does (if you skipped 331faee: every subscription's plan becomes `standard`; the old binary still starts if you roll back).
 
-Before this, publish the ENFORIX 0.1.5 Windows installer in Central → Releases & updates (and as the portal download). PCs on 0.1.4 or older read the new "standard" licence as the smallest old plan until they update.
+Publish the ENFORIX 0.1.6 Windows installer in Central → Releases & updates (and as the portal download) — 0.1.5 or newer is required for the Standard licence.
 
 Run as `gulab`:
 
 ```bash
 # 1. Download the new binary (paste your GitHub token when asked) and check it
-cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=claude/project-thread-ywxizy"; unset T
-echo "70f8e3dc5ca6472bc8c3b05c40948a9654db901ce2be70e9474baa85f36c2753  licence-manager" | sha256sum -c -
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=claude/project-thread-9f5ttr"; unset T
+echo "9c0b1dbb5db77561632cec2bec193722cc32d9cf39ac2caa87dade2b46b8e7f2  licence-manager" | sha256sum -c -
 # must print: licence-manager: OK
 
 # 2. Back up the database and keep the current binary
 sudo install -d -m 0700 /var/backups/enforix
-sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-standard-331faee.dump > /dev/null
+sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-4a33259.dump > /dev/null
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
 
 # 3. Install and restart only ENFORIX
@@ -26,10 +25,10 @@ sudo systemctl restart enforix-licence
 sleep 3; systemctl is-active enforix-licence
 sudo journalctl -u enforix-licence -n 5 --no-pager | grep -o '"version":"[^"]*"'
 curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
-sudo -u postgres psql enforix -Atc "SELECT plan, count(*) FROM subscriptions GROUP BY plan"
+curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
 ```
 
-Expected: `active`, `"version":"331faee"`, `Central 200`, and only `standard|<number>` in the last line. Then in Central open **Plans & pricing**: one Standard licence at ₹999.00 per PC per year. If you had saved prices for the old plans, they are ignored; press **Save price** once to store the Standard price.
+Expected: `active`, `"version":"4a33259"`, `Central 200`, `Portal 200`. Then sign in to the portal with a Gmail account and open **Download & free trial**: the red "personal e-mail address" box is gone and **Download ENFORIX with free trial** is offered.
 
 ## Roll back (only if something is wrong)
 
