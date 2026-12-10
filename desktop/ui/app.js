@@ -178,7 +178,16 @@ const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="n
 
 // ---------------------------------------------------------------- helpers
 async function loadCurrent() { try { S.current = await api('policy.current'); } catch { S.current = null; } return S.current; }
-async function loadVerify() { try { S.verify = await api('verify.run'); } catch { S.verify = null; } return S.verify; }
+// Verification reads every setting back and can be slow while Windows is busy (for example during a
+// security assessment). Pages never wait more than 6 seconds for it: they show the last result and say so.
+let verifyRun = null;
+async function loadVerify() {
+  if (!verifyRun) verifyRun = api('verify.run').then((v) => { S.verify = v; S.verifySlow = false; return v; }).catch(() => S.verify).finally(() => { verifyRun = null; });
+  S.verifySlow = false;
+  const r = await Promise.race([verifyRun, new Promise((ok) => setTimeout(() => ok('slow'), 6000))]);
+  if (r === 'slow') S.verifySlow = true;
+  return S.verify;
+}
 const results = () => ((S.verify && S.verify.controls) || []);
 const rulesFor = (cat) => ((S.current && S.current.policy.rules) || []).filter((r) => r.category === cat);
 const statusTag = (c) => c.Status === 'implemented_unverified' ? '<span class="tag impl">Implemented · not yet verified on Windows</span>'
@@ -218,8 +227,9 @@ const CONTROL_HELP = {
   app_installers: 'Installing new software. Block stops setup files (MSI) unless IT installs them; named setup programs can be added as application rules.',
   scripts: 'Old Windows script files (.vbs, .js) often used by viruses in e-mail attachments. PowerShell is not affected.',
   remote_access_apps: 'Remote-control programs such as AnyDesk and TeamViewer, which fraudsters use to take over a PC. Approved tools can be allowed.',
-  web_domain: 'Individual websites in Google Chrome and Microsoft Edge. Other browsers are not covered.',
+  web_domain: 'Websites you list yourself, in Google Chrome and Microsoft Edge (other browsers are not covered). Either block chosen websites, or allow only chosen websites and block the rest.',
   web_category: 'Groups of websites such as social media or gaming in Chrome and Edge.',
+  browser_upload: 'Choosing files from this PC to upload to websites, in Chrome and Edge. Block turns off the "choose file" window on ALL websites (Chrome and Edge on Windows cannot do it for one website only). Dragging a file onto a web page still works, and downloads go straight to the Downloads folder.',
   encrypted_dns: 'A browser setting ("secure DNS") that can be used to get round website blocking. Block keeps website rules working.',
   media_streaming: 'Entertainment sites such as Netflix and Hotstar in Chrome and Edge. Business video (Meet, Teams, YouTube for training if approved) is not affected.',
   screen_share: 'Sharing the screen from Chrome or Edge in web meetings.',
@@ -244,6 +254,8 @@ function categoryTable(module, locked) {
     // Not enforced in this build: no choice to make (tester 2026-12-10: "what does Audit only mean here?").
     const sel = c.Status === 'planned' ? `<b>Not available yet</b><small class="ah">ENFORIX cannot control this in this version, so there is nothing to choose. It is listed so you know it is planned.</small>`
       : c.Actions.length === 1 && c.Actions[0] === 'audit' ? `<b>Check only</b><small class="ah">ENFORIX checks this setting and shows the result in reports. It never changes it and never blocks anything.</small>`
+      : c.ID === 'web_domain' ? `<b>${act === 'block' ? 'Only allowed websites' : 'Block chosen websites'}</b><small class="ah">Change it under Website mode below.</small>`
+      : c.ID === 'web_category' ? `<b>Per category</b><small class="ah">Choose each category in the list below.</small>`
       : locked ? `<span class="tag plan">${FEAT_PLAN.app_control} plan</span>` : isAdmin() ? actionSelect(`data-cat="${c.ID}"`, c.Actions, act) : `<b>${actionLabel[act]}</b>${actionNote(act)}`;
     return `<tr><td><b>${esc(c.Title)}</b><small>${esc(CONTROL_HELP[c.ID] || '')}</small><details><summary class="muted"><small>Details</small></summary><small>How it works: ${esc(c.Mechanism)}</small>${c.Limitation ? `<small>Limits: ${esc(c.Limitation)}</small>` : ''}</details></td>
       <td>${sel}</td><td>${esc(methodName[c.Method])}<br>${statusTag(c)}</td>
@@ -339,6 +351,7 @@ function modulePage(module, title, sub, extra = async () => '') {
     return head(title, sub, isAdmin() ? '' : '<span class="lock">Read-only — run as administrator to change</span>') + `<div class="wrap">
       ${!S.current ? '<div class="note w">No policy is applied yet. Changes here start a new custom policy in enforcement mode — consider applying a template in audit mode first (Security Policies).</div>' : ''}
       ${module === 'application' && !hasFeat('app_control') ? planLock('app_control', 'Application Control blocks programs such as remote-access tools and unapproved installers.') : ''}
+      ${S.verifySlow ? '<div class="note">Windows is busy (for example a security assessment is running), so the read-back check is still going. The Last verification column shows the previous result; open the page again in a minute for the new one.</div>' : ''}
       <div class="card">${categoryTable(module, module === 'application' && !hasFeat('app_control'))}</div>${await extra()}</div>`;
   };
 }
@@ -359,18 +372,106 @@ PAGES.device = modulePage('device', 'Device Control', 'USB storage, phones, Blue
 });
 PAGES.application = modulePage('application', 'Application Control', 'Allow-listing and block-listing by publisher, hash and path', async () =>
   `<div class="note w">Application rules use Windows App Control for Business. In Audit mode ENFORIX only records what would be blocked; in Enforce mode application block rules are deployed as an App Control policy. Installer (MSI) and script blocking use Windows policies. Checked on a Windows Server test machine; not yet checked on Windows 10/11 client PCs. Unmanaged browsers are detected by the System Security assessment.</div>`);
-PAGES.web = modulePage('web', 'Web & Internet Control', 'Category and domain rules for Google Chrome and Microsoft Edge', async () => {
-  const cats = Object.keys((S.current && S.current.policy.web_categories) || {});
+// Plain words for each website category (tester 2026-12-10: "nothing shows which websites are blocked").
+const WEBCAT_HELP = {
+  social_media: 'Facebook, Instagram, X (Twitter), Snapchat, ShareChat and similar.',
+  streaming: 'Video and music for entertainment: YouTube, Netflix, Hotstar, Spotify and similar.',
+  online_gaming: 'Online games and game stores.',
+  gambling: 'Betting, casino and poker sites.',
+  personal_webmail: 'Personal e-mail websites (Yahoo, Outlook.com, Rediffmail, Proton). Company Gmail/Outlook are not in this list.',
+  cloud_storage: 'Personal cloud drives such as Dropbox, MEGA, Box, TeraBox, used to take files out.',
+  file_sharing: 'Sites that send large files to anyone, such as WeTransfer.',
+  web_messaging: 'WhatsApp Web, Telegram Web, Discord and Messenger in the browser.',
+  generative_ai: 'AI chat sites such as ChatGPT, Gemini, Claude, Copilot and DeepSeek, where staff could paste company data.',
+  proxy_anonymiser: 'Proxy and anonymiser sites used to get round website blocking.',
+  software_download: 'Free-software download sites, a common source of unwanted programs.',
+};
+const WEB_CATS = ['web_domain', 'media_streaming', 'personal_cloud'];
+// Ready-made lists of common websites (India). Pick some or all, then add them to Allowed or Blocked.
+const COMMON_SITES = {
+  'Sign-in and essentials (needed by many sites in "Only allowed" mode)': ['accounts.google.com', 'google.com', 'gstatic.com', 'googleapis.com', 'login.microsoftonline.com', 'login.live.com', 'microsoft.com', 'office.net', 'msauth.net', 'msftauth.net', 'recaptcha.net', 'cloudflare.com'],
+  'E-mail and office': ['mail.google.com', 'workspace.google.com', 'docs.google.com', 'drive.google.com', 'outlook.office.com', 'office.com', 'microsoft365.com', 'sharepoint.com', 'onedrive.live.com', 'zoho.com', 'zoho.in'],
+  'Meetings': ['meet.google.com', 'teams.microsoft.com', 'teams.live.com', 'zoom.us', 'webex.com', 'gotomeeting.com'],
+  'Banks': ['onlinesbi.sbi', 'sbi.co.in', 'hdfcbank.com', 'icicibank.com', 'axisbank.com', 'kotak.com', 'pnbindia.in', 'bankofbaroda.in', 'canarabank.com', 'unionbankofindia.co.in', 'idfcfirstbank.com', 'indusind.com', 'yesbank.in', 'federalbank.co.in', 'idbibank.in', 'bankofindia.co.in', 'aubank.in'],
+  'Payments': ['razorpay.com', 'paytm.com', 'phonepe.com', 'billdesk.com', 'payu.in', 'ccavenue.com', 'cashfree.com', 'npci.org.in'],
+  'Government and tax': ['incometax.gov.in', 'gst.gov.in', 'einvoice1.gst.gov.in', 'ewaybillgst.gov.in', 'epfindia.gov.in', 'unifiedportal-mem.epfindia.gov.in', 'esic.gov.in', 'uidai.gov.in', 'mca.gov.in', 'digilocker.gov.in', 'rbi.org.in', 'sebi.gov.in', 'tin-nsdl.com', 'protean-tinpan.com', 'india.gov.in', 'parivahan.gov.in', 'gem.gov.in'],
+  'Credit bureaus and finance': ['cibil.com', 'experian.in', 'equifax.co.in', 'crifhighmark.com', 'nseindia.com', 'bseindia.com', 'mfuonline.com', 'camsonline.com', 'kfintech.com'],
+  'Business software': ['tallysolutions.com', 'zoho.com', 'salesforce.com', 'freshworks.com', 'atlassian.net', 'slack.com', 'github.com'],
+  'Shopping': ['amazon.in', 'flipkart.com', 'myntra.com', 'meesho.com', 'ajio.com', 'nykaa.com', 'snapdeal.com', 'tatacliq.com', 'jiomart.com'],
+  'News': ['timesofindia.indiatimes.com', 'ndtv.com', 'indianexpress.com', 'hindustantimes.com', 'thehindu.com', 'news18.com', 'moneycontrol.com', 'economictimes.indiatimes.com', 'livemint.com'],
+  'Social media': ['facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'linkedin.com', 'snapchat.com', 'sharechat.com', 'pinterest.com', 'reddit.com', 'quora.com', 'threads.net'],
+  'Video and music': ['youtube.com', 'netflix.com', 'primevideo.com', 'hotstar.com', 'jiocinema.com', 'sonyliv.com', 'zee5.com', 'mxplayer.in', 'spotify.com', 'gaana.com', 'jiosaavn.com', 'twitch.tv'],
+  'Chat and messaging': ['web.whatsapp.com', 'web.telegram.org', 'discord.com', 'messenger.com', 'signal.org'],
+  'AI tools': ['chatgpt.com', 'chat.openai.com', 'openai.com', 'gemini.google.com', 'aistudio.google.com', 'notebooklm.google.com', 'claude.ai', 'copilot.microsoft.com', 'perplexity.ai', 'deepseek.com', 'chat.deepseek.com', 'grok.com', 'meta.ai', 'chat.mistral.ai', 'poe.com', 'character.ai', 'you.com', 'huggingface.co', 'phind.com', 'quillbot.com'],
+  'Games and betting': ['roblox.com', 'epicgames.com', 'steampowered.com', 'poki.com', 'crazygames.com', 'dream11.com', 'mpl.live', 'bet365.com', '1xbet.com', 'stake.com'],
+  'Job sites': ['naukri.com', 'indeed.com', 'foundit.in', 'shine.com', 'apna.co', 'timesjobs.com'],
+  'File sharing and personal cloud': ['dropbox.com', 'mega.nz', 'wetransfer.com', 'terabox.com', 'mediafire.com', 'box.com', 'gofile.io', 'pcloud.com'],
+};
+// Adds many websites in one policy change; ones already listed (allowed or blocked) are skipped.
+function addSites(p, domains, act) {
+  p.rules = p.rules || []; const have = new Set(p.rules.filter((r) => WEB_CATS.includes(r.category) && r.target.domain).map((r) => r.target.domain.toLowerCase()));
+  let n = 0; for (const d of domains) if (!have.has(d)) { have.add(d); p.rules.push({ id: nextId(p, 'web_domain'), category: 'web_domain', title: `${act === 'allow' ? 'Allowed' : 'Blocked'} website: ${d}`, target: { domain: d }, action: act, priority: 100, audit: true }); n++; }
+  if (!n) throw new Error('All of these websites are already in the Allowed or Blocked list.');
+}
+// Reads a .txt or .csv list: one website per line (first column); # comments and a "domain" header are ignored.
+function parseSiteList(text) {
+  const ok = [], bad = [], seen = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const raw = line.split(/[,;\t]/)[0].replace(/^["']|["']$/g, '').trim();
+    if (!raw || raw.startsWith('#') || /^(domain|website|site|url)s?$/i.test(raw)) continue;
+    const d = normDomain(raw);
+    if (!validDomain(d)) bad.push(raw); else if (!seen.has(d)) { seen.add(d); ok.push(d); }
+  }
+  return { ok, bad };
+}
+const SITE_SAMPLE = '# ENFORIX website list: one website per line (first column). Lines starting with # are ignored.\r\n# Then choose Upload list on Web & Internet Control and pick Allowed or Blocked.\r\ndomain,note\r\nyourbank.com,bank portal\r\nincometax.gov.in,income tax\r\nhttps://www.gst.gov.in/,full addresses are fine: ENFORIX keeps only gst.gov.in\r\nexample.com\r\n';
+PAGES.web = modulePage('web', 'Web & Internet Control', 'Which websites open in Google Chrome and Microsoft Edge on this PC', async () => {
+  const pol = (S.current && S.current.policy) || {};
   const catRules = rulesFor('web_category');
   const tmpl = await api('templates.get', { id: 'banking-recovery-agency' });
+  const lists = { ...(tmpl.policy.web_categories || {}), ...(pol.web_categories || {}) };
   const all = Object.keys(tmpl.policy.web_categories || {});
   const actOf = (c) => { const r = catRules.find((x) => x.target.web_category === c); return r ? r.action : 'allow'; };
-  return `<div class="card" style="margin-top:16px"><h3>Website categories</h3><table><tr><th>Category</th><th>Example sites</th><th>Setting</th></tr>
-    ${all.map((c) => `<tr><td><b>${esc(c.replace(/_/g, ' '))}</b></td><td><small>${esc((tmpl.policy.web_categories[c] || []).slice(0, 6).join(', '))}…</small></td>
+  const onlyAllowed = categoryAction('web_domain') === 'block';
+  const site = (pol.rules || []).filter((r) => WEB_CATS.includes(r.category) && !r.target.any && r.target.domain);
+  const now = Date.now();
+  const exc = (pol.exceptions || []).filter((e) => e.target && e.target.domain && e.action === 'allow' && (!e.expires_at || new Date(e.expires_at) > now));
+  const allowed = site.filter((r) => r.action === 'allow');
+  const blocked = site.filter((r) => r.action === 'block');
+  const blockedCats = all.filter((c) => actOf(c) === 'block');
+  const auditCats = all.filter((c) => actOf(c) === 'audit');
+  const audit = pol.mode === 'audit';
+  const rm = (r) => isAdmin() ? `<button class="d" data-delrule="${esc(r.id)}">Remove</button>` : '';
+  const siteRows = (rs, empty) => rs.length ? `<table>${rs.map((r) => `<tr><td class="mono"><b>${esc(r.target.domain)}</b></td><td><small>${r.target.exact_domain ? 'this exact address only' : 'and all its sub-sites (www., mail. …)'}</small></td><td style="text-align:right">${rm(r)}</td></tr>`).join('')}</table>` : `<div class="empty">${empty}</div>`;
+  const addRow = (act, ph) => isAdmin() ? `<div class="row" style="margin-top:10px"><input id="add-${act}" placeholder="${ph}" style="flex:1"><button class="p" data-addsite="${act}">Add</button></div>` : '';
+  const modeBtn = (on, val, title, text) => `<div class="card" style="box-shadow:none;border:2px solid ${on ? 'var(--teal)' : 'var(--line)'}"><h4 style="margin-top:0">${on ? '● ' : '○ '}${title}${on ? ' <span class="tag impl">current</span>' : ''}</h4><p class="muted" style="margin:0 0 8px">${text}</p>${isAdmin() && !on ? `<button data-webmode="${val}">Switch to this</button>` : ''}</div>`;
+  return `${audit ? '<div class="note w" style="margin-top:16px"><b>The policy is in Audit mode:</b> nothing below is blocked yet. Visits are only reported. Choose Enforce under Security Policies to start blocking.</div>' : ''}
+  <div class="card" style="margin-top:16px"><h3>Website mode</h3><div class="grid g2" style="gap:14px">
+    ${modeBtn(!onlyAllowed, 'blocklist', 'Block chosen websites', 'Every website opens except the blocked websites and blocked categories below. Best for most offices.')}
+    ${modeBtn(onlyAllowed, 'allowlist', 'Only allowed websites', 'Only the websites in the Allowed list open. Every other website is blocked. For counters, kiosks and high-security desks.')}</div>
+    ${onlyAllowed ? '<div class="note">Many sites also load parts from other addresses (Google sign-in, payment pages, maps, file downloads). If an allowed site does not work fully, add those addresses too. Use "Test a website" below.</div>' : ''}</div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Allowed websites (${allowed.length + exc.length})</h3><p class="muted">${onlyAllowed ? 'Only these open. Everything else is blocked.' : 'Always open, even if a blocked category lists them.'} To stop file uploads, use "File uploads from Chrome and Edge" at the top: it applies to all websites, because the browsers cannot block uploads for one website only.</p>
+      ${siteRows(allowed, onlyAllowed ? 'No website is allowed yet: in this mode every website is blocked. Add your business websites.' : 'None. Add a website that must always open, for example your bank portal.')}
+      ${exc.length ? `<p class="muted" style="margin-top:8px">Also allowed by approved exceptions: ${exc.map((e) => `<span class="mono">${esc(e.target.domain)}</span>${e.expires_at ? ` (until ${IST(e.expires_at)})` : ''}`).join(', ')}</p>` : ''}
+      ${addRow('allow', 'Website to allow, e.g. yourbank.com')}</div>
+    <div class="card"><h3>Blocked websites</h3>${onlyAllowed ? '<p><b>Every website that is not in the Allowed list.</b></p>' : `<p class="muted">These websites do not open in Chrome or Edge.</p>
+      ${siteRows(blocked, 'No single website is blocked.')}
+      ${blockedCats.length ? `<p style="margin-top:8px"><b>Plus every website in these blocked categories:</b></p><ul class="clean">${blockedCats.map((c) => `<li><b>${esc(c.replace(/_/g, ' '))}</b> (${(lists[c] || []).length} sites)<details><summary class="muted"><small>Show the websites</small></summary><small class="mono">${esc((lists[c] || []).join(', '))}</small></details></li>`).join('')}</ul>` : '<p class="muted">No category is blocked.</p>'}
+      ${auditCats.length ? `<p class="muted">Reported but not blocked: ${esc(auditCats.map((c) => c.replace(/_/g, ' ')).join(', '))}.</p>` : ''}
+      ${addRow('block', 'Website to block, e.g. example.com')}`}</div></div>
+  <div class="card" style="margin-top:16px"><h3>Test a website</h3><div class="row"><input id="testsite" placeholder="e.g. youtube.com" style="flex:1"><button id="testgo">Check</button></div><div id="testres" style="margin-top:8px"></div></div>
+  ${isAdmin() ? `<div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Add common websites</h3><p class="muted">Ready-made lists of well-known websites. Tick the ones you want, then add them to Allowed or Blocked.</p>
+      <select id="cgroup" style="width:100%">${Object.keys(COMMON_SITES).map((g) => `<option>${esc(g)}</option>`).join('')}</select>
+      <div id="csites" style="margin-top:8px;max-height:220px;overflow:auto"></div>
+      <div class="row" style="margin-top:10px"><button data-cpick="allow" class="p">Add ticked to Allowed</button><button data-cpick="block">Add ticked to Blocked</button></div></div>
+    <div class="card"><h3>Upload a website list</h3><p class="muted">A .txt or .csv file with one website per line (first column). You see the list before anything changes.</p>
+      <input type="file" id="sitefile" accept=".txt,.csv"><div class="row" style="margin-top:10px"><button class="p" id="siteup">Preview list</button><button id="sitesample">Download sample file</button></div></div></div>` : ''}
+  <div class="card" style="margin-top:16px"><h3>Website categories</h3>${onlyAllowed ? '<div class="note">In "Only allowed websites" mode categories do not matter: everything not allowed is already blocked.</div>' : ''}<table><tr><th>Category</th><th>What it covers</th><th>Setting</th></tr>
+    ${all.map((c) => `<tr><td><b>${esc(c.replace(/_/g, ' '))}</b></td><td><small>${esc(WEBCAT_HELP[c] || '')}</small><details><summary class="muted"><small>${(lists[c] || []).length} websites</small></summary><small class="mono">${esc((lists[c] || []).join(', '))}</small></details></td>
     <td>${isAdmin() ? actionSelect(`data-webcat="${c}"`, ['allow', 'block', 'audit'], actOf(c)) : actionLabel[actOf(c)] + actionNote(actOf(c))}</td></tr>`).join('')}</table>
-    <div class="note">Business services such as Google Meet, Google Workspace, Microsoft Teams, Zoom, Webex, SmartDCM and banking portals are not in any category list. Shared Google/Microsoft/CDN domains are never blocked.</div></div>
-    ${await itemList(['web_domain', 'media_streaming', 'personal_cloud'], 'Specific websites')}
-    ${isAdmin() ? `<div class="card" style="margin-top:16px"><h3>Add a website rule</h3><div class="row"><input id="dom" placeholder="example.com" style="flex:1"><select id="domact"><option value="block">Block</option><option value="allow">Allow (approved business site)</option></select><button class="p" id="adddom">Add</button></div></div>` : ''}`;
+    <div class="note">Business services such as Google Meet, Google Workspace, Microsoft Teams, Zoom, Webex, SmartDCM and banking portals are not in any category list. Shared Google/Microsoft/CDN domains are never blocked. Rules apply to Google Chrome and Microsoft Edge; other browsers must be blocked under Application Control.</div></div>`;
 });
 PAGES.media = modulePage('media', 'Media Control', 'Business communication allowed, entertainment streaming restricted', async () => {
   const svc = [['Google Meet', 'meet.google.com'], ['Google Workspace', 'mail.google.com'], ['Microsoft Teams', 'teams.microsoft.com'], ['Zoom', 'zoom.us'], ['Cisco Webex', 'webex.com'], ['YouTube', 'youtube.com'], ['Netflix', 'netflix.com'], ['Instagram', 'instagram.com']];
@@ -387,6 +488,7 @@ PAGES.network = modulePage('network', 'Network Security', 'Firewall assessment, 
   return `<div class="note">ENFORIX assesses Windows Firewall but does not change firewall rules, VPN or domain network policies. See System Security for the firewall, Remote Desktop and DNS-related checks. USB tethering is controlled under Device Control.</div>`;
 });
 PAGES.system = async () => {
+  if (!S.lastPosture) { try { S.lastPosture = await api('posture.last'); } catch { } } // last saved assessment, after a restart too
   const last = S.lastPosture;
   return head('System Security', 'Windows security posture: detection and recommendations only', isAuditor() ? '<button class="p" id="runposture">Run assessment</button>' : '') + `<div class="wrap">
     ${last ? `<div class="card"><h3>Assessment ${IST(last.facts.collected_at)}</h3>${postureRows(last.results)}${statusLegend()}</div>`
@@ -536,6 +638,33 @@ function bind(page) {
   document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason })); } catch (e) { toast(e.message, true); } });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
   on('reverify', () => route());
+  document.querySelectorAll('[data-addsite]').forEach((b) => b.onclick = () => { const act = b.dataset.addsite; const d = normDomain($('#add-' + act).value); if (!validDomain(d)) { toast('Enter a website like example.com', true); return; }
+    return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, act, `${act === 'allow' ? 'Allowed' : 'Blocked'} website: ${d}`), `${act === 'allow' ? 'allow' : 'block'} ${d}`); });
+  document.querySelectorAll('[data-webmode]').forEach((b) => b.onclick = () => {
+    const only = b.dataset.webmode === 'allowlist';
+    if (only && !rulesFor('web_domain').some((r) => !r.target.any && r.action === 'allow') && !confirm('No website is in the Allowed list yet, so every website will be blocked in Chrome and Edge. Continue?')) return;
+    return applyPolicyEdit((p) => setCategory(p, 'web_domain', only ? 'block' : 'allow'), only ? 'Only allowed websites' : 'Block chosen websites');
+  });
+  const cg = $('#cgroup'); if (cg) { const fill = () => { $('#csites').innerHTML = `<label style="font-weight:600"><input type="checkbox" id="callsites" checked> All</label>` + COMMON_SITES[cg.value].map((d) => `<label style="display:block;font-weight:400"><input type="checkbox" class="csite" value="${esc(d)}" checked> <span class="mono">${esc(d)}</span></label>`).join('');
+      $('#callsites').onchange = (e) => document.querySelectorAll('.csite').forEach((c) => { c.checked = e.target.checked; }); }; cg.onchange = fill; fill(); }
+  document.querySelectorAll('[data-cpick]').forEach((b) => b.onclick = () => { const ds = [...document.querySelectorAll('.csite:checked')].map((c) => c.value); if (!ds.length) { toast('Tick at least one website', true); return; }
+    return applyPolicyEdit((p) => addSites(p, ds, b.dataset.cpick), `${b.dataset.cpick === 'allow' ? 'allow' : 'block'} ${ds.length} websites (${cg.value})`); });
+  on('sitesample', async () => { const p = await saveFiles([['ENFORIX-website-list-sample.csv', btoa(SITE_SAMPLE)]]); toast('Saved ' + p[0]); });
+  on('siteup', async () => {
+    const f = $('#sitefile').files[0]; if (!f) throw new Error('Choose a .txt or .csv file first');
+    if (f.size > 1024 * 1024) throw new Error('The file is larger than 1 MB. Split it into smaller lists.');
+    const { ok, bad } = parseSiteList(await f.text()); if (!ok.length) throw new Error('No websites found in the file. Put one website per line, like example.com.');
+    const m = modal(`<h3>Website list: ${esc(f.name)}</h3><p><b>${ok.length}</b> websites found${bad.length ? `, <b>${bad.length}</b> lines skipped because they are not website addresses` : ''}.</p>
+      <div style="max-height:240px;overflow:auto" class="mono"><small>${ok.map(esc).join('<br>')}</small></div>
+      ${bad.length ? `<details><summary class="muted">Skipped lines</summary><small class="mono">${bad.slice(0, 200).map(esc).join('<br>')}</small></details>` : ''}
+      <div class="row" style="margin-top:12px"><button class="p" id="upallow">Add to Allowed</button><button id="upblock">Add to Blocked</button><button data-close>Cancel</button></div>
+      <p class="muted">Websites already in a list are skipped. Next you see the usual impact preview before anything is applied.</p>`);
+    m.querySelector('#upallow').onclick = () => { m.remove(); applyPolicyEdit((p) => addSites(p, ok, 'allow'), `allow ${ok.length} websites from ${f.name}`); };
+    m.querySelector('#upblock').onclick = () => { m.remove(); applyPolicyEdit((p) => addSites(p, ok, 'block'), `block ${ok.length} websites from ${f.name}`); };
+  });
+  on('testgo', async () => { const d = normDomain($('#testsite').value); if (!validDomain(d)) throw new Error('Enter a website like example.com');
+    const r = await api('policy.evaluate', { category: 'web_domain', item: { domain: d } });
+    $('#testres').innerHTML = `<span class="mono">${esc(d)}</span>: ${r.action === 'allow' ? '<span class="b PASS">OPENS</span>' : r.action === 'block' ? '<span class="b FAIL">BLOCKED</span>' : badge(String(r.action).toUpperCase())} <small>${esc(r.reason || '')}</small>`; });
   on('adddom', () => { const d = normDomain($('#dom').value); if (!validDomain(d)) throw new Error('Enter a domain like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
   on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
   on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });

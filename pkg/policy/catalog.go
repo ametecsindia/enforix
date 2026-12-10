@@ -110,6 +110,8 @@ var Catalog = []Category{
 		Limitation: "Covers managed Chrome and Edge only. Firefox, portable and other browsers must be restricted through application control (planned)."},
 	{ID: "web_category", Module: ModWeb, Title: "Website categories", Actions: allActs, Method: BrowserPolicy, Mechanism: "Category expanded to curated domain lists, then URLBlocklist", Status: Implemented, TargetFields: []string{"web_category"},
 		Limitation: "Categories are curated domain lists shipped with templates, not a live categorisation service."},
+	{ID: "browser_upload", Module: ModWeb, Title: "File uploads from Chrome and Edge (all websites)", Actions: []Action{Allow, Block}, Method: BrowserPolicy, Mechanism: "Chrome/Edge AllowFileSelectionDialogs=0 (the \"choose file\" window never opens)", Status: Implemented,
+		Limitation: "Applies to every website: Chrome and Edge on Windows have no per-website upload policy (per-site upload control needs Chrome Enterprise Premium or Microsoft Purview DLP). Dragging a file onto a web page is not stopped. Downloads are saved straight to the Downloads folder because the Save As window is also turned off."},
 	{ID: "encrypted_dns", Module: ModWeb, Title: "Browser DNS-over-HTTPS bypass", Actions: allActs, Method: BrowserPolicy, Mechanism: "Chrome/Edge DnsOverHttpsMode=off", Status: Implemented},
 
 	// ---- Media (service profiles)

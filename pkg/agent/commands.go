@@ -367,6 +367,15 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		}
 		return map[string]any{"results": posture.Assess(f, a.now()), "facts": f}, nil
 	})
+	// The last saved assessment, so System Security is not blank after the app or PC restarts.
+	d.Register("posture.last", A, func(ipc.Caller, json.RawMessage) (any, error) {
+		v, _ := a.Store.Get("posture.facts")
+		var f posture.Facts
+		if v == "" || json.Unmarshal([]byte(v), &f) != nil {
+			return nil, nil
+		}
+		return map[string]any{"results": posture.Assess(&f, a.now()), "facts": &f}, nil
+	})
 	d.Register("inventory.get", A, func(ipc.Caller, json.RawMessage) (any, error) {
 		v, _ := a.Store.Get("posture.facts")
 		if v == "" {

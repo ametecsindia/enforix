@@ -105,13 +105,13 @@ type BrowserPolicy struct{}
 
 func (BrowserPolicy) Name() string { return "browser-policy" }
 func (BrowserPolicy) Categories() []string {
-	return []string{"web_domain", "web_category", "media_streaming", "personal_cloud", "encrypted_dns"}
+	return []string{"web_domain", "web_category", "media_streaming", "personal_cloud", "encrypted_dns", "browser_upload"}
 }
 
 func (BrowserPolicy) Scopes() []Scope {
 	var s []Scope
 	for _, r := range browserRoots {
-		s = append(s, Scope{r + `\URLBlocklist`, "*", nil}, Scope{r + `\URLAllowlist`, "*", nil}, Scope{r, "DnsOverHttpsMode", nil})
+		s = append(s, Scope{r + `\URLBlocklist`, "*", nil}, Scope{r + `\URLAllowlist`, "*", nil}, Scope{r, "DnsOverHttpsMode", nil}, Scope{r, "AllowFileSelectionDialogs", nil})
 	}
 	return s
 }
@@ -139,7 +139,7 @@ func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired
 		}
 	}
 	var notes []string
-	dohOff := false
+	dohOff, noUpload := false, false
 	for _, cat := range a.Categories() {
 		st := states[cat]
 		if st == nil {
@@ -147,6 +147,10 @@ func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired
 		}
 		if cat == "encrypted_dns" {
 			dohOff = st.Action == policy.Block
+			continue
+		}
+		if cat == "browser_upload" {
+			noUpload = st.Action == policy.Block
 			continue
 		}
 		if st.Action == policy.Block {
@@ -172,6 +176,9 @@ func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired
 		}
 		if dohOff {
 			d.set(r, "DnsOverHttpsMode", winreg.SZ("off"))
+		}
+		if noUpload {
+			d.set(r, "AllowFileSelectionDialogs", winreg.DWORD(0))
 		}
 	}
 	return d, notes
