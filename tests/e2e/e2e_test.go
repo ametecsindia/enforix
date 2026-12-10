@@ -184,7 +184,21 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("unknown report kind accepted")
 	}
 
-	// policy export from pc1, import on pc2 (same org) and pc3 (other org)
+	// policy export from pc1, import on pc2 (same org) and pc3 (other org).
+	// Policy import/export is an Enterprise plan feature: refused on the
+	// Business licence, then the PCs get an Enterprise licence (an upgrade).
+	if r := call(t, pc1, admin, "policy.export", nil); r.OK || !strings.Contains(r.Error, "Enterprise plan") {
+		t.Fatalf("export on Business plan: %+v", r)
+	}
+	for _, pc := range []*agent.Agent{pc1, pc2, pc3} {
+		l := *pc.LicenceStatus().Licence
+		l.Plan, l.IssuedAt = "enterprise", l.IssuedAt.Add(time.Minute)
+		env, err := sign.SignJSON(sign.TypeLicence, l, priv, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		must(t, call(t, pc, admin, "licence.import", env))
+	}
 	var pkg []byte
 	json.Unmarshal(must(t, call(t, pc1, admin, "policy.export", nil)), &pkg)
 	json.Unmarshal(must(t, call(t, pc2, admin, "policy.apply", map[string]any{"package": pkg})), &res)
