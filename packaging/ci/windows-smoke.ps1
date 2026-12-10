@@ -187,6 +187,35 @@ Check 'Speed: status, templates and verification answer quickly (what every app 
 }
 Check 'Re-apply Banking template for the next checks' { $r = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; $r.status }
 
+# ------------------------------------------------- office network reports (0.1.8)
+$lanRule = 'ENFORIX office network reports'
+$otherPC = 'ENFX-CI00-0000-0000-0001'   # a collecting PC that is not this one
+function LanListening { [bool](Get-NetTCPConnection -LocalPort 47820 -State Listen -ErrorAction SilentlyContinue) }
+Check 'Office network sharing off by default: no port, no firewall rule' {
+  if (LanListening) { throw 'port 47820 open' }; if (Get-NetFirewallRule -DisplayName $lanRule -ErrorAction SilentlyContinue) { throw 'firewall rule exists' }; 'closed'
+}
+Check 'Sharing on: port 47820 open, firewall rule for the service on Domain/Private only' {
+  Ctl @('lan', 'share', $otherPC) $creds | Out-Null
+  $deadline = (Get-Date).AddSeconds(20); while (-not (LanListening)) { if ((Get-Date) -gt $deadline) { throw "not listening: $(Ctl @('lan','status'))" }; Start-Sleep 1 }
+  $r = Get-NetFirewallRule -DisplayName $lanRule -ErrorAction Stop
+  $prof = [string]$r.Profile; if ($prof -match 'Public' -or $prof -match 'Any') { throw "profile $prof" }
+  $app = ($r | Get-NetFirewallApplicationFilter).Program; if ($app -notmatch 'enforix-service.exe') { throw "program $app" }
+  $port = ($r | Get-NetFirewallPortFilter).LocalPort; if ($port -ne '47820') { throw "port $port" }
+  "rule: $prof, $app, TCP $port"
+}
+Check 'Collect over TLS: combined report built, PC that shares with another collector refuses' {
+  $o = Ctl @('lan', 'collect', '-out', $Out, '127.0.0.1') $creds
+  if ($o -notmatch 'shares its reports only with ' + [regex]::Escape($otherPC)) { throw "unexpected: $o" }
+  $pdf = Get-ChildItem $Out -Filter 'ENFORIX-office-report-*.pdf' | Select-Object -First 1; if (-not $pdf -or $pdf.Length -lt 2000) { throw 'no combined PDF' }
+  "$($pdf.Name) $([math]::Round($pdf.Length/1KB)) KB; this PC included, 127.0.0.1 refused (wrong collector)"
+}
+Check 'Sharing off: port closed and firewall rule removed' {
+  Ctl @('lan', 'stop') $creds | Out-Null
+  $deadline = (Get-Date).AddSeconds(20); while (LanListening) { if ((Get-Date) -gt $deadline) { throw 'still listening' }; Start-Sleep 1 }
+  if (Get-NetFirewallRule -DisplayName $lanRule -ErrorAction SilentlyContinue) { throw 'rule still there' }; 'closed'
+}
+Check 'Sharing left on for the uninstall check' { Ctl @('lan', 'share', $otherPC) $creds | Out-Null; Start-Sleep 3; if (-not (Get-NetFirewallRule -DisplayName $lanRule -ErrorAction SilentlyContinue)) { throw 'no rule' }; 'on' }
+
 # ------------------------------------------------- temporary exception + restart
 Check 'Temporary exception expires across a service restart' {
   $r = Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'facebook.com', '-reason', 'CI expiry test', '-minutes', '1') $creds | ConvertFrom-Json
@@ -343,6 +372,7 @@ Check 'No leftovers' {
   if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { $left += 'service' }
   foreach ($p in 'C:\Program Files\ENFORIX', 'C:\ProgramData\ENFORIX', 'HKLM:\SOFTWARE\AMETECS\ENFORIX', "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ENFORIX.lnk") { if (Test-Path $p) { $left += $p } }
   if (Get-Process enforix-* -ErrorAction SilentlyContinue) { $left += 'running process' }
+  if (Get-NetFirewallRule -DisplayName 'ENFORIX office network reports' -ErrorAction SilentlyContinue) { $left += 'office network firewall rule' }
   $camAfter = (Get-ItemProperty $cam -ErrorAction SilentlyContinue).Value; if ($camAfter -ne $camBefore) { $left += "camera consent $camBefore -> $camAfter" }
   if (Test-Path "$env:SystemRoot\System32\CiTool.exe") { $lp = & "$env:SystemRoot\System32\CiTool.exe" -lp 2>&1 | Out-String; if ($lp -match 'ENFORIX') { $left += 'ENFORIX App Control policy still active' } }
   reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-after.reg" /y | Out-Null

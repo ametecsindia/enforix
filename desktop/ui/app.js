@@ -170,7 +170,7 @@ const isAuditor = () => S.role !== 'employee';
 const NAV = [
   ['Protection', [['overview', 'Overview', '◉'], ['device', 'Device Control', '⌁'], ['application', 'Application Control', '▣'], ['web', 'Web & Internet Control', '◎'], ['media', 'Media Control', '▶'], ['data', 'Data Protection', '⛨'], ['network', 'Network Security', '⇄'], ['system', 'System Security', '⚙']]],
   ['Policy', [['policies', 'Security Policies', '☰'], ['approved', 'Approved Exceptions', '✓'], ['temporary', 'Temporary Exceptions', '⏱'], ['importexport', 'Policy Import & Export', '⇅']]],
-  ['Evidence', [['events', 'Security Events', '⚑'], ['auditlog', 'Audit Logs', '≣'], ['reports', 'Audit Reports', '⎙'], ['hardware', 'Hardware Inventory', '▤'], ['software', 'Software Inventory', '▦']]],
+  ['Evidence', [['events', 'Security Events', '⚑'], ['auditlog', 'Audit Logs', '≣'], ['reports', 'Audit Reports', '⎙'], ['officenet', 'Office Network Reports', '⇶'], ['hardware', 'Hardware Inventory', '▤'], ['software', 'Software Inventory', '▦']]],
   ['ENFORIX', [['pcdetails', 'PC Details', '☺'], ['licence', 'Licence Management', '⚿'], ['updates', 'Software Updates', '⟳'], ['settings', 'Settings', '⚙'], ['help', 'Help & Support', '?'], ['about', 'About ENFORIX', 'ⓘ']]],
 ];
 const EMPLOYEE_PAGES = ['overview', 'help', 'about'];
@@ -638,6 +638,24 @@ PAGES.reports = async () => { let kinds = []; try { kinds = await api('report.ki
   <label>Report type</label><select id="repkind" style="min-width:360px">${kinds.map((k) => `<option value="${esc(k.ID)}" title="${esc(k.Purpose)}">${esc(k.Title)}</option>`).join('')}</select>
   ${isAuditor() ? '<div style="margin-top:12px"><button class="p" id="genreport">Generate report</button></div>' : ''}<div id="repout"></div></div>
   <div class="card"><h3>Report types</h3><table>${kinds.map((k) => `<tr><td><b>${esc(k.Title)}</b></td><td class="muted">${esc(k.Purpose)}</td></tr>`).join('')}</table></div></div>`; };
+// Office network reports (0.1.8): this PC collects signed assessments from ENFORIX PCs that chose to share with it.
+const LAN_STATE = { 'COMPLIANT': ['PASS', 'Working'], 'NEEDS ATTENTION': ['REVIEW', 'Check this'], 'STALE': ['NOT VERIFIED', 'Old report'], 'MISSING': ['NOT VERIFIED', 'Not collected'], 'INVALID': ['FAIL', 'Report not genuine'], 'UNLICENSED': ['FAIL', 'No valid licence'], 'OTHER ORGANISATION': ['FAIL', 'Other organisation'] };
+PAGES.officenet = async () => {
+  const g = await api('lan.get'); const st = g.settings || {}; const pcs = st.pcs || [];
+  const share = `<div class="card"><h3>Share this PC's reports</h3>
+    <p>Turn this on so the office's collecting PC can include this PC in its combined report. Only the PC whose Installation ID you type here can collect, and only if its ENFORIX licence belongs to your organisation. Reports go directly over the office network, encrypted. Nothing goes to the internet. Employee and asset details from PC Details are not shared.</p>
+    ${isAdmin() ? `<label>Installation ID of the collecting PC</label><input id="lancol" class="mono" placeholder="ENFX-XXXX-XXXX-XXXX-XXXX" value="${esc(st.collector || '')}" style="width:320px">
+    <div class="row" style="margin-top:10px">${st.share ? '<button class="d" id="lanoff">Stop sharing</button><button id="lanon">Save collecting PC</button>' : '<button class="p" id="lanon">Share with this PC</button>'}</div>` : `<p class="muted">Only the ENFORIX administrator can change this.</p>`}
+    <p style="margin-top:10px">${st.share ? (g.listening ? `<b>Sharing is on.</b> This PC answers only ${esc(st.collector)}. Windows Firewall allows TCP port ${g.port} for ENFORIX on office (domain/private) networks only.` : `<b>Sharing is on but not working:</b> ${esc(g.error || 'starting…')}`) : '<b>Sharing is off.</b> No network port is open.'}</p></div>`;
+  const collect = `<div class="card"><h3>Collect from office PCs</h3>
+    <p>Use this on the one PC that builds the combined report. On every other PC, the ENFORIX administrator opens this page, chooses <b>Share with this PC</b> and types this PC's Installation ID:</p>
+    <p style="font-size:18px"><b class="mono">${esc(g.installation_id)}</b></p>
+    ${isAdmin() ? `<label>PCs to collect from (PC name or IP address, one per line)</label><textarea id="lanpcs" rows="6" style="width:100%" placeholder="ACCOUNTS-PC1&#10;192.168.1.25">${esc(pcs.join('\n'))}</textarea>
+    <div class="row" style="margin-top:10px"><button id="lansave">Save list</button><button id="landisc">Find sharing PCs on this network</button><button class="p" id="lancollect">Collect and build combined report</button></div><div id="lanout"></div>`
+    : `<p class="muted">Sign in as the ENFORIX administrator to collect reports.</p>${S.admin.configured ? '<button class="p" id="signin2">Sign in as ENFORIX administrator</button>' : ''}`}</div>`;
+  const member = `<div class="card"><h3>Collect from office PCs</h3><p>This PC shares its reports with <b class="mono">${esc(st.collector)}</b>, so the combined report is built there. To make this PC the collecting PC instead, stop sharing first.</p><p class="muted">This PC's Installation ID: <span class="mono">${esc(g.installation_id)}</span></p></div>`;
+  return head('Office Network Reports', 'One combined report for all ENFORIX PCs in your office, collected over the office network') + `<div class="wrap"><div class="grid g2">${st.share ? member : collect}${share}</div></div>`;
+};
 async function inventoryPage(hw) {
   let f = null; try { f = await api('inventory.get'); } catch (e) { }
   if (!f) return head(hw ? 'Hardware Inventory' : 'Software Inventory', '') + '<div class="wrap"><div class="card empty">No inventory yet. Run an assessment in System Security.</div></div>';
@@ -838,6 +856,21 @@ function bind(page) {
     const src = j && j.policy && j.licence ? { package: await fileToB64(f) } : { policy: j };
     await previewAndApply({ ...src, keep_exceptions: true }, 'imported policy');
   });
+  const lanPCs = () => ($('#lanpcs').value || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+  const lanSave = async (patch) => { const g = await api('lan.get'); return api('lan.set', { ...g.settings, ...patch }); };
+  on('lanon', async () => { await lanSave({ share: true, collector: $('#lancol').value.trim() }); toast('Sharing is on'); setTimeout(route, 800); });
+  on('lanoff', async () => { await lanSave({ share: false }); toast('Sharing is off'); setTimeout(route, 800); });
+  on('lansave', async () => { const s = await lanSave({ pcs: lanPCs() }); $('#lanpcs').value = (s.pcs || []).join('\n'); toast('Saved ' + (s.pcs || []).length + ' PCs'); });
+  on('landisc', async (el) => { el.innerHTML = '<span class="spin"></span> Looking…'; try { const f = await api('lan.discover') || [];
+    const have = new Set(lanPCs().map((x) => x.toLowerCase())); const add = f.filter((x) => !have.has(x.host.toLowerCase()));
+    if (add.length) $('#lanpcs').value = lanPCs().concat(add.map((x) => x.host)).join('\n');
+    $('#lanout').innerHTML = `<div class="note">${f.length ? `Found ${f.length} PC${f.length > 1 ? 's' : ''} sharing on this network: ${f.map((x) => `<b>${esc(x.computer)}</b> (${esc(x.host)})`).join(', ')}. Click <b>Save list</b> to keep them.` : 'No sharing PCs found on this network. Turn on sharing on the other PCs, or type their names.'}</div>`; } finally { el.textContent = 'Find sharing PCs on this network'; } });
+  on('lancollect', async (el) => { await lanSave({ pcs: lanPCs() }); el.innerHTML = '<span class="spin"></span> Collecting… (each PC runs a fresh assessment)';
+    try { const r = await api('lan.collect'); const fn = `ENFORIX-office-report-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')}`;
+      const paths = await saveFiles([[fn + '.pdf', r.pdf], [fn + '.csv', r.csv]]);
+      $('#lanout').innerHTML = `<div class="note">Combined report saved:<ul class="clean">${paths.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul></div><table><tr><th>PC</th><th>Result</th><th>Details</th></tr>${(r.endpoints || []).filter((e) => e.state !== 'DUPLICATE (superseded)').map((e) => { const m = LAN_STATE[e.state] || ['REVIEW', e.state];
+        return `<tr><td><b>${esc(e.computer || e.file)}</b>${e.file === 'This PC' ? ' <small>(this PC)</small>' : ''}</td><td><span class="b ${esc(m[0].replace(' ', ''))}">${esc(m[1])}</span></td><td class="muted">${esc([e.counts ? `${e.counts.PASS || 0} working, ${e.counts.FAIL || 0} not working, ${(e.counts.REVIEW || 0) + (e.counts['NOT VERIFIED'] || 0)} to check` : '', e.reason].filter(Boolean).join('. '))}</td></tr>`; }).join('')}</table>`;
+    } finally { el.textContent = 'Collect and build combined report'; } });
   on('genreport', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing and signing…'; const r = await api('report.generate', { kind: ($('#repkind') || {}).value || '' });
     const fn = r.report_id + '-' + r.kind; const paths = await saveFiles([[fn + '.pdf', r.pdf], [fn + '.csv', r.csv], [fn + '.enfxevidence', r.evidence]]);
     $('#repout').innerHTML = `<div class="note">Report <b>${esc(r.report_id)}</b> saved:<ul class="clean">${paths.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul>Evidence SHA-256: <span class="mono">${esc(r.sha256)}</span></div>`;

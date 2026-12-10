@@ -141,6 +141,7 @@ func teardown(removeData bool) error {
 		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)
 	}
 	_ = eventlog.Remove(ServiceName)
+	_ = lanFirewall(false)
 	markAdmin(!removeData && agent.AdminExists(dataDir()))
 	if removeData {
 		// The service still holds enforix.db open here (the MSI stops services

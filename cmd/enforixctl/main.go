@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"enforix.in/enforix/pkg/agent"
 	"enforix.in/enforix/pkg/diag"
@@ -41,6 +42,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
   recovery enter -reason R | exit
   diagnostics [-out DIR]                   support zip (no personal data); default: current folder
   uninstall-authorize         allow uninstalling ENFORIX for 15 minutes (ENFORIX administrator)
+  lan      status | share COLLECTOR-ID | stop | collect [-out DIR] PC...   office network reports
   admin    status | create | password | recovery-key | reset-key | reset-email
            ENFORIX administrator account (separate from Windows accounts)
 `
@@ -154,6 +156,8 @@ func main() {
 		}
 	case "admin":
 		adminCmd(arg(args, 0))
+	case "lan":
+		lanCmd(args)
 	case "uninstall-authorize":
 		show(do("uninstall.authorize", nil))
 		fmt.Println("Uninstall is allowed for 15 minutes: Windows Settings > Apps > ENFORIX > Uninstall, or msiexec /x.")
@@ -334,4 +338,41 @@ func kindList() string {
 		ks = append(ks, k.ID)
 	}
 	return strings.Join(ks, ", ")
+}
+
+// lanCmd: office network reports (same commands as the Office Network Reports page).
+func lanCmd(args []string) {
+	var cur struct {
+		Settings agent.LANSettings `json:"settings"`
+	}
+	json.Unmarshal(do("lan.get", nil), &cur)
+	s := cur.Settings
+	switch arg(args, 0) {
+	case "status", "":
+		show(do("lan.get", nil))
+	case "share":
+		s.Share, s.Collector = true, arg(args, 1)
+		show(do("lan.set", s))
+	case "stop":
+		s.Share = false
+		show(do("lan.set", s))
+	case "collect":
+		fs := flag.NewFlagSet("lan collect", flag.ExitOnError)
+		out := fs.String("out", ".", "output directory")
+		fs.Parse(args[1:])
+		if fs.NArg() > 0 {
+			s.PCs = fs.Args()
+			do("lan.set", s)
+		}
+		var r agent.LANResult
+		json.Unmarshal(do("lan.collect", nil), &r)
+		base := filepath.Join(*out, "ENFORIX-office-report-"+time.Now().Format("2006-01-02-1504"))
+		write(base+".pdf", r.PDF)
+		write(base+".csv", r.CSV)
+		for _, e := range r.Endpoints {
+			fmt.Printf("%-22s %-18s %s\n", e.Computer, e.State, e.Reason)
+		}
+	default:
+		fail("usage: enforixctl lan status | share COLLECTOR-ID | stop | collect [-out DIR] PC...")
+	}
 }

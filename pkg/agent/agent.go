@@ -54,6 +54,8 @@ type Config struct {
 	UpdateKeysPEM []byte                     // Ametecs update-manifest verification keys (public)
 	UpdateURL     string                     // https://updates.enforix.in/v1/stable/manifest.json
 	RunInstaller  func(msiPath string) error // starts msiexec detached (Windows)
+	LANListen     string                     // office network reports listener; default ":47820"
+	Firewall      func(open bool) error      // adds/removes the Windows Firewall rule for LANPort (Windows)
 }
 
 type Agent struct {
@@ -64,6 +66,7 @@ type Agent struct {
 	issuers sign.Keyring
 	Disp    *ipc.Dispatcher
 	sess    adminSessions
+	lan     lanState
 }
 
 func New(cfg Config) (*Agent, error) {
@@ -89,6 +92,7 @@ func New(cfg Config) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{cfg: cfg, Store: st, key: key, issuers: sign.NewKeyring(pubs...), Engine: engine.New(st, cfg.Reg, cfg.Probes)}
+	a.lan.kick = make(chan struct{}, 1)
 	a.importAdminInit()
 	a.Disp = a.commands()
 	a.Disp.Session = a.role
@@ -515,6 +519,7 @@ func (a *Agent) Run(ctx context.Context) {
 	if rb := a.Store.ClockRollback(); rb > 5*time.Minute {
 		a.Store.Append(store.Event{Kind: "security", Type: "clock.rollback_detected", Actor: "service", Outcome: "review", Detail: map[string]any{"behind": rb.String()}})
 	}
+	go a.ServeLAN(ctx)
 	nextReconcile := time.Now()
 	nextCheckpoint := time.Now().Add(time.Hour)
 	nextPrune := time.Now().Add(10 * time.Minute)
