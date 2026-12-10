@@ -121,12 +121,16 @@ type Event struct {
 	Detail        map[string]any `json:"detail,omitempty"`
 	PrevHash      string         `json:"prev_hash"`
 	Hash          string         `json:"hash"`
+	rawDetail     string         // detail JSON as stored (what the hash covers)
 }
 
 const genesis = "0000000000000000000000000000000000000000000000000000000000000000"
 
-func eventHash(e Event) string {
-	d, _ := json.Marshal(e.Detail)
+// eventHash hashes a record with its detail exactly as stored. Verifying
+// against the stored bytes matters: a detail holding typed values (e.g.
+// []policy.Issue) marshals in struct-field order when written but in sorted
+// map-key order when read back, so re-marshalling would break the chain.
+func eventHash(e Event, d []byte) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
 		e.PrevHash, e.Kind, e.TS.UTC().Format(time.RFC3339Nano), e.Type, e.ControlID, e.Action, e.Outcome, e.PolicyVersion, e.Actor, d)
@@ -145,8 +149,8 @@ func (s *Store) Append(e Event) (Event, error) {
 		return e, err
 	}
 	e.PrevHash = prev
-	e.Hash = eventHash(e)
 	d, _ := json.Marshal(e.Detail)
+	e.Hash = eventHash(e, d)
 	res, err := s.db.Exec(`INSERT INTO log(kind,ts,type,control_id,action,outcome,policy_version,actor,detail,prev_hash,hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		e.Kind, e.TS.UTC().Format(time.RFC3339Nano), e.Type, e.ControlID, e.Action, e.Outcome, e.PolicyVersion, e.Actor, string(d), e.PrevHash, e.Hash)
 	if err != nil {
@@ -185,6 +189,7 @@ func (s *Store) scan(q string, args ...any) ([]Event, error) {
 		e.TS, _ = time.Parse(time.RFC3339Nano, ts)
 		e.ControlID, e.Action, e.Outcome, e.PolicyVersion, e.Actor = cid.String, act.String, out2.String, pv.String, actor.String
 		_ = json.Unmarshal([]byte(d), &e.Detail)
+		e.rawDetail = d
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -199,7 +204,7 @@ func (s *Store) VerifyChain() (head string, n int64, brokenAt int64, err error) 
 	}
 	prev := s.chainStart()
 	for _, e := range evs {
-		if e.PrevHash != prev || eventHash(e) != e.Hash {
+		if e.PrevHash != prev || eventHash(e, []byte(e.rawDetail)) != e.Hash {
 			return prev, n, e.Seq, nil
 		}
 		prev = e.Hash

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -262,7 +263,12 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			return nil, errors.New("apply a policy before adding exceptions")
 		}
 		now := a.now()
-		ex := policy.Exception{ID: fmt.Sprintf("EXC-%s", now.Format("20060102150405")), Category: x.Category, Target: x.Target, Action: x.Action,
+		// IDs are per-second timestamps; two exceptions in the same second get -2, -3, ...
+		id := fmt.Sprintf("EXC-%s", now.Format("20060102150405"))
+		for n, base := 2, id; slices.ContainsFunc(p.Exceptions, func(e policy.Exception) bool { return e.ID == id }); n++ {
+			id = fmt.Sprintf("%s-%d", base, n)
+		}
+		ex := policy.Exception{ID: id, Category: x.Category, Target: x.Target, Action: x.Action,
 			Reason: x.Reason, ApprovedBy: c.User, ApprovedAt: now, Scope: policy.Scope{Users: x.Users}}
 		if ex.Action == "" {
 			ex.Action = policy.Allow
