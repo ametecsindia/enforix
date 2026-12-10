@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -55,6 +56,7 @@ func activeFile(id string) string {
 }
 
 func (winCI) Activate(id, xml string) error {
+	defer clearActiveCache()
 	dir := filepath.Join(os.Getenv("ProgramData"), "ENFORIX", "appcontrol")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -86,6 +88,7 @@ func (winCI) Activate(id, xml string) error {
 }
 
 func (winCI) Remove(id string) error {
+	defer clearActiveCache()
 	if hasCiTool() {
 		out, err := run(time.Minute, sys32("CiTool.exe"), "--remove-policy", id, "-json")
 		if err != nil && !strings.Contains(strings.ToLower(out), "not found") {
@@ -100,6 +103,27 @@ func (winCI) Remove(id string) error {
 	return nil
 }
 
+// CiTool takes seconds to start and every page of the app verifies, so its list of policies is reused
+// for a minute (tester 2026-12-10: "every tab is slow"). Activate and Remove clear it.
+var listCache struct {
+	sync.Mutex
+	out string
+	err error
+	at  time.Time
+}
+
+func listPolicies() (string, error) {
+	listCache.Lock()
+	defer listCache.Unlock()
+	if time.Since(listCache.at) > time.Minute {
+		listCache.out, listCache.err = run(time.Minute, sys32("CiTool.exe"), "--list-policies", "-json")
+		listCache.at = time.Now()
+	}
+	return listCache.out, listCache.err
+}
+
+func clearActiveCache() { listCache.Lock(); listCache.at = time.Time{}; listCache.Unlock() }
+
 func (winCI) Active(id string) (bool, string) {
 	if !hasCiTool() {
 		if _, err := os.Stat(activeFile(id)); err != nil {
@@ -107,7 +131,7 @@ func (winCI) Active(id string) (bool, string) {
 		}
 		return true, "policy file active (Windows 10: refreshed without restart; confirm with a test application)"
 	}
-	out, err := run(time.Minute, sys32("CiTool.exe"), "--list-policies", "-json")
+	out, err := listPolicies()
 	if err != nil {
 		return false, "CiTool --list-policies failed: " + err.Error()
 	}

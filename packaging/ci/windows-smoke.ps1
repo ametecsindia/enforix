@@ -157,6 +157,34 @@ Check 'Rollback to previous policy removes the values' {
   foreach ($r2 in $roots) { if (Test-Path "$r2\URLBlocklist") { $left += "$r2\URLBlocklist" }; if (RegVal $r2 'DnsOverHttpsMode') { $left += "$r2 DoH" } }
   if ($left) { throw "still set: $($left -join ', ')" }; 'all ENFORIX values removed'
 }
+# 0.1.7 "Only allowed websites": URLBlocklist "*" + URLAllowlist; PC-wide upload block (AllowFileSelectionDialogs=0).
+Check 'Only allowed websites mode + browser upload block written' {
+  $rule = { param($id, $cat, $t, $a) @{ id = $id; category = $cat; target = $t; action = $a; priority = 100; audit = $true } }
+  $p = @{ schema = 1; id = 'CI-WEB-ONLY'; name = 'CI only allowed websites'; version = '1.0.0'; mode = 'enforce'; created_at = (Get-Date).ToUniversalTime().ToString('o')
+    rules = @((& $rule 'CI-WEB-ALL' 'web_domain' @{ any = $true } 'block'), (& $rule 'CI-WEB-OK' 'web_domain' @{ domain = 'example.com' } 'allow'), (& $rule 'CI-UPLOAD' 'browser_upload' @{ any = $true } 'block')) }
+  $p | ConvertTo-Json -Depth 10 | Set-Content "$Out\ci-web-only.json" -Encoding utf8
+  $r = Ctl @('apply', '-file', "$Out\ci-web-only.json") $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }
+  $o = foreach ($k in $roots) {
+    $bl = Get-ItemProperty "$k\URLBlocklist" -ErrorAction Stop; $al = Get-ItemProperty "$k\URLAllowlist" -ErrorAction Stop
+    if ($bl.'1' -ne '*' -or $al.'1' -ne 'example.com' -or (RegVal $k 'AllowFileSelectionDialogs') -ne 0) { throw "$k block=$($bl.'1') allow=$($al.'1') upload=$(RegVal $k 'AllowFileSelectionDialogs')" }
+    "$(Split-Path $k -Leaf): block *, allow example.com, file chooser off" }
+  $o -join '; '
+}
+foreach ($b in $browsers) {
+  Check "$($b[0]): Only allowed websites - allowed site (example.com) opens" {
+    $d = BrowserDom $b[1] 'https://example.com/'; if ($d -notmatch 'Example Domain') { throw "did not open: $(($d -replace '\s+',' ').Substring(0, [math]::Min(200, "$d".Length)))" }; 'opened'
+  }
+  Check "$($b[0]): Only allowed websites - any other site (wikipedia.org) is blocked" {
+    $d = BrowserDom $b[1] 'https://www.wikipedia.org/'
+    if ($d -notmatch 'BLOCKED_BY_ADMINISTRATOR|blocked by your organi[sz]ation|administrator has blocked') { throw "page was not blocked: $(($d -replace '\s+',' ').Substring(0, [math]::Min(200, "$d".Length)))" }
+    'ERR_BLOCKED_BY_ADMINISTRATOR'
+  }
+}
+Check 'Speed: status, templates and verification answer quickly (what every app page loads)' {
+  Ctl @('verify') | Out-Null   # first run fills the App Control status cache
+  $t = foreach ($c in @(@('status'), @('templates'), @('verify'), @('verify'))) { $sw = [Diagnostics.Stopwatch]::StartNew(); Ctl $c | Out-Null; "$($c -join ' ')=$([int]$sw.Elapsed.TotalMilliseconds)ms" }
+  $slow = $t | Where-Object { [int](($_ -split '=')[1] -replace 'ms') -gt 3000 }; if ($slow) { throw "slow: $($t -join ', ')" }; $t -join ', '
+}
 Check 'Re-apply Banking template for the next checks' { $r = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; $r.status }
 
 # ------------------------------------------------- temporary exception + restart

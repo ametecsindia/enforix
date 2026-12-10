@@ -178,21 +178,28 @@ const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="n
 
 // ---------------------------------------------------------------- helpers
 async function loadCurrent() { try { S.current = await api('policy.current'); } catch { S.current = null; } return S.current; }
-// Verification reads every setting back and can be slow while Windows is busy (for example during a
-// security assessment). Pages never wait more than 6 seconds for it: they show the last result and say so.
-let verifyRun = null;
-async function loadVerify() {
-  if (!verifyRun) verifyRun = api('verify.run').then((v) => { S.verify = v; S.verifySlow = false; return v; }).catch(() => S.verify).finally(() => { verifyRun = null; });
+// Verification reads every Windows/browser setting back (and asks Windows App Control for its status),
+// which can take seconds. Tab switches must be instant (tester 2026-12-10: "every toggle is taking time"):
+// a page shows the last result at once and refreshes it in the background at most every 60 seconds.
+// The first page waits up to 6 seconds; after a policy change the result is refreshed straight away.
+let verifyRun = null, verifyAt = 0;
+function refreshVerify() {
+  if (!verifyRun) verifyRun = api('verify.run').then((v) => { S.verify = v; verifyAt = Date.now(); S.verifySlow = false; return v; }).catch(() => S.verify).finally(() => { verifyRun = null; });
+  return verifyRun;
+}
+async function loadVerify(force) {
   S.verifySlow = false;
-  const r = await Promise.race([verifyRun, new Promise((ok) => setTimeout(() => ok('slow'), 6000))]);
+  if (S.verify && !force) { if (Date.now() - verifyAt > 60000) refreshVerify(); return S.verify; }
+  const r = await Promise.race([refreshVerify(), new Promise((ok) => setTimeout(() => ok('slow'), 6000))]);
   if (r === 'slow') S.verifySlow = true;
   return S.verify;
 }
 const results = () => ((S.verify && S.verify.controls) || []);
 const rulesFor = (cat) => ((S.current && S.current.policy.rules) || []).filter((r) => r.category === cat);
-const statusTag = (c) => c.Status === 'implemented_unverified' ? '<span class="tag impl">Implemented · not yet verified on Windows</span>'
-  : c.Status === 'verified' ? '<span class="tag impl">Verified</span>' : c.Status === 'planned' ? '<span class="tag plan">Not enforced in this version</span>' : '<span class="tag unsup">Unsupported</span>';
-const methodName = { directly_enforced: 'Directly enforced', windows_integration: 'Windows integration', browser_integration: 'Browser integration', third_party_service_policy: 'Third-party service policy', audit_only: 'Check only', unsupported: 'Unsupported' };
+// Customer-facing: controls ENFORIX cannot enforce in this version show "Not available yet" and no choice;
+// internal development statuses ("implemented, not yet verified") are not shown (tester 2026-12-10).
+const available = (c) => c.Status === 'implemented_unverified' || c.Status === 'verified';
+const methodName = { directly_enforced: 'Windows setting', windows_integration: 'Windows setting', browser_integration: 'Chrome and Edge setting', third_party_service_policy: 'Service setting', audit_only: 'Check only', unsupported: '—' };
 const actionLabel = { allow: 'Allow', block: 'Block', readonly: 'Read-only', audit: 'Audit only' };
 // What each setting does, in plain words (tester feedback 0.1.3: "what does Audit only mean?").
 const ACTION_HELP = {
@@ -249,18 +256,19 @@ const targetText = (t) => Object.entries(t || {}).filter(([k, v]) => v && k !== 
 
 function categoryTable(module, locked) {
   const cats = S.catalog.filter((c) => c.Module === module);
-  return `${actionLegend([...new Set(cats.filter((c) => c.Status !== 'planned' && !(c.Actions.length === 1 && c.Actions[0] === 'audit')).flatMap((c) => c.Actions))])}<table><tr><th>Control</th><th>Setting</th><th>Enforcement</th><th>Last verification</th></tr>${cats.map((c) => {
+  return `${actionLegend([...new Set(cats.filter((c) => c.Status !== 'planned' && !(c.Actions.length === 1 && c.Actions[0] === 'audit')).flatMap((c) => c.Actions))])}<table><tr><th>Control</th><th>Setting</th><th>How it works</th><th>Last check on this PC</th></tr>${cats.map((c) => {
     const act = categoryAction(c.ID); const res = resultFor(c.ID);
     // Not enforced in this build: no choice to make (tester 2026-12-10: "what does Audit only mean here?").
     const sel = c.Status === 'planned' ? `<b>Not available yet</b><small class="ah">ENFORIX cannot control this in this version, so there is nothing to choose. It is listed so you know it is planned.</small>`
+      : !available(c) ? `<b>Not available</b><small class="ah">Windows offers no reliable way to control this for the whole PC, so ENFORIX does not offer it.</small>`
       : c.Actions.length === 1 && c.Actions[0] === 'audit' ? `<b>Check only</b><small class="ah">ENFORIX checks this setting and shows the result in reports. It never changes it and never blocks anything.</small>`
       : c.ID === 'web_domain' ? `<b>${act === 'block' ? 'Only allowed websites' : 'Block chosen websites'}</b><small class="ah">Change it under Website mode below.</small>`
       : c.ID === 'web_category' ? `<b>Per category</b><small class="ah">Choose each category in the list below.</small>`
       : locked ? `<span class="tag plan">${FEAT_PLAN.app_control} plan</span>` : isAdmin() ? actionSelect(`data-cat="${c.ID}"`, c.Actions, act) : `<b>${actionLabel[act]}</b>${actionNote(act)}`;
     return `<tr><td><b>${esc(c.Title)}</b><small>${esc(CONTROL_HELP[c.ID] || '')}</small><details><summary class="muted"><small>Details</small></summary><small>How it works: ${esc(c.Mechanism)}</small>${c.Limitation ? `<small>Limits: ${esc(c.Limitation)}</small>` : ''}</details></td>
-      <td>${sel}</td><td>${esc(methodName[c.Method])}<br>${statusTag(c)}</td>
-      <td>${res ? badge(res.status) + `<small>${esc(res.detail).slice(0, 220)}</small>` : '<span class="muted">—</span>'}</td></tr>`;
-  }).join('')}</table>`;
+      <td>${available(c) ? esc(methodName[c.Method]) : '<span class="muted">—</span>'}</td>
+      <td>${!available(c) ? '<span class="muted">—</span>' : res ? badge(res.status) + `<small>${esc(STATUS_HELP[res.status] || '')}</small><details><summary class="muted"><small>Details</small></summary><small>${esc(res.detail)}</small></details>` : '<small class="muted">Not checked yet: ENFORIX checks a control after a policy that uses it is applied.</small>'}</td></tr>`;
+  }).join('')}</table><p class="muted" style="margin-top:10px"><small><b>Last check on this PC:</b> after every change, and every 15 minutes, ENFORIX reads each Windows or browser setting back to confirm it is really in place. PASS means blocking was also seen working; NOT VERIFIED means the setting is in place but nothing has tried to use it yet (for example no pen drive was plugged in).</small></p>`;
 }
 
 async function basePolicy() {
@@ -305,6 +313,7 @@ async function previewAndApply(src, title) {
   });
 }
 function showApplyResult(r) {
+  S.verify = null; // settings changed: the next page checks them again
   const cs = r.controls || [];
   modal(`<h3>Result: ${esc(r.status)}</h3>${r.error ? `<div class="note e">${esc(r.error)}</div>` : ''}
     ${r.status === 'applied' ? '<div class="note">Policy applied. PASS appears only where enforcement was observed; configured but untested controls show NOT VERIFIED.</div>' : ''}

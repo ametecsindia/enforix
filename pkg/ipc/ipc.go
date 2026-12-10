@@ -8,6 +8,8 @@ package ipc
 import (
 	"encoding/json"
 	"fmt"
+	"sync"
+	"time"
 )
 
 const PipeName = `\\.\pipe\ENFORIX.Service`
@@ -53,6 +55,10 @@ type command struct {
 
 type Dispatcher struct {
 	cmds map[string]command
+	slow struct {
+		sync.Mutex
+		list []string // last 20 commands that took over a second, for the support bundle
+	}
 	// Session maps (token, transport caller) to the effective role.
 	Session func(token string, c Caller) Role
 }
@@ -72,7 +78,16 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 	if c.Role < cmd.min {
 		return Response{Error: fmt.Sprintf("access denied: %s requires %s (you are %s)%s", req.Cmd, cmd.min, c.Role, map[bool]string{true: "; sign in as the ENFORIX administrator"}[cmd.min == RoleAdmin])}
 	}
+	t0 := time.Now()
 	v, err := cmd.h(c, req.Args)
+	if took := time.Since(t0); took > time.Second {
+		d.slow.Lock()
+		d.slow.list = append(d.slow.list, fmt.Sprintf("%s %s took %s", t0.UTC().Format(time.RFC3339), req.Cmd, took.Round(time.Millisecond)))
+		if len(d.slow.list) > 20 {
+			d.slow.list = d.slow.list[1:]
+		}
+		d.slow.Unlock()
+	}
 	if err != nil {
 		return Response{Error: err.Error()}
 	}
@@ -81,6 +96,13 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 		return Response{Error: err.Error()}
 	}
 	return Response{OK: true, Data: b}
+}
+
+// Slow returns the last commands that took over a second (support bundle).
+func (d *Dispatcher) Slow() []string {
+	d.slow.Lock()
+	defer d.slow.Unlock()
+	return append([]string(nil), d.slow.list...)
 }
 
 // Commands lists registered commands and their minimum role (for docs/tests).
