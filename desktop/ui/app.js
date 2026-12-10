@@ -12,7 +12,16 @@ async function api(cmd, args) {
   const r = await window.enfx(cmd, args === undefined ? null : args);
   if (!r || !r.ok) {
     const msg = (r && r.error) || 'no response from ENFORIX service';
-    if (window.__tok && msg.includes('sign in as the ENFORIX administrator')) { window.__tok = ''; setTimeout(() => refreshStatus().then(route), 0); throw new Error('Your ENFORIX administrator session ended. Sign in again.'); }
+    if (msg.startsWith('access denied')) {
+      // A sign-in ends after 15 minutes without use, or when the ENFORIX service restarts (update, reboot):
+      // say so in plain words and offer the sign-in again, instead of a technical "access denied".
+      const ended = !!window.__tok;
+      const e = new Error(ended ? 'Your ENFORIX administrator sign-in has ended (15 minutes without use, or ENFORIX was restarted or updated). Please sign in again.'
+        : 'Only the ENFORIX administrator can open or change this. Sign in as the ENFORIX administrator (bottom left) to continue.');
+      e.denied = true;
+      if (ended) { window.__tok = ''; setTimeout(() => refreshStatus().then(() => { route(); signIn(e.message); }), 0); }
+      throw e;
+    }
     throw new Error(msg);
   }
   return r.data;
@@ -157,7 +166,11 @@ async function route() {
   const fn = PAGES[page] || PAGES.overview;
   $('main').innerHTML = `<div class="wrap"><div class="empty"><span class="spin"></span> Loading…</div></div>`;
   try { $('main').innerHTML = await fn(); bind(page); }
-  catch (e) { $('main').innerHTML = head('Error', '') + `<div class="wrap"><div class="note e">${esc(e.message)}</div></div>`; }
+  catch (e) {
+    $('main').innerHTML = e.denied ? head('Sign in needed', '') + `<div class="wrap"><div class="note">${esc(e.message)}</div><p><button class="p" id="denysignin">Sign in as ENFORIX administrator</button></p></div>`
+      : head('Error', '') + `<div class="wrap"><div class="note e">${esc(e.message)}</div></div>`;
+    const b = $('#denysignin'); if (b) b.onclick = () => signIn();
+  }
 }
 const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + recoveryBanner();
 // Shown on every page while emergency recovery is on, so nobody wonders why rules do not apply.
