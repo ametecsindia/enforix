@@ -170,7 +170,7 @@ const results = () => ((S.verify && S.verify.controls) || []);
 const rulesFor = (cat) => ((S.current && S.current.policy.rules) || []).filter((r) => r.category === cat);
 const statusTag = (c) => c.Status === 'implemented_unverified' ? '<span class="tag impl">Implemented · not yet verified on Windows</span>'
   : c.Status === 'verified' ? '<span class="tag impl">Verified</span>' : c.Status === 'planned' ? '<span class="tag plan">Not enforced in this version</span>' : '<span class="tag unsup">Unsupported</span>';
-const methodName = { directly_enforced: 'Directly enforced', windows_integration: 'Windows integration', browser_integration: 'Browser integration', third_party_service_policy: 'Third-party service policy', audit_only: 'Audit only', unsupported: 'Unsupported' };
+const methodName = { directly_enforced: 'Directly enforced', windows_integration: 'Windows integration', browser_integration: 'Browser integration', third_party_service_policy: 'Third-party service policy', audit_only: 'Check only', unsupported: 'Unsupported' };
 const actionLabel = { allow: 'Allow', block: 'Block', readonly: 'Read-only', audit: 'Audit only' };
 // What each setting does, in plain words (tester feedback 0.1.3: "what does Audit only mean?").
 const ACTION_HELP = {
@@ -185,7 +185,7 @@ const hasFeat = (f) => !S.status || !S.status.plan || (S.status.plan_features ||
 const FEAT_PLAN = { app_control: 'Standard', banking_templates: 'Standard', consolidator: 'Standard', offline_activation: 'Standard', custom_templates: 'Standard' };
 const planLock = (f, what) => `<div class="note w"><b>Available in the ${FEAT_PLAN[f]} plan.</b> ${esc(what)} This PC's licence is the ${esc(S.status.plan)} plan. To upgrade, contact Ametecs or use the customer portal.</div>`;
 const actionNote = (a) => `<small class="ah">${esc(ACTION_HELP[a] || '')}</small>`;
-const actionLegend = (acts) => `<div class="note"><b>What the settings mean</b><ul class="clean" style="margin:6px 0 0">${acts.map((a) => `<li><b>${actionLabel[a]}</b>: ${esc(ACTION_HELP[a])}</li>`).join('')}</ul></div>`;
+const actionLegend = (acts) => !acts.length ? "" : `<div class="note"><b>What the settings mean</b><ul class="clean" style="margin:6px 0 0">${acts.map((a) => `<li><b>${actionLabel[a]}</b>: ${esc(ACTION_HELP[a])}</li>`).join('')}</ul></div>`;
 const actionSelect = (attr, acts, cur) => `<select ${attr}>${acts.map((a) => `<option value="${a}" title="${esc(ACTION_HELP[a])}" ${a === cur ? 'selected' : ''}>${actionLabel[a]}</option>`).join('')}</select>${actionNote(cur)}`;
 // Plain explanation of each control. The Windows/browser setting it uses stays under Details.
 const CONTROL_HELP = {
@@ -213,8 +213,8 @@ const CONTROL_HELP = {
   personal_cloud: 'Personal file-sharing sites such as personal Google Drive, Dropbox or WeTransfer, used to send company files outside.',
   screen_capture: 'Stopping screenshots. Not offered: Windows has no reliable way to do it for the whole PC. ENFORIX itself never takes screenshots.',
   clipboard: 'Stopping copy and paste between apps. Not offered: it would need reading what staff copy, which ENFORIX never does.',
-  firewall_state: 'Checks that Windows Firewall is on. ENFORIX reports it but does not change firewall settings.',
-  vpn_proxy_apps: 'VPN and proxy programs that hide internet use from the office network.',
+  firewall_state: 'Checks that Windows Firewall is on for the Domain, Private and Public networks. ENFORIX reports it (PASS or FAIL in reports) but never changes firewall settings; turn the firewall on in Windows Security if a report shows FAIL.',
+  vpn_proxy_apps: 'VPN and proxy programs that hide internet use from the office network. Not enforced in this version. To stop a VPN program today, add it under Application Control.',
 };
 
 function categoryAction(cat) { const r = rulesFor(cat).find((x) => x.target.any); return r ? r.action : 'allow'; }
@@ -226,9 +226,12 @@ const targetText = (t) => Object.entries(t || {}).filter(([k, v]) => v && k !== 
 
 function categoryTable(module, locked) {
   const cats = S.catalog.filter((c) => c.Module === module);
-  return `${actionLegend([...new Set(cats.flatMap((c) => c.Actions))])}<table><tr><th>Control</th><th>Setting</th><th>Enforcement</th><th>Last verification</th></tr>${cats.map((c) => {
+  return `${actionLegend([...new Set(cats.filter((c) => c.Status !== 'planned' && !(c.Actions.length === 1 && c.Actions[0] === 'audit')).flatMap((c) => c.Actions))])}<table><tr><th>Control</th><th>Setting</th><th>Enforcement</th><th>Last verification</th></tr>${cats.map((c) => {
     const act = categoryAction(c.ID); const res = resultFor(c.ID);
-    const sel = locked ? `<span class="tag plan">${FEAT_PLAN.app_control} plan</span>` : isAdmin() ? actionSelect(`data-cat="${c.ID}"`, c.Actions, act) : `<b>${actionLabel[act]}</b>${actionNote(act)}`;
+    // Not enforced in this build: no choice to make (tester 2026-12-10: "what does Audit only mean here?").
+    const sel = c.Status === 'planned' ? `<b>Not available yet</b><small class="ah">ENFORIX cannot control this in this version, so there is nothing to choose. It is listed so you know it is planned.</small>`
+      : c.Actions.length === 1 && c.Actions[0] === 'audit' ? `<b>Check only</b><small class="ah">ENFORIX checks this setting and shows the result in reports. It never changes it and never blocks anything.</small>`
+      : locked ? `<span class="tag plan">${FEAT_PLAN.app_control} plan</span>` : isAdmin() ? actionSelect(`data-cat="${c.ID}"`, c.Actions, act) : `<b>${actionLabel[act]}</b>${actionNote(act)}`;
     return `<tr><td><b>${esc(c.Title)}</b><small>${esc(CONTROL_HELP[c.ID] || '')}</small><details><summary class="muted"><small>Details</small></summary><small>How it works: ${esc(c.Mechanism)}</small>${c.Limitation ? `<small>Limits: ${esc(c.Limitation)}</small>` : ''}</details></td>
       <td>${sel}</td><td>${esc(methodName[c.Method])}<br>${statusTag(c)}</td>
       <td>${res ? badge(res.status) + `<small>${esc(res.detail).slice(0, 220)}</small>` : '<span class="muted">—</span>'}</td></tr>`;
