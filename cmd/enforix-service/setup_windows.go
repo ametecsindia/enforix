@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/winreg"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
@@ -143,6 +144,20 @@ func teardown(removeData bool) error {
 		// Service may already be stopped: the MSI still removes it; report but do not block uninstall.
 		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)
 	}
+	// Recovery emptied ENFORIX's Chrome/Edge records in the Local Group Policy. Apply that now and
+	// remove the empty keys Group Policy leaves, so a later Group Policy refresh has nothing to bring back.
+	gp := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "gpupdate.exe"), "/target:computer", "/force")
+	if gp.Start() == nil {
+		done := make(chan struct{})
+		go func() { gp.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(90 * time.Second):
+			gp.Process.Kill()
+		}
+	}
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\Google\Chrome`)
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\Microsoft\Edge`)
 	_ = eventlog.Remove(ServiceName)
 	_ = lanFirewall(false)
 	markAdmin(!removeData && agent.AdminExists(dataDir()))

@@ -91,3 +91,19 @@ func pruneEmpty(key string) {
 		key = key[:strings.LastIndex(key, `\`)]
 	}
 }
+
+// PruneEmptyTree removes every key under key (and key itself) that holds no values,
+// deepest first. Used on uninstall after Group Policy has removed ENFORIX's
+// browser values and left their empty keys behind. Keys with values stay.
+func PruneEmptyTree(key string) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, key, registry.ENUMERATE_SUB_KEYS|registry.WOW64_64KEY)
+	if err != nil {
+		return
+	}
+	subs, _ := k.ReadSubKeyNames(-1)
+	k.Close()
+	for _, s := range subs {
+		PruneEmptyTree(key + `\` + s)
+	}
+	pruneEmpty(key)
+}
