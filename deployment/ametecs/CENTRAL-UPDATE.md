@@ -1,7 +1,8 @@
-# Update the Licence Manager (build b9c4611: premium design + security, includes d83d157)
+# Update the Licence Manager (build c852da2: renew / add PCs by paying, premium design + security, includes d83d157)
 
-Build b9c4611 = d83d157 (publish updates from Central + Application log, below) plus:
+Build c852da2 = d83d157 (publish updates from Central + Application log, below) plus:
 
+- **Renew and add PCs by paying**: customers use Portal → PCs & licences → **Renew** (1-3 years) or **Add PCs** (charged only for the days left to the licence end date), then pay online (Razorpay, when keys are set) or ask for bank transfer details. In Central, customer → Manage → **Renew with a paid order** / **Add PCs with a paid order** (optional negotiated price). When the payment is recorded the licence changes at once and a GST invoice is issued, so it counts in Reports. Database: three new columns on `orders` (automatic; the old binary ignores them).
 - **Customers, customer page and Licences made easy**: short IDs with a Copy button, plain statuses ("awaiting payment"), a PCs-in-use bar, dates on one line with days left, and every row action in one **Manage** menu; revoke and cancel sit in a red Danger zone, need a reason and ask "are you sure". Orders get the same Manage menu.
 - **New look for Central and the customer portal**: grouped Central menu (Sales, Service, Insight, Administration), title bar with your name and Sign out, an "i" help icon beside every page title, cleaner tables, forms, buttons and status tags, "Nothing here yet" in empty tables, a Menu button on phones, redesigned sign-in pages.
 - **Security**: forms sent from another website are refused; HSTS, clickjacking and browser-permission headers on every page; session cookies locked to the exact site (`__Host-`); a plain error page instead of a crash; portal limits on sign-in, sign-up, forgot-password and verification e-mails per network/account; portal passwords must mix letters with numbers or symbols, cannot be a common password and cannot contain the e-mail name (existing passwords keep working); Central sign-outs are in the audit log.
@@ -22,12 +23,12 @@ Run as `gulab` (the "could not change directory to /home/gulab" line from the ba
 ```bash
 # 1. Download the two files (paste your GitHub token when asked) and check them
 cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && for f in licence-manager enfx-keytool; do curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o $f "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/$f?ref=claude/project-thread-cdlcjo"; done; unset T
-printf '%s\n' "326f8eb33081232dc252d325b82e5194325cc939abcbcad8df2afe1a41a6641b  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
+printf '%s\n' "16dcea5e06280b694c041c3f7aa7697c977dd3226aa650eb52bc6a3f1802f9a7  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
 # must print: licence-manager: OK and enfx-keytool: OK
 
 # 2. Back up the database and keep the current files
 sudo install -d -m 0700 /var/backups/enforix
-cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-b9c4611.dump > /dev/null; cd ~
+cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-c852da2.dump > /dev/null; cd ~
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
 sudo cp -p /opt/enforix/bin/enfx-keytool /opt/enforix/bin/enfx-keytool.prev
 
@@ -66,7 +67,7 @@ curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
 ```
 
-Expected: `OK` twice, then `active` twice, `version=b9c4611`, `Central 200`, `Portal 200`.
+Expected: `OK` twice, then `active` twice, `version=c852da2`, `Central 200`, `Portal 200`.
 
 Then in Central → **Releases & updates**: for the next version (0.1.10) type the version, choose the MSI, add a line of "What's new" and click **Upload**: it becomes the portal download and the automatic update. The Automatic update box shows "✓ Ready". **Application log** shows the request lines; **Audit log → Verify audit trail** shows "Intact".
 
