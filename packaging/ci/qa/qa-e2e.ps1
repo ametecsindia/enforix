@@ -64,7 +64,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
     if ($back) {
       Start-Sleep 1; $now = "window '$(& $title)'; tabs '$(& powershell.exe -NoProfile -File "$PSScriptRoot\chrome-tabs.ps1")'"
       $hit = $now -match "'$([regex]::Escape($hostname))\b|\|$([regex]::Escape($hostname))\b"
-      $real = @((($now -split "tabs '")[1].TrimEnd("'") -split '\|') + (& $title) | Where-Object { $_ -and $_ -notmatch "^(New Tab|What's New.*|Google Chrome)$" })
+      $real = @((($now -split "tabs '")[1].TrimEnd("'") -split '\|') + (& $title) | Where-Object { $_ -and $_ -notmatch "^(New Tab|Untitled|What's New.*|Google Chrome)$" })
       # a loading tab also shows the bare host for a moment: BLOCKED must hold on two polls in a row
       $ok = (($want -eq 'BLOCKED') -and $hit) -or (($want -eq 'OPEN') -and -not $hit -and $real); $streak = if ($ok) { $streak + 1 } else { 0 }
       if ($streak -ge 2) { $shown = $sw.Elapsed.TotalSeconds }
