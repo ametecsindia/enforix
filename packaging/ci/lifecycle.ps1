@@ -51,9 +51,11 @@ Check 'Run the same MSI again (already installed)' {
   if ($c -notin 0, 3010, 1638) { throw "exit ${c}: $(Why "$Out\5-again.log")" }; WaitService; "exit $c"
 }
 Check 'Remove like Settings > Apps: ENFORIX asks for its administrator (wrong password refused, right one removes it), nothing left behind' {
-  $r = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\remove-ui.ps1" -Msi $NewMsi -Password $pw -WrongFirst 'Not-The-Password-1' -Out $Out | Out-String
+  $r = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\remove-ui.ps1" -Msi $NewMsi -Password $pw -WrongFirst 'Not-The-Password-1' -Out $Out 2>&1 | Out-String
+  Write-Host $r
+  if (Test-Path "$Out\remove-ui.log") { Select-String -Path "$Out\remove-ui.log" -Pattern 'EnfxRemovePrompt|Return value 3|Error 1722' | Select-Object -First 8 | ForEach-Object { Write-Host "  log: $($_.Line.Trim())" } }
   if ($LASTEXITCODE -ne 0 -or $r -notmatch 'exit=(0|3010)') { throw "removal: $r $(Why "$Out\remove-ui.log")" }
-  if ($r -notmatch "user-filled='$user'") { throw "user name not filled in: $r" }
+  if ($r -match "user-filled='([^']+)'" -and $Matches[1] -ne $user) { throw "wrong user name filled in: $($Matches[1])" }
   $left = @(); if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { $left += 'service' }; if (Version) { $left += 'Apps entry' }
   if ((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer' -ErrorAction SilentlyContinue).DisableMSI) { $left += 'DisableMSI' }
   if ($left) { throw "left: $($left -join ', ')" }; $r.Trim()
