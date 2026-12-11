@@ -32,12 +32,21 @@ func restartChrome() {
 		return
 	}
 	time.Sleep(3 * time.Second) // Chrome saves its open tabs every few seconds
-	for _, pid := range pids {
-		if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid); err == nil {
-			windows.TerminateProcess(h, 0)
-			windows.CloseHandle(h)
+	// End the browser process (parent not chrome.exe) first so it never sees its tabs' processes
+	// die one by one; then anything left.
+	path, pids, browsers := chromeTree(session)
+	kill := func(list []uint32) {
+		for _, pid := range list {
+			if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid); err == nil {
+				windows.TerminateProcess(h, 0)
+				windows.CloseHandle(h)
+			}
 		}
 	}
+	kill(browsers)
+	time.Sleep(time.Second)
+	_, pids = chromeProcesses(session)
+	kill(pids)
 	for i := 0; i < 20; i++ { // wait until every Chrome process has ended
 		if _, left := chromeProcesses(session); len(left) == 0 {
 			break
@@ -78,15 +87,22 @@ func markChromeClean(session uint32) {
 	}
 }
 
-// chromeProcesses: chrome.exe processes in the user's session, and the browser's path.
 func chromeProcesses(session uint32) (string, []uint32) {
+	path, pids, _ := chromeTree(session)
+	return path, pids
+}
+
+// chromeTree: chrome.exe processes in the user's session, the browser's path, and the browser
+// processes (those not started by another chrome.exe).
+func chromeTree(session uint32) (string, []uint32, []uint32) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	defer windows.CloseHandle(snap)
 	var path string
 	var pids []uint32
+	parent := map[uint32]uint32{}
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
@@ -98,6 +114,7 @@ func chromeProcesses(session uint32) (string, []uint32) {
 			continue
 		}
 		pids = append(pids, e.ProcessID)
+		parent[e.ProcessID] = e.ParentProcessID
 		if path == "" {
 			if h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, e.ProcessID); err == nil {
 				buf := make([]uint16, windows.MAX_LONG_PATH)
@@ -109,7 +126,13 @@ func chromeProcesses(session uint32) (string, []uint32) {
 			}
 		}
 	}
-	return path, pids
+	var browsers []uint32
+	for pid, pp := range parent {
+		if _, child := parent[pp]; !child {
+			browsers = append(browsers, pid)
+		}
+	}
+	return path, pids, browsers
 }
 
 // startAsUser starts a program on the desktop of the user signed in to session.
