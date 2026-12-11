@@ -409,8 +409,29 @@ func (c *Central) auditPage(w http.ResponseWriter, r *http.Request, s *sess) {
 		WHERE ($1='' OR actor ILIKE '%'||$1||'%' OR action ILIKE '%'||$1||'%' OR entity_id=$1 OR detail::text ILIKE '%'||$1||'%')
 		  AND ($2::timestamptz IS NULL OR ts >= $2) AND ($3::timestamptz IS NULL OR ts < $3)
 		ORDER BY id DESC LIMIT $4 OFFSET $5`, q, day(from, 0), day(to, 1), per+1, page*per)
-	body := `<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Who, action (e.g. subscription.renewed) or item ID" style="flex:1"><label>From <input type="date" name="from" value="` + e(from) + `"></label><label>To <input type="date" name="to" value="` + e(to) + `"></label><button>Search</button></form>
-<p class="muted">Append-only record of licence, customer, order, ticket, settings and staff actions. Times are IST. <a href="/export/audit">Download the full log as CSV</a> (admin).</p></div><div class="card"><table><tr><th>Time (IST)</th><th>Who</th><th>Action</th><th>Item</th><th>Detail</th></tr>`
+	check := ""
+	if r.FormValue("verify") == "1" {
+		v, err := licensing.VerifyAuditChain(r.Context(), c.DB)
+		switch {
+		case err != nil:
+			check = `<div class="note e">Could not check the audit trail: ` + e(portal.ErrText(err)) + `</div>`
+		case v.OK:
+			check = `<div class="note">✓ Intact: ` + strconv.Itoa(v.Checked) + ` entries checked; none changed, removed or re-ordered.`
+			if v.Legacy > 0 {
+				check += ` (` + strconv.Itoa(v.Legacy) + ` older entries from before the check existed are not covered.)`
+			}
+			check += `</div>`
+		default:
+			at := ""
+			if v.BadID > 0 {
+				at = " at entry #" + strconv.FormatInt(v.BadID, 10)
+			}
+			check = `<div class="note e">✕ Tampering found` + at + `: ` + e(v.Problem) + ` (` + strconv.Itoa(v.Checked) + ` entries checked).</div>`
+		}
+	}
+	body := `<div class="card filters"><h3>Search the audit log ` + info("What it is: every staff action in Central, the portal and the licence server.\nHow to use: type who, an action or an item ID and/or choose From and To, then Search. Verify audit trail checks that no entry was changed or removed.") + `</h3><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Who, action (e.g. subscription.renewed) or item ID" style="flex:1"><label>From <input type="date" name="from" value="` + e(from) + `"></label><label>To <input type="date" name="to" value="` + e(to) + `"></label><button>Search</button></form>
+<div class="row" style="margin-top:8px"><form class="i" method="get" action="/audit"><input type="hidden" name="verify" value="1"><button class="p">Verify audit trail</button></form> ` + info("Re-checks the fingerprint of every entry and the link to the entry before it. Any changed, removed or inserted entry is reported.") + ` <a href="/export/audit">Export CSV</a> <span class="muted">(admin)</span></div>` + check + `
+<p class="muted">Append-only, tamper-evident record of licence, customer, order, ticket, settings and staff actions. Times are IST.</p></div><div class="card"><table><tr><th>Time (IST)</th><th>Who</th><th>Action</th><th>Item</th><th>Detail</th></tr>`
 	n := 0
 	if err == nil {
 		for rows.Next() {

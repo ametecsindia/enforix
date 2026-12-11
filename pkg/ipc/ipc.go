@@ -68,6 +68,12 @@ type Dispatcher struct {
 
 func NewDispatcher() *Dispatcher { return &Dispatcher{cmds: map[string]command{}} }
 
+// Quiet is an expected answer (for example "no policy applied" on a new PC):
+// returned to the caller but not written to the Application log.
+type Quiet string
+
+func (q Quiet) Error() string { return string(q) }
+
 func (d *Dispatcher) Register(name string, min Role, h Handler) { d.cmds[name] = command{min, h} }
 
 func (d *Dispatcher) Handle(c Caller, req Request) Response {
@@ -96,7 +102,9 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 		d.slow.Unlock()
 	}
 	if err != nil {
-		log.Printf("ERROR %s by %s: %v", req.Cmd, c.User, err) // shown in Help & Support > Application log
+		if _, routine := err.(Quiet); !routine {
+			log.Printf("ERROR %s by %s: %v", req.Cmd, c.User, err) // shown in Help & Support > Application log
+		}
 		return Response{Error: err.Error()}
 	}
 	b, err := json.Marshal(v)

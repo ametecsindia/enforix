@@ -626,9 +626,24 @@ const EVENT_TEXT = {
 };
 // Evidence tabs: "Export to PDF" saves the matching signed report (same branding as Audit Reports).
 const exportBtn = (kind) => isAuditor() ? `<button class="p" data-export="${kind}">Export to PDF</button>` : '';
+// Filters like SmartEPT's Audit trail: text contains, From/To date and time, Search, Export CSV.
+S.evq = { security: {}, admin: {} };
+const evText = (e) => [e.title || EVENT_TEXT[e.type] || e.type, e.summary || '', e.by || e.actor || '', e.type, ...(e.refs || []).map(([k, v]) => k + ' ' + v)].join(' ').toLowerCase();
+async function eventsFiltered(kind) {
+  const q = S.evq[kind], from = q.from ? new Date(q.from) : null, to = q.to ? new Date(q.to) : null;
+  const days = from ? Math.min(3660, Math.ceil((Date.now() - from) / 864e5) + 1) : 90;
+  const evs = (await api('events.list', { kind, days, limit: 5000 })) || [];
+  const words = (q.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return evs.filter((e) => { const t = new Date(e.ts); return (!from || t >= from) && (!to || t <= to) && words.every((w) => evText(e).includes(w)); });
+}
 async function eventsPage(kind, title, sub) {
-  const evs = await api('events.list', { kind, days: 90, limit: 500 });
-  return head(title, sub, (kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + exportBtn(kind === 'admin' ? 'administrator-audit' : 'security-violations')) + `<div class="wrap"><div class="card">${evs && evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(e.title || EVENT_TEXT[e.type] || e.type)}</b><div>${esc(e.summary || '')}</div>${(e.refs || []).length ? `<details><summary class="muted"><small>Reference details</small></summary><table class="refs">${e.refs.map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>` : ''}</td><td>${esc(e.by || e.actor || '')}</td></tr>`).join('')}</table>` : '<div class="empty">No events in the last 90 days.</div>'}</div>
+  const q = S.evq[kind], evs = await eventsFiltered(kind);
+  const filtered = q.q || q.from || q.to;
+  return head(title, sub, (kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + (isAuditor() ? '<button id="evcsv">Export CSV</button>' : '') + exportBtn(kind === 'admin' ? 'administrator-audit' : 'security-violations')) + `<div class="wrap">
+  <div class="card"><h3>Search the log</h3><div class="row"><input id="evq" data-kind="${kind}" value="${esc(q.q || '')}" placeholder="Contains… e.g. USB, policy, blocked, a user name" style="flex:1;min-width:240px">
+    <label style="margin:0">From <input type="datetime-local" id="evfrom" value="${esc(q.from || '')}"></label><label style="margin:0">To <input type="datetime-local" id="evto" value="${esc(q.to || '')}"></label>
+    <button class="p" id="evgo">Search</button>${filtered ? '<button id="evclear">Clear</button>' : ''}<span class="muted">${evs.length} ${evs.length === 1 ? 'entry' : 'entries'}${filtered ? '' : ' in the last 90 days'}</span></div></div>
+  <div class="card" style="margin-top:16px">${evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(e.title || EVENT_TEXT[e.type] || e.type)}</b><div>${esc(e.summary || '')}</div>${(e.refs || []).length ? `<details><summary class="muted"><small>Reference details</small></summary><table class="refs">${e.refs.map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>` : ''}</td><td>${esc(e.by || e.actor || '')}</td></tr>`).join('')}</table>` : `<div class="empty">${filtered ? 'No entries match the search.' : 'No events in the last 90 days.'}</div>`}</div>
   <p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
 }
 PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, conflict, drift and service health events');
@@ -930,6 +945,18 @@ function bind(page) {
   on('newkey', async () => { if (!confirm('Create a new recovery key? The old key stops working.')) return; const k = await api('admin.recovery_key'); showRecoveryKey(k.recovery_key, () => refreshStatus().then(route)); });
   on('cert', async () => { await certificate(); });
   on('recexit', async () => { await api('recovery.exit'); await refreshStatus(); route(); });
+  const evq = $('#evq');
+  if (evq) {
+    const kind = evq.dataset.kind, run = () => { const f = $('#evfrom').value, t = $('#evto').value; if (f && t && f > t) throw new Error('From must be on or before To.'); S.evq[kind] = { q: evq.value.trim(), from: f, to: t }; route(); };
+    on('evgo', run); evq.onkeydown = (e) => { if (e.key === 'Enter') try { run(); } catch (x) { toast(x.message, true); } };
+    on('evclear', () => { S.evq[kind] = {}; route(); });
+    on('evcsv', async () => {
+      const evs = await eventsFiltered(kind), cell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+      const csv = '\ufeff' + [['Time (IST)', 'What happened', 'Details', 'By', 'Reference details'], ...evs.map((e) => [IST(e.ts), e.title || EVENT_TEXT[e.type] || e.type, e.summary || '', e.by || e.actor || '', (e.refs || []).map(([k, v]) => k + ': ' + v).join('; ')])].map((r) => r.map(cell).join(',')).join('\r\n');
+      const p = await saveFiles([[`ENFORIX-${kind === 'admin' ? 'audit-log' : 'security-events'}-${new Date().toISOString().slice(0, 10)}.csv`, btoa(unescape(encodeURIComponent(csv)))]]);
+      toast(`Saved ${evs.length} entries to ${p[0]}`);
+    });
+  }
   on('chain', async () => { const v = await api('verify.run'); toast(v.log_broken_at ? `Integrity BROKEN at record ${v.log_broken_at}` : `Hash chain intact (${v.log_records} records)`, !!v.log_broken_at); });
   const q = $('#swq'); if (q) q.oninput = () => document.querySelectorAll('#swt tr').forEach((tr, i) => { if (i) tr.style.display = tr.textContent.toLowerCase().includes(q.value.toLowerCase()) ? '' : 'none'; });
 }

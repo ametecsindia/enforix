@@ -178,7 +178,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	d.Register("policy.current", A, func(ipc.Caller, json.RawMessage) (any, error) {
 		p, pv, err := a.Engine.Current()
 		if err != nil || p == nil {
-			return nil, errors.New("no policy applied")
+			return nil, ipc.Quiet("no policy applied")
 		}
 		return map[string]any{"policy": p, "seq": pv.Seq, "status": pv.Status, "verification": pv.Verify, "next_change": p.NextChange(a.now())}, nil
 	})

@@ -147,6 +147,9 @@ func TestCentralSignInAndLicences(t *testing.T) {
 	if _, b := sdo("/logs", nil); !strings.Contains(b, "cannot open") {
 		t.Fatal("support opened the application log")
 	}
+	if _, b := do("/audit?verify=1", nil); !strings.Contains(b, "Intact") {
+		t.Fatal("audit trail not verified as intact")
+	}
 	fmt.Fprintln(ring, `level=WARN msg="reminder e-mail failed" err="<smtp down>"`)
 	if _, b := do("/logs?lines=100", nil); !strings.Contains(b, "reminder e-mail failed") || !strings.Contains(b, "&lt;smtp down&gt;") || !strings.Contains(b, "Copy for developer") {
 		t.Fatal("application log not shown (or not escaped) to the owner")

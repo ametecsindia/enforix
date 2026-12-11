@@ -19,6 +19,7 @@ import (
 
 	"enforix.in/enforix/desktop/ui"
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/ipc"
 	"enforix.in/enforix/pkg/posture"
 	"enforix.in/enforix/pkg/winreg"
@@ -54,7 +55,11 @@ func main() {
 			return &f, json.Unmarshal(b, &f)
 		}
 	}
-	os.MkdirAll(*data, 0700)
+	os.MkdirAll(filepath.Join(*data, "logs"), 0700)
+	if w, err := applog.Open(agent.LogPath(*data)); err == nil { // same Application log as the service
+		log.SetOutput(io.MultiWriter(os.Stderr, w))
+	}
+	log.Printf("ENFORIX service %s starting (development harness)", cfg.Version)
 	a, err := agent.New(cfg)
 	if err != nil {
 		log.Fatal(err)

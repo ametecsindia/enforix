@@ -205,6 +205,9 @@
     // help
     'Getting help': 'Where to find answers and how to contact Ametecs.',
     'Diagnostics': 'What it is: a support file about ENFORIX on this PC (no personal data).\nHow to use: save it and send it with your question.',
+    'Search the log': 'What it is: find entries in this log.\nHow to use: type words the entry contains (for example USB, blocked or a user name) and/or choose From and To, then click Search. Export CSV saves exactly what the search shows.',
+    'From': 'Show entries on or after this date and time.',
+    'To': 'Show entries on or before this date and time.',
     'Application log': 'What it is: the latest messages from the ENFORIX service on this PC (start, stop, warnings and actions that failed). It has no browsing, documents or employee activity.\nWhy: Ametecs support can see what went wrong.\nHow to use: choose how many lines, click Load log, then Copy for developer and paste it into your support ticket.',
     'Show last': 'How many of the newest log lines to show.',
     'Something important is blocked?': 'Quick steps: add an exception, or use emergency recovery in Settings.',
