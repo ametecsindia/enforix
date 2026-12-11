@@ -20,7 +20,7 @@ function Ctl([string[]]$a, [string]$stdin = '') {
   if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a[0]) exit $LASTEXITCODE`: $((Get-Content "$Out\ctl-err.txt" -Raw) -replace '.*Password: ','')" }; ($o | Out-String)
 }
 # Browsers started by node inherit its stderr handle and keep the file open: one file per call.
-function Node([string[]]$a) { $e = "$Out\node-err-$((Get-Date).Ticks).txt"; $o = & node "$PSScriptRoot\qa-ui.mjs" @a 2>$e; if ($LASTEXITCODE -ne 0) { throw "qa-ui $($a[0]): $((Get-Content $e -Raw -ErrorAction SilentlyContinue) -replace '\s+',' ')" }; ($o | Select-Object -Last 1) | ConvertFrom-Json }
+function QaUi([string[]]$a) { $e = "$Out\node-err-$((Get-Date).Ticks).txt"; $o = & node.exe "$PSScriptRoot\qa-ui.mjs" @a 2>$e; if ($LASTEXITCODE -ne 0) { throw "qa-ui $($a[0]): $((Get-Content $e -Raw -ErrorAction SilentlyContinue) -replace '\s+',' ')" }; ($o | Select-Object -Last 1) | ConvertFrom-Json }
 function Policy { (Ctl @('current') | ConvertFrom-Json).policy }
 $script:rid = 0
 function Apply($p) {
@@ -32,24 +32,33 @@ function Rule($cat, $target, $action, $title = 'QA') { $script:rid++; [pscustomo
 function Events($kind) { @(Ctl @('events', '-kind', $kind, '-days', '1') | ConvertFrom-Json) }
 function NewEvents($kind, [datetime]$since) { @(Events $kind | Where-Object { ([datetime]$_.ts).ToUniversalTime() -ge $since.ToUniversalTime().AddSeconds(-1) }) }
 $browsers = @(@('Chrome', 'chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"), @('Edge', 'msedge', "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe")) | Where-Object { Test-Path $_[2] }
-function Blocked($ch, [string[]]$urls) { @(Node (@('check', $ch) + $urls)) }
+function Blocked($ch, [string[]]$urls) { @(QaUi (@('check', $ch) + $urls)) }
 function Expect($ch, [string[]]$block, [string[]]$open) {
   $r = Blocked $ch ($block + $open); $bad = @()
   foreach ($x in $r) { $want = $block -contains $x.url; if ($x.blocked -ne $want) { $bad += "$($x.url) $(if ($want) { 'OPENED (should be blocked)' } else { "BLOCKED (should open) $($x.error)" })" } }
   if ($bad) { throw ($bad -join '; ') }; "$(@($block).Count) blocked, $(@($open).Count) open as expected"
 }
 # Starts a real browser kept open on $url, runs $change, returns seconds from the change until the open browser shows $want.
-function LiveEffect($ch, $url, [scriptblock]$change, [string]$want, [int]$limit = 120) {
+function LiveEffect($ch, $url, [scriptblock]$change, [string]$want, [int]$limit = 45) {
   $log = "$Out\live-$ch-$((Get-Date).Ticks).log"
-  $p = Start-Process node -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'live', $ch, $url, "`"$log`"", ($limit + 40) -PassThru -WindowStyle Hidden
+  $p = Start-Process node.exe -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'live', $ch, $url, "`"$log`"", ($limit + 40) -PassThru -WindowStyle Hidden
   $t = (Get-Date).AddSeconds(30); while (-not (Test-Path $log) -and (Get-Date) -lt $t) { Start-Sleep 1 }; Start-Sleep 4
   $first = (Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 1)
   $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); & $change | Out-Null
+  $tStart = Get-Date
+  $find = { param($after) Get-Content $log | Where-Object { [int64]($_ -split ' ')[0] -gt $after -and ($_ -split ' ')[1] -eq $want } | Select-Object -First 1 }
   $hit = $null; $deadline = (Get-Date).AddSeconds($limit)
-  while (-not $hit -and (Get-Date) -lt $deadline) { Start-Sleep 1; $hit = Get-Content $log | Where-Object { [int64]($_ -split ' ')[0] -gt $t0 -and ($_ -split ' ')[1] -eq $want } | Select-Object -First 1 }
+  while (-not $hit -and (Get-Date) -lt $deadline) { Start-Sleep 1; $hit = & $find $t0 }
+  $gp = @(Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-GroupPolicy/Operational'; Id = 4004, 4006, 8004, 8006; StartTime = $tStart.AddSeconds(-1) } -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id)@+$([int]($_.TimeCreated - $tStart).TotalSeconds)s" }) -join ','
+  if (-not $hit) {
+    # Diagnosis: does a manual Group Policy refresh make the open browser re-read its policy?
+    $t1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); gpupdate /target:computer /force | Out-Null
+    $d2 = (Get-Date).AddSeconds(45); $hit2 = $null; while (-not $hit2 -and (Get-Date) -lt $d2) { Start-Sleep 1; $hit2 = & $find $t1 }
+    Stop-Process $p -Force -ErrorAction SilentlyContinue
+    throw "still not $want in the open browser $limit s after saving (GP refresh events after save: $(if ($gp) { $gp } else { 'none' })); after a manual 'gpupdate /force': $(if ($hit2) { "$want after $([math]::Round(([int64]($hit2 -split ' ')[0] - $t1)/1000,1)) s" } else { "still not $want after 45 s" })"
+  }
   Stop-Process $p -Force -ErrorAction SilentlyContinue
-  if (-not $hit) { throw "still not $want in the open browser $limit s after saving (before: $first; last: $(Get-Content $log | Select-Object -Last 1))" }
-  [math]::Round(([int64]($hit -split ' ')[0] - $t0) / 1000, 1)
+  "$([math]::Round(([int64]($hit -split ' ')[0] - $t0) / 1000, 1)) s (GP refresh events: $gp)"
 }
 
 # ------------------------------------------------------------------ install
@@ -84,11 +93,11 @@ Check 'Temporary exception for chatgpt.com (2 minutes): opens now, blocked again
 foreach ($b in $browsers) {
   Check "$($b[0]) left open: newly blocked website (wikipedia.org) is blocked in the already-open browser - seconds from save" {
     $s = LiveEffect $b[1] 'https://www.wikipedia.org/' { $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'wikipedia.org' } 'block' 'Blocked website: wikipedia.org'; Apply $p } 'BLOCKED'
-    if ($s -gt 30) { throw "took $s s (over 30 s)" }; "$s s"
+    if ([double]($s -split ' ')[0] -gt 30) { throw "took $s (over 30 s)" }; $s
   }
   Check "$($b[0]) left open: unblocked website opens again in the already-open browser - seconds from save" {
     $s = LiveEffect $b[1] 'https://www.wikipedia.org/' { $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.target.domain -eq 'wikipedia.org') }); Apply $p } 'OPEN'
-    if ($s -gt 30) { throw "took $s s (over 30 s)" }; "$s s"
+    if ([double]($s -split ' ')[0] -gt 30) { throw "took $s (over 30 s)" }; $s
   }
 }
 Check 'Audit mode: blocked categories open in the browser (recorded only)' {
@@ -100,7 +109,7 @@ foreach ($b in $browsers) {
     $key = if (Test-Path "HKLM:\SOFTWARE\Policies\$(if ($b[1] -eq 'chrome') { 'Google\Chrome' } else { 'Microsoft\Edge' })\URLBlocklist") { 'block list present while in Audit' } else { 'no block list while in Audit' }
     $s = try { LiveEffect $b[1] 'https://www.netflix.com/' { $p = Policy; $p.mode = 'enforce'; Apply $p } 'BLOCKED' } catch { $err = "$_" }
     $p = Policy; $p.mode = 'audit'; Apply $p | Out-Null; Start-Sleep 3
-    if ($err) { throw "$key; $err" }; if ($s -gt 30) { throw "$key; took $s s (over 30 s)" }; "$key; $s s"
+    if ($err) { throw "$key; $err" }; if ([double]($s -split ' ')[0] -gt 30) { throw "$key; took $s (over 30 s)" }; "$key; $s"
   }
 }
 Check 'Back to Enforce' { $p = Policy; $p.mode = 'enforce'; "saved in $([math]::Round((Apply $p),1)) s" }
@@ -178,20 +187,21 @@ Check 'Application log: no ERROR lines after normal use' { $l = Ctl @('logs', '-
 
 # ------------------------------------------------------------------ desktop app (real WebView2 window)
 & "$PSScriptRoot\..\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out | Out-Null
-function StartApp { $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
-  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''
-  $t = (Get-Date).AddSeconds(40); do { Start-Sleep 2; try { if (Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page') { break } } catch { } } while ((Get-Date) -lt $t)
+function StartApp { $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = '1'
+  $pf = "$env:LOCALAPPDATA\ENFORIX\WebView2\EBWebView\DevToolsActivePort"; Remove-Item $pf -ErrorAction SilentlyContinue
+  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''; $env:ENFX_DESKTOP_DEBUG = ''
+  $t = (Get-Date).AddSeconds(40); do { Start-Sleep 2; if (Test-Path $pf) { $port = [int](Get-Content $pf -First 1) }; try { if (Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page') { break } } catch { } } while ((Get-Date) -lt $t)
   Start-Sleep 8; @($p, $port) }
 function StopApp($p) { if (-not $p.HasExited) { Stop-Process $p -Force }; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
 Check 'Every page: no internal labels, raw errors or empty pages; no pop-ups while browsing' {
-  $p, $port = StartApp; try { $c = Node @('crawl', $port, $Out) } finally { StopApp $p }
+  $p, $port = StartApp; try { $c = QaUi @('crawl', $port, $Out) } finally { StopApp $p }
   $c | ConvertTo-Json -Depth 6 | Set-Content "$Out\ui-crawl.json"
   $bad = @($c.pages | Where-Object { $_.issues.Count }); $c.pages | ForEach-Object { Write-Host "UIPAGE $($_.page) [$($_.label)] $($_.chars) chars $($_.issues -join ' / ')" }
   if ($c.dialogs.Count) { throw "pop-ups: $($c.dialogs -join ' | ')" }
   if ($bad) { throw "$($bad.Count) of $(@($c.pages).Count) pages: $(($bad | ForEach-Object { "$($_.page): $($_.issues -join ', ')" }) -join ' || ')" }; "$(@($c.pages).Count) pages clean"
 }
 Check 'Routine changes in the app: one sign-in, no pop-ups, "Changes saved" each time' {
-  $p, $port = StartApp; try { $c = Node @('change', $port, $user, $pw) } finally { StopApp $p }
+  $p, $port = StartApp; try { $c = QaUi @('change', $port, $user, $pw) } finally { StopApp $p }
   $c | ConvertTo-Json -Depth 6 | Set-Content "$Out\ui-change.json"; $bad = @()
   if ($c.signInPrompts -gt 1) { $bad += "asked to sign in $($c.signInPrompts) times" }
   if ($c.dialogs.Count) { $bad += "pop-ups: $($c.dialogs -join ' | ')" }
@@ -199,9 +209,9 @@ Check 'Routine changes in the app: one sign-in, no pop-ups, "Changes saved" each
   if ($bad) { throw ($bad -join '; ') }; "sign-ins: $($c.signInPrompts); $(($c.steps | ForEach-Object { "$($_.name) $([math]::Round($_.ms/1000,1)) s" }) -join ', ')"
 }
 Check 'Quick check (Help & Support): Enforce PC shows no problem; Audit mode is flagged' {
-  $p, $port = StartApp; try { $e = Node @('quick', $port) } finally { StopApp $p }
+  $p, $port = StartApp; try { $e = QaUi @('quick', $port) } finally { StopApp $p }
   $pol = Policy; $pol.mode = 'audit'; Apply $pol | Out-Null
-  $p, $port = StartApp; try { $a = Node @('quick', $port) } finally { StopApp $p }
+  $p, $port = StartApp; try { $a = QaUi @('quick', $port) } finally { StopApp $p }
   $pol = Policy; $pol.mode = 'enforce'; Apply $pol | Out-Null
   Write-Host "QUICK-ENFORCE $($e.text -replace '\s+',' ')"; Write-Host "QUICK-AUDIT $($a.text -replace '\s+',' ')"
   $bad = @(); if ($e.text -match 'Not working|not applied|problem|Fix it') { $bad += 'Enforce PC reported a problem' }
@@ -212,7 +222,7 @@ if ($haveAD) {
   Check 'Security Events page open: a blocked AnyDesk appears without reloading (live)' {
     $p, $port = StartApp; $ready = "$Out\events-ready.txt"; Remove-Item $ready -ErrorAction SilentlyContinue
     $jo = "$Out\events-out.txt"; $je = "$Out\events-err.txt"
-    $j = Start-Process node -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'events', $port, "`"$ready`"", 'AnyDesk', 45 -PassThru -WindowStyle Hidden -RedirectStandardOutput $jo -RedirectStandardError $je
+    $j = Start-Process node.exe -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'events', $port, "`"$ready`"", 'AnyDesk', 45 -PassThru -WindowStyle Hidden -RedirectStandardOutput $jo -RedirectStandardError $je
     $t = (Get-Date).AddSeconds(40); while (-not (Test-Path $ready) -and (Get-Date) -lt $t) { Start-Sleep 1 }
     try { Start-Process $ad -ErrorAction Stop | Out-Null } catch { }; WaitGone 10 | Out-Null
     $j.WaitForExit(120000) | Out-Null; StopApp $p
