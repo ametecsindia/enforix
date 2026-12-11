@@ -8,6 +8,7 @@ package ipc
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 )
@@ -87,6 +88,7 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 	v, err := cmd.h(c, req.Args)
 	if took := time.Since(t0); took > time.Second {
 		d.slow.Lock()
+		log.Printf("SLOW %s took %s", req.Cmd, took.Round(time.Millisecond))
 		d.slow.list = append(d.slow.list, fmt.Sprintf("%s %s took %s", t0.UTC().Format(time.RFC3339), req.Cmd, took.Round(time.Millisecond)))
 		if len(d.slow.list) > 20 {
 			d.slow.list = d.slow.list[1:]
@@ -94,6 +96,7 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 		d.slow.Unlock()
 	}
 	if err != nil {
+		log.Printf("ERROR %s by %s: %v", req.Cmd, c.User, err) // shown in Help & Support > Application log
 		return Response{Error: err.Error()}
 	}
 	b, err := json.Marshal(v)

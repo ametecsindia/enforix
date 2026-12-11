@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/server/licensing"
 )
 
@@ -33,7 +35,8 @@ func TestCentralSignInAndLicences(t *testing.T) {
 	Migrate(ctx, db)
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	lic := licensing.New(db, priv, "admintoken-admintoken-admintoken-1")
-	c := &Central{DB: db, Lic: lic, API: lic.Handler(), AdminToken: "admintoken-admintoken-admintoken-1"}
+	ring := applog.NewRing(100)
+	c := &Central{DB: db, Lic: lic, API: lic.Handler(), AdminToken: "admintoken-admintoken-admintoken-1", Log: ring}
 	ts := httptest.NewServer(c.Handler())
 	defer ts.Close()
 
@@ -140,6 +143,13 @@ func TestCentralSignInAndLicences(t *testing.T) {
 	}
 	if _, b := sdo("/staff", nil); !strings.Contains(b, "cannot open") {
 		t.Fatal("support opened staff page")
+	}
+	if _, b := sdo("/logs", nil); !strings.Contains(b, "cannot open") {
+		t.Fatal("support opened the application log")
+	}
+	fmt.Fprintln(ring, `level=WARN msg="reminder e-mail failed" err="<smtp down>"`)
+	if _, b := do("/logs?lines=100", nil); !strings.Contains(b, "reminder e-mail failed") || !strings.Contains(b, "&lt;smtp down&gt;") || !strings.Contains(b, "Copy for developer") {
+		t.Fatal("application log not shown (or not escaped) to the owner")
 	}
 	// unauthenticated
 	res, _ := http.Get(ts.URL + "/customers")

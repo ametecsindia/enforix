@@ -113,6 +113,9 @@ func (a *Agent) EndpointID() string { return sign.Fingerprint(a.key.Public()) }
 
 func (a *Agent) now() time.Time { t, _ := a.Store.Now(); return t }
 
+// LogPath is the service's Application log (Help & Support).
+func LogPath(dataDir string) string { return filepath.Join(dataDir, "logs", "enforix.log") }
+
 // DataDir is where this agent keeps its database, keys and certificates.
 func (a *Agent) DataDir() string { return a.cfg.DataDir }
 

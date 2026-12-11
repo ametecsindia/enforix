@@ -23,6 +23,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -36,6 +37,7 @@ import (
 	"flag"
 	"fmt"
 
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/sign"
 	"enforix.in/enforix/server/central"
 	"enforix.in/enforix/server/licensing"
@@ -45,7 +47,9 @@ import (
 var Version = "dev" // set by -ldflags at release build
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ring := applog.NewRing(5000) // Central > Application log
+	log := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stdout, ring), nil))
+	slog.SetDefault(log)
 	must := func(err error, what string) {
 		if err != nil {
 			log.Error(what, "err", err)
@@ -141,7 +145,7 @@ func main() {
 	if ca := os.Getenv("ENFX_CENTRAL_LISTEN"); ca != "" {
 		must(central.Migrate(ctx, db), "migrate central")
 		c := &central.Central{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: os.Getenv("ENFX_CENTRAL_INSECURE") != "1",
-			Portal: p, Version: Version, KeyID: sign.KeyID(key.Public()), UpdatesDir: os.Getenv("ENFX_UPDATES_DIR"), MSIPath: os.Getenv("ENFX_PORTAL_MSI"), Sandbox: p != nil && p.SandboxPayments}
+			Portal: p, Version: Version, KeyID: sign.KeyID(key.Public()), UpdatesDir: os.Getenv("ENFX_UPDATES_DIR"), MSIPath: os.Getenv("ENFX_PORTAL_MSI"), Sandbox: p != nil && p.SandboxPayments, Log: ring}
 		cs := &http.Server{Addr: ca, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 		go func() {
 			<-ctx.Done()

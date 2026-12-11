@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/devkey"
 	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
@@ -369,6 +370,11 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			}
 		}
 		return rs, err
+	})
+	d.Register("logs.tail", A, func(_ ipc.Caller, raw json.RawMessage) (any, error) {
+		var q struct{ Lines int }
+		json.Unmarshal(raw, &q)
+		return applog.Tail(LogPath(a.cfg.DataDir), q.Lines), nil
 	})
 	d.Register("diagnostics", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.Diagnostics(), nil })
 	d.Register("report.kinds", E, func(ipc.Caller, json.RawMessage) (any, error) { return evidence.Kinds, nil })

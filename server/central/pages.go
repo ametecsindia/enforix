@@ -32,14 +32,14 @@ func when(t *time.Time) string {
 const CSS = portal.CSS
 
 var nav = [][2]string{{"/", "Dashboard"}, {"/customers", "Customers"}, {"/licences", "Licences"}, {"/pcs", "PCs"}, {"/trials", "Free trials"}, {"/orders", "Orders & invoices"}, {"/plans", "Plans & pricing"},
-	{"/tickets", "Support tickets"}, {"/offline", "Offline activation"}, {"/releases", "Releases & updates"}, {"/reports", "Reports & exports"}, {"/audit", "Audit log"},
+	{"/tickets", "Support tickets"}, {"/offline", "Offline activation"}, {"/releases", "Releases & updates"}, {"/reports", "Reports & exports"}, {"/audit", "Audit log"}, {"/logs", "Application log"},
 	{"/settings", "Settings & system"}, {"/staff", "Staff accounts"}, {"/password", "Change password"}}
 
 func (c *Central) page(w http.ResponseWriter, s *sess, title, body string) {
 	var b strings.Builder
 	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX Central</b><small>Enforce. Protect. Comply.</small></div></div>`)
 	b.WriteString(portal.Nav(s.Path, nav, func(p string) bool {
-		return (p == "/staff" && s.Role != Owner) || (p == "/offline" && rank[s.Role] < rank[Admin])
+		return (p == "/staff" && s.Role != Owner) || ((p == "/offline" || p == "/logs") && rank[s.Role] < rank[Admin])
 	}, map[string]string{"/subscriptions/": "/customers", "/activations/": "/customers", "/portal-users/": "/customers", "/invoices/": "/orders", "/export/": "/reports"}))
 	b.WriteString(`<div class="me">` + e(s.Name) + ` · ` + e(s.Role) + `<br>` + e(s.Email) + `<form method="post" action="/logout">` + csrf(s) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + `</main><script src="/static/pw.js" defer></script></html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

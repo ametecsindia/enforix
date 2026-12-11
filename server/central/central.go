@@ -24,6 +24,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/passwd"
 	"enforix.in/enforix/server/licensing"
 	"enforix.in/enforix/server/portal"
@@ -57,9 +58,10 @@ type Central struct {
 	Portal *portal.Portal
 	// For the System and Releases pages.
 	Version, KeyID string
-	UpdatesDir     string // e.g. /srv/enforix/updates/v1/stable (manifest.json + MSIs)
-	MSIPath        string // MSI the portal serves for downloads
-	Sandbox        bool   // ENFX_PAYMENT_SANDBOX is on (warn: never on production)
+	UpdatesDir     string       // e.g. /srv/enforix/updates/v1/stable (manifest.json + MSIs)
+	MSIPath        string       // MSI the portal serves for downloads
+	Sandbox        bool         // ENFX_PAYMENT_SANDBOX is on (warn: never on production)
+	Log            *applog.Ring // Application log (Help); nil hides the messages
 }
 
 const schema = `
@@ -238,6 +240,8 @@ func (c *Central) Handler() http.Handler {
 	m.HandleFunc("POST /settings/razorpay/test", c.guard(Owner, c.testRazorpay))
 	m.HandleFunc("POST /settings/razorpay/remove", c.guard(Owner, c.removeRazorpay))
 	m.HandleFunc("GET /audit", c.guard(Support, c.auditPage))
+	m.HandleFunc("GET /logs", c.guard(Admin, c.logsPage))
+	m.HandleFunc("GET /static/log.js", serveLogJS)
 	m.HandleFunc("GET /staff", c.guard(Owner, c.staffPage))
 	m.HandleFunc("POST /staff", c.guard(Owner, c.addStaff))
 	m.HandleFunc("POST /staff/{id}/disable", c.guard(Owner, c.disableStaff))
