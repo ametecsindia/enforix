@@ -294,6 +294,9 @@ func (a AppControl) Deploy(states map[string]*policy.CategoryState) error {
 			if err := a.Runner.Activate(id, docs[id]); errors.Is(err, ErrNoAppControl) {
 				// ponytail: watcher ends programs ~1 s after start; App Control would stop the launch itself.
 				val = watchMode + val
+				if cur != "" && !strings.HasPrefix(cur, watchMode) {
+					a.Runner.Remove(id) // the earlier App Control policy would keep old rules active and survive uninstall
+				}
 			} else if err != nil {
 				return fmt.Errorf("application blocking: %w", err)
 			}
@@ -301,7 +304,7 @@ func (a AppControl) Deploy(states map[string]*policy.CategoryState) error {
 				return err
 			}
 		case docs[id] == "" && cur != "":
-			if a.Runner != nil && !strings.HasPrefix(cur, watchMode) {
+			if a.Runner != nil {
 				if err := a.Runner.Remove(id); err != nil {
 					return fmt.Errorf("application blocking: %w", err)
 				}

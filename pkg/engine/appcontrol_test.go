@@ -93,7 +93,7 @@ func TestAppControlWithoutConfigCI(t *testing.T) {
 	if ch, _ := a.Plan(states); len(ch) != 0 {
 		t.Fatalf("re-apply plans changes: %v", ch)
 	}
-	if err := a.Deploy(map[string]*policy.CategoryState{}); err != nil || r.removed || st["ci."+ciEnforceID] != "" {
+	if err := a.Deploy(map[string]*policy.CategoryState{}); err != nil || !r.removed || st["ci."+ciEnforceID] != "" {
 		t.Fatal(err, r.removed, st)
 	}
 }

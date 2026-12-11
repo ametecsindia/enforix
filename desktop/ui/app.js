@@ -1033,7 +1033,7 @@ function showRecoveryKey(key, after) {
   $('#rkok').onchange = (e) => { $('#rkdone').disabled = !e.target.checked; };
   $('#rkprint').onclick = () => { document.body.classList.add('printing-key'); window.print(); document.body.classList.remove('printing-key'); };
   $('#rksave').onclick = async () => { const p = await saveFiles([[`ENFORIX-recovery-key-${S.status.installation_id}.txt`, btoa(`ENFORIX recovery key\r\nInstallation ID: ${S.status.installation_id}\r\n\r\n${key}\r\n\r\nKeep this safe and away from the PC. It resets the ENFORIX administrator password.\r\n`)]]); toast('Saved ' + p[0] + '. Move it off this PC.'); };
-  $('#rkdone').onclick = () => { m.remove(); if (after) after(); };
+  $('#rkdone').onclick = () => { api('admin.recovery_saved').catch(() => {}); m.remove(); if (after) after(); };
 }
 
 async function afterSignIn(r) {
