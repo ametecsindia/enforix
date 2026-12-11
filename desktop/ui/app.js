@@ -454,7 +454,7 @@ const COMMON_SITES = {
   'Social media': ['facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'linkedin.com', 'snapchat.com', 'sharechat.com', 'pinterest.com', 'reddit.com', 'quora.com', 'threads.net'],
   'Video and music': ['youtube.com', 'netflix.com', 'primevideo.com', 'hotstar.com', 'jiocinema.com', 'sonyliv.com', 'zee5.com', 'mxplayer.in', 'spotify.com', 'gaana.com', 'jiosaavn.com', 'twitch.tv'],
   'Chat and messaging': ['web.whatsapp.com', 'web.telegram.org', 'discord.com', 'messenger.com', 'signal.org'],
-  'AI tools': ['chatgpt.com', 'chat.openai.com', 'openai.com', 'gemini.google.com', 'aistudio.google.com', 'notebooklm.google.com', 'claude.ai', 'copilot.microsoft.com', 'perplexity.ai', 'deepseek.com', 'chat.deepseek.com', 'grok.com', 'meta.ai', 'chat.mistral.ai', 'poe.com', 'character.ai', 'you.com', 'huggingface.co', 'phind.com', 'quillbot.com'],
+  'AI tools': ['chatgpt.com', 'chat.openai.com', 'openai.com', 'oaistatic.com', 'oaiusercontent.com', 'gemini.google.com', 'aistudio.google.com', 'notebooklm.google.com', 'claude.ai', 'copilot.microsoft.com', 'perplexity.ai', 'deepseek.com', 'chat.deepseek.com', 'grok.com', 'meta.ai', 'chat.mistral.ai', 'poe.com', 'character.ai', 'you.com', 'huggingface.co', 'phind.com', 'quillbot.com'],
   'Games and betting': ['roblox.com', 'epicgames.com', 'steampowered.com', 'poki.com', 'crazygames.com', 'dream11.com', 'mpl.live', 'bet365.com', '1xbet.com', 'stake.com'],
   'Job sites': ['naukri.com', 'indeed.com', 'foundit.in', 'shine.com', 'apna.co', 'timesjobs.com'],
   'File sharing and personal cloud': ['dropbox.com', 'mega.nz', 'wetransfer.com', 'terabox.com', 'mediafire.com', 'box.com', 'gofile.io', 'pcloud.com'],

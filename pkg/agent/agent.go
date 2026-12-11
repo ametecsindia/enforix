@@ -558,6 +558,13 @@ func (a *Agent) Run(ctx context.Context) {
 		a.Store.Append(store.Event{Kind: "security", Type: "clock.rollback_detected", Actor: "service", Outcome: "review", Detail: map[string]any{"behind": rb.String()}})
 	}
 	go a.ServeLAN(ctx)
+	seen := map[string]time.Time{} // one event per program per minute
+	go engine.WatchPrograms(ctx.Done(), func(p engine.RunningProgram, path, rule string) {
+		if time.Since(seen[path]) > time.Minute {
+			seen[path] = time.Now()
+			a.Store.Append(store.Event{Kind: "security", Type: "app.blocked", Actor: "service", Outcome: "blocked", Detail: map[string]any{"program": p.Exe, "path": path, "rule": rule}})
+		}
+	})
 	nextReconcile := time.Now()
 	nextCheckpoint := time.Now().Add(time.Hour)
 	nextPrune := time.Now().Add(10 * time.Minute)

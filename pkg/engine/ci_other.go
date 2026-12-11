@@ -33,3 +33,8 @@ func (c *memCI) Active(id string) (bool, string) {
 	}
 	return false, "not deployed"
 }
+
+func refreshPolicy(devices bool) {}
+
+// WatchPrograms is Windows-only; development builds have nothing to end.
+func WatchPrograms(stop <-chan struct{}, ended func(p RunningProgram, path, rule string)) {}

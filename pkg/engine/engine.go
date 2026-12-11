@@ -161,6 +161,16 @@ func (e *Engine) Apply(p *policy.Policy, actor string) (*Result, error) {
 }
 
 func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error {
+	enf, _, _ := rulesFor(compiled)
+	watched.Lock()
+	watched.rules = enf
+	watched.Unlock()
+	changed, devices := false, false
+	defer func() {
+		if changed {
+			refreshPolicy(devices) // browsers and Windows re-read policy now, not at the next 15-90 minute refresh
+		}
+	}()
 	for _, a := range e.Adapters {
 		want, _ := a.Desired(compiled)
 		ch, _, err := plan(e.Reg, a.Scopes(), want, e.regState(a))
@@ -168,6 +178,10 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 			return err
 		}
 		st, err := apply(e.Reg, ch, want)
+		if len(ch) > 0 {
+			changed = true
+			devices = devices || a.Name() == "device-install" || a.Name() == "removable-storage"
+		}
 		if err != nil {
 			return err
 		}

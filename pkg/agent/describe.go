@@ -29,6 +29,7 @@ type EventView struct {
 }
 
 var eventTitles = map[string]string{
+	"app.blocked": "Blocked program stopped",
 	"admin.created": "ENFORIX administrator created", "admin.email_changed": "Administrator recovery e-mail changed", "admin.login": "Administrator signed in",
 	"admin.password_changed": "Administrator password changed", "admin.password_reset": "Administrator password reset", "admin.recovery_key_created": "New recovery key created",
 	"admin.reset_code_requested": "Password reset code requested", "asset.updated": "PC details updated", "certificate.documents_copy": "Installation certificate copied to Documents",
@@ -217,6 +218,8 @@ func Describe(e store.Event) EventView {
 		v.Summary = "The ENFORIX administrator signed in."
 	case "clock.rollback_detected":
 		v.Summary = "The PC's clock was set back by " + get("behind") + ". Exceptions and the licence still use the correct time."
+	case "app.blocked":
+		v.Summary = get("program") + " was running and was stopped, because the program rule \"" + get("rule") + "\" blocks it."
 	case "service.started":
 		v.Summary = "ENFORIX started protecting this PC (version " + get("version") + ")."
 	}
