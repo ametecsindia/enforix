@@ -127,6 +127,8 @@
     'Decision': 'Allowed or blocked under the current policy.',
     // system
     'Assessment*': 'What it is: the time of the last Windows security check.\nHow to use: click Run assessment to check again after fixing something.',
+    'Item': 'The Windows feature that was checked.',
+    'Notes': 'Things this policy cannot do on this PC, in plain words.',
     'What was checked': 'The Windows security item that was checked.',
     // policies
     'Effective policy': 'What it is: the policy in force on this PC now, its version and whether it is in Audit or Enforce mode.\nHow to use: Audit records only; Enforce blocks. Change it by applying a template.',

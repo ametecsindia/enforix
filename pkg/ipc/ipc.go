@@ -61,6 +61,8 @@ type Dispatcher struct {
 	}
 	// Session maps (token, transport caller) to the effective role.
 	Session func(token string, c Caller) Role
+	// Actor, if set, names who acts in logs (for example adds the signed-in ENFORIX administrator).
+	Actor func(token string, c Caller) string
 }
 
 func NewDispatcher() *Dispatcher { return &Dispatcher{cmds: map[string]command{}} }
@@ -77,6 +79,9 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 	}
 	if c.Role < cmd.min {
 		return Response{Error: fmt.Sprintf("access denied: %s requires %s (you are %s)%s", req.Cmd, cmd.min, c.Role, map[bool]string{true: "; sign in as the ENFORIX administrator"}[cmd.min == RoleAdmin])}
+	}
+	if d.Actor != nil {
+		c.User = d.Actor(req.Token, c)
 	}
 	t0 := time.Now()
 	v, err := cmd.h(c, req.Args)

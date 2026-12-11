@@ -110,7 +110,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	d.Register("status", E, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		p, pv, _ := a.Engine.Current()
 		ls := a.LicenceStatus()
-		out := map[string]any{"version": a.cfg.Version, "caller": c.User, "role": c.Role.String(), "licence_state": ls.State,
+		out := map[string]any{"version": a.cfg.Version, "caller": strings.SplitN(c.User, " [", 2)[0], "role": c.Role.String(), "licence_state": ls.State,
 			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "plan_features": ls.PlanFeatures(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
 		if ls.Licence != nil {
 			out["plan"] = licence.PlanNames[ls.Licence.EffectivePlan()]
@@ -333,7 +333,12 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		if x.Limit <= 0 || x.Limit > 5000 {
 			x.Limit = 500
 		}
-		return a.Store.Events(x.Kind, time.Now().AddDate(0, 0, -x.Days), x.Limit)
+		evs, err := a.Store.Events(x.Kind, time.Now().AddDate(0, 0, -x.Days), x.Limit)
+		out := make([]EventView, 0, len(evs))
+		for _, e := range evs {
+			out = append(out, Describe(e))
+		}
+		return out, err
 	})
 	d.Register("verify.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		cs, err := a.Engine.Verify()

@@ -96,6 +96,14 @@ func New(cfg Config) (*Agent, error) {
 	a.importAdminInit()
 	a.Disp = a.commands()
 	a.Disp.Session = a.role
+	a.Disp.Actor = func(token string, c ipc.Caller) string {
+		if token != "" && a.sessionOK(token, c.SID) {
+			if acc := a.admin(); acc != nil {
+				return c.User + " [ENFORIX admin " + acc.User + "]"
+			}
+		}
+		return c.User
+	}
 	return a, nil
 }
 
