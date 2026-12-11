@@ -32,9 +32,22 @@ func restartChrome() {
 		return
 	}
 	time.Sleep(3 * time.Second) // Chrome saves its open tabs every few seconds
+	path, pids, browsers := chromeTree(session)
+	// Close Chrome the normal way first (as the user, like clicking X) so it writes its open tabs
+	// on exit: a killed Chrome can come back with an older window (QA 2026-12-11).
+	// ponytail: several windows close one by one, so only the last one is restored (others stay in
+	// History); per-window restore would need Chrome's DevTools protocol.
+	if startAsUser(session, sys32exe("taskkill.exe")+" /IM chrome.exe", windows.CREATE_NO_WINDOW) == nil {
+		for i := 0; i < 32; i++ {
+			if _, left := chromeProcesses(session); len(left) == 0 {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		_, pids, browsers = chromeTree(session)
+	}
 	// End the browser process (parent not chrome.exe) first so it never sees its tabs' processes
 	// die one by one; then anything left.
-	path, pids, browsers := chromeTree(session)
 	kill := func(list []uint32) {
 		for _, pid := range list {
 			if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid); err == nil {
@@ -54,7 +67,7 @@ func restartChrome() {
 		time.Sleep(250 * time.Millisecond)
 	}
 	markChromeClean(session) // otherwise Chrome sees a crash and opens a New Tab instead of the tabs (QA 2026-12-11)
-	if err := startAsUser(session, `"`+path+`" --restore-last-session`); err != nil {
+	if err := startAsUser(session, `"`+path+`" --restore-last-session`, 0); err != nil {
 		log.Printf("WARNING Chrome was closed to apply the new website rules but could not be started again: %v", err)
 		return
 	}
@@ -64,16 +77,7 @@ func restartChrome() {
 // markChromeClean sets "exit_type" to "Normal" in each Chrome profile of the session's user, because
 // Chrome skips --restore-last-session after an unclean exit.
 func markChromeClean(session uint32) {
-	var tok windows.Token
-	if windows.WTSQueryUserToken(session, &tok) != nil {
-		return
-	}
-	home, err := tok.GetUserProfileDirectory()
-	tok.Close()
-	if err != nil {
-		return
-	}
-	prefs, _ := filepath.Glob(filepath.Join(home, `AppData\Local\Google\Chrome\User Data\*\Preferences`))
+	prefs, _ := filepath.Glob(filepath.Join(chromeData(session), `*\Preferences`))
 	for _, f := range prefs {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -136,7 +140,7 @@ func chromeTree(session uint32) (string, []uint32, []uint32) {
 }
 
 // startAsUser starts a program on the desktop of the user signed in to session.
-func startAsUser(session uint32, cmdline string) error {
+func startAsUser(session uint32, cmdline string, flags uint32) error {
 	var tok windows.Token
 	if err := windows.WTSQueryUserToken(session, &tok); err != nil {
 		return err
@@ -152,10 +156,28 @@ func startAsUser(session uint32, cmdline string) error {
 	si := windows.StartupInfo{Desktop: desk}
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
-	if err := windows.CreateProcessAsUser(tok, nil, cl, nil, nil, false, windows.CREATE_UNICODE_ENVIRONMENT, env, nil, &si, &pi); err != nil {
+	if err := windows.CreateProcessAsUser(tok, nil, cl, nil, nil, false, windows.CREATE_UNICODE_ENVIRONMENT|flags, env, nil, &si, &pi); err != nil {
 		return err
 	}
 	windows.CloseHandle(pi.Thread)
 	windows.CloseHandle(pi.Process)
 	return nil
+}
+
+// chromeData: the Chrome "User Data" folder of the user signed in to session ("" if unknown).
+func chromeData(session uint32) string {
+	var tok windows.Token
+	if windows.WTSQueryUserToken(session, &tok) != nil {
+		return ""
+	}
+	defer tok.Close()
+	home, err := tok.GetUserProfileDirectory()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, `AppData\Local\Google\Chrome\User Data`)
+}
+
+func sys32exe(name string) string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", name)
 }
