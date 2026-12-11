@@ -11,18 +11,46 @@ import (
 	"enforix.in/enforix/pkg/store"
 )
 
-// Uninstalling is an ENFORIX-administrator action: the administrator
-// authorises it in the app (valid 15 minutes), or the MSI is given the PC's
-// recovery key. A Windows administrator can still stop or delete the files
+// Uninstalling is an ENFORIX-administrator action. The uninstaller asks for
+// the ENFORIX administrator password or the recovery key (enforix-desktop
+// -remove, 0.1.11) and the service then allows removal for a few minutes, so
+// the MSI's SYSTEM check that follows passes. Silent removal: UNINSTALLKEY. A Windows administrator can still stop or delete the files
 // by hand; this gate stops casual removal through Settings > Apps.
 
-const uninstallWindow = 15 * time.Minute
+const uninstallWindow = 15 * time.Minute // in-app / enforixctl authorisation
+
+const removeWindow = 5 * time.Minute // removal window opened by the uninstaller's own prompt
 
 func (a *Agent) registerUninstall(d *ipc.Dispatcher) {
 	d.Register("uninstall.authorize", ipc.RoleAdmin, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		until := a.now().Add(uninstallWindow)
 		a.Store.Set("uninstall.until", until.UTC().Format(time.RFC3339))
 		a.logAdmin(c, "uninstall.authorised", "ok", map[string]any{"until": until})
+		return map[string]any{"until": until}, nil
+	})
+	// The uninstaller's prompt when the administrator password is lost: the
+	// recovery key, with the same lockout as administrator sign-in.
+	d.Register("uninstall.authorize_key", ipc.RoleEmployee, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		var x struct {
+			Key string `json:"key"`
+		}
+		json.Unmarshal(raw, &x)
+		acc := a.admin()
+		if acc == nil {
+			return map[string]any{"allowed": true}, nil
+		}
+		if l := a.lockedFor(); l > 0 {
+			return nil, errLocked(l)
+		}
+		if acc.RecoveryKey == "" || !checkSecret(acc.RecoveryKey, normKey(x.Key)) {
+			a.recordFail()
+			a.logAdmin(c, "uninstall.refused", "denied", map[string]any{"by": "recovery key"})
+			return nil, errors.New("the recovery key is not correct")
+		}
+		a.clearFails()
+		until := a.now().Add(removeWindow)
+		a.Store.Set("uninstall.until", until.UTC().Format(time.RFC3339))
+		a.logAdmin(c, "uninstall.authorised", "ok", map[string]any{"until": until, "by": "recovery key"})
 		return map[string]any{"until": until}, nil
 	})
 }

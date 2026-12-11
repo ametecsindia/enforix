@@ -27,6 +27,10 @@ func main() {
 		signManifest(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "publish" {
+		publishPending(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		evalLicence(os.Args[2:])
 		return

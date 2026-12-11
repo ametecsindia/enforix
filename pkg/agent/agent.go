@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	mrand "math/rand/v2"
 	"net/http"
 	"net/url"
@@ -54,6 +55,19 @@ type Config struct {
 	UpdateKeysPEM []byte                     // Ametecs update-manifest verification keys (public)
 	UpdateURL     string                     // https://updates.enforix.in/v1/stable/manifest.json
 	RunInstaller  func(msiPath string) error // starts msiexec detached (Windows)
+	LANListen     string                     // office network reports listener; default ":47820"
+	Firewall      func(open bool) error      // adds/removes the Windows Firewall rule for LANPort (Windows)
+	// Watchers are further sources of security events (Windows: App Control log, removable drives,
+	// policy registry changes). Each runs until ctx ends.
+	Watchers []func(ctx context.Context, h WatchHooks)
+}
+
+// WatchHooks is what a watcher may do: record an event, read the current setting of a category,
+// and ask for the applied settings to be checked (and put back) now.
+type WatchHooks struct {
+	Emit      func(store.Event)
+	State     func(cat string) (st *policy.CategoryState, enforced bool)
+	Reconcile func()
 }
 
 type Agent struct {
@@ -64,6 +78,7 @@ type Agent struct {
 	issuers sign.Keyring
 	Disp    *ipc.Dispatcher
 	sess    adminSessions
+	lan     lanState
 }
 
 func New(cfg Config) (*Agent, error) {
@@ -89,9 +104,18 @@ func New(cfg Config) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{cfg: cfg, Store: st, key: key, issuers: sign.NewKeyring(pubs...), Engine: engine.New(st, cfg.Reg, cfg.Probes)}
+	a.lan.kick = make(chan struct{}, 1)
 	a.importAdminInit()
 	a.Disp = a.commands()
 	a.Disp.Session = a.role
+	a.Disp.Actor = func(token string, c ipc.Caller) string {
+		if token != "" && a.sessionOK(token, c.SID) {
+			if acc := a.admin(); acc != nil {
+				return c.User + " [ENFORIX admin " + acc.User + "]"
+			}
+		}
+		return c.User
+	}
 	return a, nil
 }
 
@@ -100,6 +124,9 @@ func (a *Agent) Close() error { return a.Store.Close() }
 func (a *Agent) EndpointID() string { return sign.Fingerprint(a.key.Public()) }
 
 func (a *Agent) now() time.Time { t, _ := a.Store.Now(); return t }
+
+// LogPath is the service's Application log (Help & Support).
+func LogPath(dataDir string) string { return filepath.Join(dataDir, "logs", "enforix.log") }
 
 // DataDir is where this agent keeps its database, keys and certificates.
 func (a *Agent) DataDir() string { return a.cfg.DataDir }
@@ -411,14 +438,44 @@ func (a *Agent) GenerateReport(ctx context.Context, actor, kind string) (*Report
 	if kind == "" {
 		kind = "endpoint-assessment"
 	}
-	if !validKind(kind) {
-		return nil, fmt.Errorf("unknown report type %q", kind)
-	}
-	r, err := a.BuildReport(ctx)
+	rs, err := a.GenerateReports(ctx, actor, []string{kind})
 	if err != nil {
 		return nil, err
 	}
-	a.focus(r, kind)
+	return rs[0], nil
+}
+
+// GenerateReports assesses the PC once and renders each requested report
+// type from that one signed snapshot ("All reports" in the app).
+func (a *Agent) GenerateReports(ctx context.Context, actor string, kinds []string) ([]*ReportFiles, error) {
+	for _, k := range kinds {
+		if !validKind(k) {
+			return nil, fmt.Errorf("unknown report type %q", k)
+		}
+	}
+	base, err := a.BuildReport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	snap, _ := json.Marshal(base)
+	var out []*ReportFiles
+	for i, kind := range kinds {
+		r := &evidence.Report{}
+		json.Unmarshal(snap, r)
+		if i > 0 { // distinct IDs for files saved side by side
+			r.ReportID = fmt.Sprintf("%s-%02d", base.ReportID, i)
+		}
+		a.focus(r, kind)
+		f, err := a.renderReport(r, actor, kind)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func (a *Agent) renderReport(r *evidence.Report, actor, kind string) (*ReportFiles, error) {
 	pkg, err := evidence.SignReport(r, a.key, a.licenceEnv())
 	if err != nil {
 		return nil, err
@@ -515,6 +572,30 @@ func (a *Agent) Run(ctx context.Context) {
 	if rb := a.Store.ClockRollback(); rb > 5*time.Minute {
 		a.Store.Append(store.Event{Kind: "security", Type: "clock.rollback_detected", Actor: "service", Outcome: "review", Detail: map[string]any{"behind": rb.String()}})
 	}
+	go a.ServeLAN(ctx)
+	seen := map[string]time.Time{} // one event per program per minute
+	go engine.WatchPrograms(ctx.Done(), func(p engine.RunningProgram, path, rule string) {
+		if time.Since(seen[path]) > 10*time.Second {
+			seen[path] = time.Now()
+			a.Store.Append(store.Event{Kind: "security", Type: "app.blocked", Actor: "service", Outcome: "blocked", Detail: map[string]any{"program": p.Exe, "path": path, "rule": rule}})
+		}
+	}, func(p engine.RunningProgram, path, rule string) {
+		if time.Since(seen["audit:"+path]) > time.Hour { // a running program is recorded once an hour
+			seen["audit:"+path] = time.Now()
+			a.Store.Append(store.Event{Kind: "security", Type: "app.audit", Actor: "service", Outcome: "recorded", Detail: map[string]any{"program": p.Exe, "path": path, "rule": rule, "running": true}})
+		}
+	})
+	kick := make(chan struct{}, 1)
+	hooks := WatchHooks{Emit: func(e store.Event) { a.Store.Append(e) }, State: a.categoryState,
+		Reconcile: func() {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}}
+	for _, w := range a.cfg.Watchers {
+		go w(ctx, hooks)
+	}
 	nextReconcile := time.Now()
 	nextCheckpoint := time.Now().Add(time.Hour)
 	nextPrune := time.Now().Add(10 * time.Minute)
@@ -527,6 +608,9 @@ func (a *Agent) Run(ctx context.Context) {
 		now := time.Now()
 		if !now.Before(nextReconcile) {
 			n, err := a.Engine.Reconcile()
+			if err != nil {
+				log.Printf("WARNING periodic check of the applied settings failed: %v", err)
+			}
 			nextReconcile = n
 			if err != nil || n.Sub(time.Now()) < time.Second {
 				nextReconcile = time.Now().Add(time.Minute)
@@ -546,9 +630,11 @@ func (a *Agent) Run(ctx context.Context) {
 				err = a.RefreshLicence(ctx, false)
 			}
 			if err != nil {
+				log.Printf("WARNING licence check with the licence server failed (will retry): %v", err)
 				nextLicence = now.Add(backoff + time.Duration(mrand.Int64N(int64(backoff))))
 				backoff = min(backoff*2, 24*time.Hour)
 			} else {
+				log.Printf("licence check with the licence server OK")
 				backoff = 15 * time.Minute
 				nextLicence = now.Add(6*time.Hour + time.Duration(mrand.Int64N(int64(6*time.Hour))))
 			}
@@ -559,8 +645,20 @@ func (a *Agent) Run(ctx context.Context) {
 			a.Store.Append(store.Event{Kind: "security", Type: "service.stopping", Actor: "service", Outcome: "ok"})
 			return
 		case <-time.After(time.Until(wake)):
+		case <-kick:
+			nextReconcile = time.Now()
 		}
 	}
+}
+
+// categoryState: the applied policy's setting for cat, and whether it is enforced (Enforce mode,
+// not in emergency recovery).
+func (a *Agent) categoryState(cat string) (*policy.CategoryState, bool) {
+	p, _, err := a.Engine.Current()
+	if err != nil || p == nil {
+		return nil, false
+	}
+	return p.Compile(a.now())[cat], p.Mode == policy.ModeEnforce && !a.Engine.InRecovery()
 }
 
 func minTime(ts ...time.Time) time.Time {

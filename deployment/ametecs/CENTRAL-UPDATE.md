@@ -1,39 +1,72 @@
-# Update the Licence Manager (build 4a33259: free trial for every e-mail type)
+# Update the Licence Manager (build d83d157: publish updates from Central + Application log)
 
-Build 4a33259 = 331faee (₹999 Standard licence, sales@ametecsindia.com, forgot-password fix) plus: any verified e-mail address, including Gmail, Yahoo and Outlook, can now download ENFORIX with the free trial. The other trial limits stay: one trial per customer account and one trial per PC (hardware hash), so reinstalling or signing up again on the same PC does not give a new trial.
+Build d83d157 = 4a33259 (free trial for every e-mail type) plus:
 
-Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched. No database change beyond what 331faee already does (if you skipped 331faee: every subscription's plan becomes `standard`; the old binary still starts if you roll back).
+- **Central → Releases & updates**: upload the MSI and it becomes the portal download and the automatic update for installed PCs. No server command. Optional "What's new" text (shown on PCs) and "Security fix". Older uploads have **Make automatic update**. The update key stays in /root/enforix-keys: a small root-only service (`enforix-publish`) signs when Central asks; the web service never reads the key.
+- **Central → Application log** (admin and owner): every request, sign-in, failed sign-in, PC activation and check-in, refused request with the reason, audit action, e-mail sent or failed, kept 30 days (survives restarts). Filters by level and text. No passwords, codes or tokens.
+- **Central → Audit log → Verify audit trail**: changed, removed or inserted audit entries are reported.
 
-Publish the ENFORIX 0.1.6 Windows installer in Central → Releases & updates (and as the portal download) — 0.1.5 or newer is required for the Standard licence.
+Database change (automatic at start, under a second): new table `app_log`; two new columns on `audit_log`, one trigger, one `settings` row. Rollback to the old binary still works. Only `enforix-licence` restarts, for about two seconds.
 
-Run as `gulab`:
+Run as `gulab` (the "could not change directory to /home/gulab" line from the backup step is harmless):
 
 ```bash
-# 1. Download the new binary (paste your GitHub token when asked) and check it
-cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=claude/project-thread-9f5ttr"; unset T
-echo "9c0b1dbb5db77561632cec2bec193722cc32d9cf39ac2caa87dade2b46b8e7f2  licence-manager" | sha256sum -c -
-# must print: licence-manager: OK
+# 1. Download the two files (paste your GitHub token when asked) and check them
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && for f in licence-manager enfx-keytool; do curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o $f "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/$f?ref=claude/project-thread-5iktv3"; done; unset T
+printf '%s\n' "cc430a3997cbfd07314e7318962770cfb41ff41d6cc3ef753d199880d42bb8e3  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
+# must print: licence-manager: OK and enfx-keytool: OK
 
-# 2. Back up the database and keep the current binary
+# 2. Back up the database and keep the current files
 sudo install -d -m 0700 /var/backups/enforix
-sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-4a33259.dump > /dev/null
+cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-d83d157.dump > /dev/null; cd ~
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
+sudo cp -p /opt/enforix/bin/enfx-keytool /opt/enforix/bin/enfx-keytool.prev
 
-# 3. Install and restart only ENFORIX
+# 3. Install, add the update signer (one time), restart only ENFORIX
 sudo install -m 0755 -o root -g root ~/licence-manager /opt/enforix/bin/licence-manager
+sudo install -m 0755 -o root -g root ~/enfx-keytool /opt/enforix/bin/enfx-keytool
+sudo tee /etc/systemd/system/enforix-publish.service > /dev/null <<'UNIT'
+[Unit]
+Description=ENFORIX: sign the automatic update requested in Central
+
+[Service]
+Type=oneshot
+ExecStart=/opt/enforix/bin/enfx-keytool publish -key /root/enforix-keys/update.key -dir /srv/enforix/updates/v1/stable -url https://updates.enforix.in/v1/stable/
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/enforix/updates/v1/stable
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+UNIT
+sudo tee /etc/systemd/system/enforix-publish.path > /dev/null <<'UNIT'
+[Unit]
+Description=ENFORIX: sign automatic updates published from Central
+
+[Path]
+PathExists=/srv/enforix/updates/v1/stable/publish-request.json
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload && sudo systemctl enable --now enforix-publish.path
 sudo systemctl restart enforix-licence
-sleep 3; systemctl is-active enforix-licence
-sudo journalctl -u enforix-licence -n 5 --no-pager | grep -o '"version":"[^"]*"'
+sleep 3; systemctl is-active enforix-licence enforix-publish.path
+sudo journalctl -u enforix-licence -n 5 --no-pager | grep -o 'version=[0-9a-f]*'
 curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
 ```
 
-Expected: `active`, `"version":"4a33259"`, `Central 200`, `Portal 200`. Then sign in to the portal with a Gmail account and open **Download & free trial**: the red "personal e-mail address" box is gone and **Download ENFORIX with free trial** is offered.
+Expected: `OK` twice, then `active` twice, `version=d83d157`, `Central 200`, `Portal 200`.
+
+Then in Central → **Releases & updates**: for the next version (0.1.10) type the version, choose the MSI, add a line of "What's new" and click **Upload**: it becomes the portal download and the automatic update. The Automatic update box shows "✓ Ready". **Application log** shows the request lines; **Audit log → Verify audit trail** shows "Intact".
 
 ## Roll back (only if something is wrong)
 
 ```bash
 sudo install -m 0755 -o root -g root /opt/enforix/bin/licence-manager.prev /opt/enforix/bin/licence-manager && sudo systemctl restart enforix-licence
+# the update signer can stay; to remove it too:
+sudo systemctl disable --now enforix-publish.path
 ```
 
 ## One-time setup for uploading installers from Central (Releases & updates)

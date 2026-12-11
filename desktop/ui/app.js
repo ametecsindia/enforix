@@ -23,7 +23,7 @@ function plainDetail(c) {
     [/^no enforcement values required/, 'Nothing needs to change in Windows for this setting.'],
     [/^App Control policy is active/, 'Windows App Control rules are active on this PC.'],
     [/^App Control policy is not active/, 'Windows App Control rules are not active. Apply the policy again; if it stays like this, send the diagnostics file from Help & Support.'],
-    [/^audit only/, 'Recorded, not blocked (Audit). Change it to Block when you are ready.'],
+    [/^audit only/, 'Recorded, not blocked yet. The ENFORIX administrator can click Change to Block to start blocking it.'],
     [/not available in this build|cannot be enforced by the machine-wide/, 'Not available in this version of ENFORIX, so nothing is blocked.'],
     [/ approved by .* at /, 'Approved: ' + d.replace(/ at \S+ \((permanent|until (\S+))\)$/, (m, a, u) => u ? ', ends ' + IST(u) : '')],
     [/^no verification available/, 'Set; ENFORIX cannot test this one automatically.'],
@@ -170,7 +170,7 @@ const isAuditor = () => S.role !== 'employee';
 const NAV = [
   ['Protection', [['overview', 'Overview', '◉'], ['device', 'Device Control', '⌁'], ['application', 'Application Control', '▣'], ['web', 'Web & Internet Control', '◎'], ['media', 'Media Control', '▶'], ['data', 'Data Protection', '⛨'], ['network', 'Network Security', '⇄'], ['system', 'System Security', '⚙']]],
   ['Policy', [['policies', 'Security Policies', '☰'], ['approved', 'Approved Exceptions', '✓'], ['temporary', 'Temporary Exceptions', '⏱'], ['importexport', 'Policy Import & Export', '⇅']]],
-  ['Evidence', [['events', 'Security Events', '⚑'], ['auditlog', 'Audit Logs', '≣'], ['reports', 'Audit Reports', '⎙'], ['hardware', 'Hardware Inventory', '▤'], ['software', 'Software Inventory', '▦']]],
+  ['Evidence', [['events', 'Security Events', '⚑'], ['auditlog', 'Audit Logs', '≣'], ['reports', 'Audit Reports', '⎙'], ['officenet', 'Office Network Reports', '⇶'], ['hardware', 'Hardware Inventory', '▤'], ['software', 'Software Inventory', '▦']]],
   ['ENFORIX', [['pcdetails', 'PC Details', '☺'], ['licence', 'Licence Management', '⚿'], ['updates', 'Software Updates', '⟳'], ['settings', 'Settings', '⚙'], ['help', 'Help & Support', '?'], ['about', 'About ENFORIX', 'ⓘ']]],
 ];
 const EMPLOYEE_PAGES = ['overview', 'help', 'about'];
@@ -203,7 +203,7 @@ async function route() {
     const b = $('#denysignin'); if (b) b.onclick = () => signIn();
   }
 }
-const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + recoveryBanner();
+const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + flashBar() + recoveryBanner();
 // Shown on every page while emergency recovery is on, so nobody wonders why rules do not apply.
 const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON.</b> ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '';
 
@@ -293,6 +293,13 @@ const targetText = (t) => { t = t || {}; const out = [];
   if (t.device_class) out.push(t.device_class);
   return out.join(', ') || (t.any ? 'Everything in this control' : '-'); };
 
+// Overview (tester 2026-12-11: "It shows Audit... how to change it to Enforce?"): a rule recorded only, in an
+// enforced policy, gets a Change to Block button on its own row.
+function toBlockBtn(c, st) {
+  if (!isAdmin() || !st.policy || st.policy.mode !== 'enforce' || !/^audit only/.test(c.detail || '')) return '';
+  const r = ((S.current && S.current.policy.rules) || []).find((x) => x.id === c.id); const cat = r && S.catalog.find((x) => x.ID === r.category);
+  return r && cat && cat.Actions.includes('block') ? `<div style="margin-top:6px"><button class="p" data-toblock="${esc(c.id)}">Change to Block</button></div>` : '';
+}
 function categoryTable(module, locked) {
   const cats = S.catalog.filter((c) => c.Module === module);
   return `${actionLegend([...new Set(cats.filter((c) => c.Status !== 'planned' && !(c.Actions.length === 1 && c.Actions[0] === 'audit')).flatMap((c) => c.Actions))])}<table><tr><th>Control</th><th>Setting</th><th>How it works</th><th>Last check on this PC</th></tr>${cats.map((c) => {
@@ -347,20 +354,24 @@ async function previewAndApply(src, title) {
     m.querySelector('#go').onclick = async () => {
       m.querySelector('#go').disabled = true; m.querySelector('#go').innerHTML = '<span class="spin"></span> Applying…';
       try {
-        const r = await api('policy.apply', src); m.remove(); showApplyResult(r); resolve(r);
+        const r = await api('policy.apply', src); m.remove(); showApplyResult(r, title); resolve(r);
       } catch (e) { m.remove(); toast(e.message, true); resolve(null); }
     };
   });
 }
-function showApplyResult(r) {
+// No pop-ups for routine changes (tester 2026-12-11): the result is one line at the top of the page,
+// green when saved, red with the reason when Windows did not accept it (the change is then undone).
+function showApplyResult(r, title) {
   S.verify = null; // settings changed: the next page checks them again
-  const cs = r.controls || [];
-  modal(`<h3>Result: ${esc(r.status)}</h3>${r.error ? `<div class="note e">${esc(r.error)}</div>` : ''}
-    ${r.status === 'applied' ? '<div class="note">Policy applied. "Working" appears where ENFORIX saw blocking happen; settings that are in place but have not been tried yet show "Set, not tested yet".</div>' : ''}
-    ${cs.length ? `<table><tr><th>Setting</th><th>Result</th><th>What it means</th></tr>${cs.map((c) => `<tr><td><b>${esc(String(c.title).replace(/_/g, " "))}</b><small class="muted">${esc(c.id)}</small></td><td>${badge(c.status)}</td><td><small>${esc(plainDetail(c))}</small>${plainDetail(c) !== c.detail ? `<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(c.detail)}</small></details>` : ''}</td></tr>`).join('')}</table>` : ''}
-    <div class="row" style="margin-top:12px"><button class="p" data-close>Close</button></div>`);
+  if (r && r.status === 'applied') S.flash = { ok: true, text: 'Changes saved' + (title ? ': ' + title : '') + '.' };
+  else {
+    const bad = ((r && r.controls) || []).filter((c) => c.status === 'FAIL').map((c) => String(c.title).replace(/_/g, ' '));
+    S.flash = { ok: false, text: 'Not saved' + (title ? ': ' + title : '') + '. ' + ((r && r.error) || (bad.length ? 'Windows did not accept: ' + bad.join(', ') + '. The change was undone.' : 'The change was undone.')) };
+  }
   refreshStatus().then(route);
 }
+function flash(text, ok) { S.flash = { ok, text }; route(); }
+const flashBar = () => { const f = S.flash; S.flash = null; return f ? `<div class="savebar ${f.ok ? 'ok' : 'e'}" role="status">${f.ok ? '✓ ' : ''}${esc(f.text)}</div>` : ''; };
 
 async function refreshStatus() {
   S.status = await api('status'); S.role = S.status.role;
@@ -388,7 +399,7 @@ PAGES.overview = async () => {
     <div class="card kpi"><div class="v">${lic && lic.state !== 'not_activated' ? esc(lic.days_remaining) : '—'}</div><div class="l">Licence days remaining · ${esc(lic ? lic.state.replace(/_/g, ' ') : 'unknown')}${lic && lic.licence && lic.licence.trial ? ' · free trial' : ''}</div></div>
   </div>
   ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Check of each setting <button id="reverify">Check now</button></h3>
-    ${cs.length ? `<table><tr><th>Setting</th><th>Result</th><th>What it means</th></tr>${cs.map((c) => `<tr><td><b>${esc(String(c.title).replace(/_/g, " "))}</b><small class="muted">${esc(c.id)}</small></td><td>${badge(c.status)}</td><td><small>${esc(plainDetail(c))}</small>${plainDetail(c) !== c.detail ? `<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(c.detail)}</small></details>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}${cs.length ? statusLegend() : ''}
+    ${cs.length ? `<table><tr><th>Setting</th><th>Result</th><th>What it means</th></tr>${cs.map((c) => `<tr><td><b>${esc(String(c.title).replace(/_/g, " "))}</b><small class="muted">${esc(c.id)}</small></td><td>${badge(c.status)}${toBlockBtn(c, st)}</td><td><small>${esc(plainDetail(c))}</small>${plainDetail(c) !== c.detail ? `<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(c.detail)}</small></details>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}${cs.length ? statusLegend() : ''}
     ${S.verify ? `<p class="muted">Audit log: ${S.verify.log_records} records, ${S.verify.log_broken_at ? `<b style="color:var(--fail)">integrity broken at record ${S.verify.log_broken_at}</b>` : 'hash chain intact'}.</p>` : ''}</div>`
       : `<div class="note" style="margin-top:16px">This computer is protected by your organisation's ENFORIX security policy. Contact your IT administrator for exceptions. ENFORIX does not take screenshots, record your screen, log keystrokes or track your browsing.</div>`}
   </div>`;
@@ -454,7 +465,7 @@ const COMMON_SITES = {
   'Social media': ['facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'linkedin.com', 'snapchat.com', 'sharechat.com', 'pinterest.com', 'reddit.com', 'quora.com', 'threads.net'],
   'Video and music': ['youtube.com', 'netflix.com', 'primevideo.com', 'hotstar.com', 'jiocinema.com', 'sonyliv.com', 'zee5.com', 'mxplayer.in', 'spotify.com', 'gaana.com', 'jiosaavn.com', 'twitch.tv'],
   'Chat and messaging': ['web.whatsapp.com', 'web.telegram.org', 'discord.com', 'messenger.com', 'signal.org'],
-  'AI tools': ['chatgpt.com', 'chat.openai.com', 'openai.com', 'gemini.google.com', 'aistudio.google.com', 'notebooklm.google.com', 'claude.ai', 'copilot.microsoft.com', 'perplexity.ai', 'deepseek.com', 'chat.deepseek.com', 'grok.com', 'meta.ai', 'chat.mistral.ai', 'poe.com', 'character.ai', 'you.com', 'huggingface.co', 'phind.com', 'quillbot.com'],
+  'AI tools': ['chatgpt.com', 'chat.openai.com', 'openai.com', 'oaistatic.com', 'oaiusercontent.com', 'gemini.google.com', 'aistudio.google.com', 'notebooklm.google.com', 'claude.ai', 'copilot.microsoft.com', 'perplexity.ai', 'deepseek.com', 'chat.deepseek.com', 'grok.com', 'meta.ai', 'chat.mistral.ai', 'poe.com', 'character.ai', 'you.com', 'huggingface.co', 'phind.com', 'quillbot.com'],
   'Games and betting': ['roblox.com', 'epicgames.com', 'steampowered.com', 'poki.com', 'crazygames.com', 'dream11.com', 'mpl.live', 'bet365.com', '1xbet.com', 'stake.com'],
   'Job sites': ['naukri.com', 'indeed.com', 'foundit.in', 'shine.com', 'apna.co', 'timesjobs.com'],
   'File sharing and personal cloud': ['dropbox.com', 'mega.nz', 'wetransfer.com', 'terabox.com', 'mediafire.com', 'box.com', 'gofile.io', 'pcloud.com'],
@@ -624,27 +635,76 @@ const EVENT_TEXT = {
   'recovery.exited': 'Emergency recovery switched off (restrictions back)', 'setup.completed': 'First-time setup completed', 'setup.terms_accepted': 'Licence terms accepted',
   'uninstall.authorised': 'Uninstall authorised by the administrator', 'update.install_started': 'ENFORIX update started',
 };
+// Evidence tabs: "Export to PDF" saves the matching signed report (same branding as Audit Reports).
+const exportBtn = (kind) => isAuditor() ? `<button class="p" data-export="${kind}">Export to PDF</button>` : '';
+// Filters like SmartEPT's Audit trail: text contains, From/To date and time, Search, Export CSV.
+S.evq = { security: {}, admin: {} };
+const evText = (e) => [e.title || EVENT_TEXT[e.type] || e.type, e.summary || '', e.by || e.actor || '', e.type, ...(e.refs || []).map(([k, v]) => k + ' ' + v)].join(' ').toLowerCase();
+async function eventsFiltered(kind) {
+  const q = S.evq[kind], from = q.from ? new Date(q.from) : null, to = q.to ? new Date(q.to) : null;
+  const days = from ? Math.min(3660, Math.ceil((Date.now() - from) / 864e5) + 1) : 90;
+  const evs = (await api('events.list', { kind, days, limit: 5000 })) || [];
+  const words = (q.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return evs.filter((e) => { const t = new Date(e.ts); return (!from || t >= from) && (!to || t <= to) && words.every((w) => evText(e).includes(w)); });
+}
+// Live (tester 2026-12-11: "Security events tab is not refreshing"): while the page is open, new entries
+// appear within ~3 s, highlighted; nothing is re-drawn while the administrator is typing in the search.
+S.evSeen = {}; S.evTop = {};
+setInterval(async () => {
+  const kind = { events: 'security', auditlog: 'admin' }[location.hash.slice(1)];
+  if (!kind || document.hidden || (document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) || document.querySelector('.modal')) return;
+  try {
+    const top = ((await api('events.list', { kind, days: 1, limit: 1 })) || [])[0];
+    if (!top || top.seq === S.evTop[kind]) return;
+    const m = $('main'), y = m.scrollTop; S.evSeen[kind] = S.evTop[kind] || 0;
+    m.innerHTML = await PAGES[location.hash.slice(1)](); bind(location.hash.slice(1)); m.scrollTop = y;
+  } catch { /* service busy: try again next tick */ }
+}, 3000);
 async function eventsPage(kind, title, sub) {
-  const evs = await api('events.list', { kind, days: 90, limit: 500 });
-  return head(title, sub, kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + `<div class="wrap"><div class="card">${evs && evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(EVENT_TEXT[e.type] || e.type)}</b>${e.control_id ? `<small class="muted">${esc(e.control_id)}</small>` : ''}<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(e.type)} · ${esc(e.outcome || '')} · ${esc(JSON.stringify(e.detail || {})).slice(0, 600)}</small></details></td><td>${esc(e.actor === 'service' ? 'ENFORIX (automatic)' : e.actor || '')}</td></tr>`).join('')}</table>` : '<div class="empty">No events in the last 90 days.</div>'}</div>
-  <p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
+  const q = S.evq[kind], evs = await eventsFiltered(kind);
+  if (evs.length && !(q.q || q.from || q.to)) S.evTop[kind] = Math.max(...evs.map((e) => e.seq || 0));
+  const filtered = q.q || q.from || q.to;
+  return head(title, sub, (kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + (isAuditor() ? '<button id="evcsv">Export CSV</button>' : '') + exportBtn(kind === 'admin' ? 'administrator-audit' : 'security-violations')) + `<div class="wrap">
+  <div class="card"><h3>Search the log</h3><div class="row"><input id="evq" data-kind="${kind}" value="${esc(q.q || '')}" placeholder="Contains… e.g. USB, policy, blocked, a user name" style="flex:1;min-width:240px">
+    <label style="margin:0">From <input type="datetime-local" id="evfrom" value="${esc(q.from || '')}"></label><label style="margin:0">To <input type="datetime-local" id="evto" value="${esc(q.to || '')}"></label>
+    <button class="p" id="evgo">Search</button>${filtered ? '<button id="evclear">Clear</button>' : ''}<span class="muted">${evs.length} ${evs.length === 1 ? 'entry' : 'entries'}${filtered ? '' : ' in the last 90 days'}</span></div></div>
+  <div class="card" style="margin-top:16px">${evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr${e.seq > (S.evSeen[kind] || Infinity) ? ' class="newrow"' : ''}><td>${IST(e.ts)}</td><td><b>${esc(e.title || EVENT_TEXT[e.type] || e.type)}</b><div>${esc(e.summary || '')}</div>${(e.refs || []).length ? `<details><summary class="muted"><small>Reference details</small></summary><table class="refs">${e.refs.map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>` : ''}</td><td>${esc(e.by || e.actor || '')}</td></tr>`).join('')}</table>` : `<div class="empty">${filtered ? 'No entries match the search.' : 'No events in the last 90 days.'}</div>`}</div>
+  ${kind === 'security' ? '<p class="muted">This page updates by itself: new entries appear within a few seconds, highlighted. Blocked website visits are not listed: Chrome and Edge block those sites themselves and do not report each visit to Windows.</p>' : ''}<p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
 }
 PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, conflict, drift and service health events');
 PAGES.auditlog = () => eventsPage('admin', 'Audit Logs', 'Every administrator action with Windows identity');
 PAGES.reports = async () => { let kinds = []; try { kinds = await api('report.kinds'); } catch (e) { }
-  return head('Audit Reports', 'Signed endpoint evidence for auditors') + `<div class="wrap"><div class="card"><h3>Generate a report</h3>
+  return head('Audit Reports', 'Signed endpoint evidence for auditors', exportBtn('endpoint-assessment')) + `<div class="wrap"><div class="card"><h3>Generate a report</h3>
   ${hasFeat('consolidator') ? `<p>Each report runs verification and the Windows posture assessment, then saves a branded PDF, a CSV and a signed <b>.enfxevidence</b> file to <span class="mono">Documents\\ENFORIX</span>. Give the <b>Endpoint Security Assessment</b> evidence file to the ENFORIX Audit Consolidator; the other reports are focused views for your auditor.</p>`
     : `<p>Each report runs verification and the Windows posture assessment, then saves a branded PDF and a CSV to <span class="mono">Documents\\ENFORIX</span>.</p>${planLock('consolidator', 'The signed evidence file for the ENFORIX Audit Consolidator, which combines and checks the reports of many PCs, is part of Business.')}`}
-  <label>Report type</label><select id="repkind" style="min-width:360px">${kinds.map((k) => `<option value="${esc(k.ID)}" title="${esc(k.Purpose)}">${esc(k.Title)}</option>`).join('')}</select>
+  <label>Report type</label><select id="repkind" style="min-width:360px"><option value="all" title="Every report type below, from one assessment">All reports (every type below)</option>${kinds.map((k) => `<option value="${esc(k.ID)}" title="${esc(k.Purpose)}" ${k.ID === 'endpoint-assessment' ? 'selected' : ''}>${esc(k.Title)}</option>`).join('')}</select>
   ${isAuditor() ? '<div style="margin-top:12px"><button class="p" id="genreport">Generate report</button></div>' : ''}<div id="repout"></div></div>
   <div class="card"><h3>Report types</h3><table>${kinds.map((k) => `<tr><td><b>${esc(k.Title)}</b></td><td class="muted">${esc(k.Purpose)}</td></tr>`).join('')}</table></div></div>`; };
+// Office network reports (0.1.8): this PC collects signed assessments from ENFORIX PCs that chose to share with it.
+const LAN_STATE = { 'COMPLIANT': ['PASS', 'Working'], 'NEEDS ATTENTION': ['REVIEW', 'Check this'], 'STALE': ['NOT VERIFIED', 'Old report'], 'MISSING': ['NOT VERIFIED', 'Not collected'], 'INVALID': ['FAIL', 'Report not genuine'], 'UNLICENSED': ['FAIL', 'No valid licence'], 'OTHER ORGANISATION': ['FAIL', 'Other organisation'] };
+PAGES.officenet = async () => {
+  const g = await api('lan.get'); const st = g.settings || {}; const pcs = st.pcs || [];
+  const share = `<div class="card"><h3>Share this PC's reports</h3>
+    <p>Turn this on so the office's collecting PC can include this PC in its combined report. Only the PC whose Installation ID you type here can collect, and only if its ENFORIX licence belongs to your organisation. Reports go directly over the office network, encrypted. Nothing goes to the internet. Employee and asset details from PC Details are not shared.</p>
+    ${isAdmin() ? `<label>Installation ID of the collecting PC</label><input id="lancol" class="mono" placeholder="ENFX-XXXX-XXXX-XXXX-XXXX" value="${esc(st.collector || '')}" style="width:320px">
+    <div class="row" style="margin-top:10px">${st.share ? '<button class="d" id="lanoff">Stop sharing</button><button id="lanon">Save collecting PC</button>' : '<button class="p" id="lanon">Share with this PC</button>'}</div>` : `<p class="muted">Only the ENFORIX administrator can change this.</p>`}
+    <p style="margin-top:10px">${st.share ? (g.listening ? `<b>Sharing is on.</b> This PC answers only ${esc(st.collector)}. Windows Firewall allows TCP port ${g.port} for ENFORIX on office (domain/private) networks only.` : `<b>Sharing is on but not working:</b> ${esc(g.error || 'starting…')}`) : '<b>Sharing is off.</b> No network port is open.'}</p></div>`;
+  const collect = `<div class="card"><h3>Collect from office PCs</h3>
+    <p>Use this on the one PC that builds the combined report. On every other PC, the ENFORIX administrator opens this page, chooses <b>Share with this PC</b> and types this PC's Installation ID:</p>
+    <p style="font-size:18px"><b class="mono">${esc(g.installation_id)}</b></p>
+    ${isAdmin() ? `<label>PCs to collect from (PC name or IP address, one per line)</label><textarea id="lanpcs" rows="6" style="width:100%" placeholder="ACCOUNTS-PC1&#10;192.168.1.25">${esc(pcs.join('\n'))}</textarea>
+    <div class="row" style="margin-top:10px"><button id="lansave">Save list</button><button id="landisc">Find sharing PCs on this network</button><button class="p" id="lancollect">Collect and build combined report</button></div><div id="lanout"></div>`
+    : `<p class="muted">Sign in as the ENFORIX administrator to collect reports.</p>${S.admin.configured ? '<button class="p" id="signin2">Sign in as ENFORIX administrator</button>' : ''}`}</div>`;
+  const member = `<div class="card"><h3>Collect from office PCs</h3><p>This PC shares its reports with <b class="mono">${esc(st.collector)}</b>, so the combined report is built there. To make this PC the collecting PC instead, stop sharing first.</p><p class="muted">This PC's Installation ID: <span class="mono">${esc(g.installation_id)}</span></p></div>`;
+  return head('Office Network Reports', 'One combined report for all ENFORIX PCs in your office, collected over the office network', isAdmin() && !st.share ? '<button class="p" id="lanexport">Export to PDF</button>' : '') + `<div class="wrap"><div class="grid g2">${st.share ? member : collect}${share}</div></div>`;
+};
 async function inventoryPage(hw) {
   let f = null; try { f = await api('inventory.get'); } catch (e) { }
   if (!f) return head(hw ? 'Hardware Inventory' : 'Software Inventory', '') + '<div class="wrap"><div class="card empty">No inventory yet. Run an assessment in System Security.</div></div>';
-  if (hw) { const h = f.hardware || {}; return head('Hardware Inventory', `Collected ${IST(f.collected_at)}`) + `<div class="wrap"><div class="card"><table>${[['Computer', f.computer_name], ['Manufacturer', h.manufacturer], ['Model', h.model], ['Serial number', h.serial], ['Processor', h.cpu], ['Memory', h.ram_gb + ' GB'], ['Disk', h.disk_gb + ' GB'], ['Operating system', `${f.os_caption} ${f.display_version || ''} (build ${f.os_build}.${f.os_ubr})`], ['TPM', f.tpm_version || '-'], ['Secure Boot', f.secure_boot == null ? 'unknown' : f.secure_boot ? 'on' : 'off']].map(([k, v]) => `<tr><td class="muted" style="width:220px">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table></div>
+  if (hw) { const h = f.hardware || {}; return head('Hardware Inventory', `Collected ${IST(f.collected_at)}`, exportBtn('hardware-inventory')) + `<div class="wrap"><div class="card"><table>${[['Computer', f.computer_name], ['Manufacturer', h.manufacturer], ['Model', h.model], ['Serial number', h.serial], ['Processor', h.cpu], ['Memory', h.ram_gb + ' GB'], ['Disk', h.disk_gb + ' GB'], ['Operating system', `${f.os_caption} ${f.display_version || ''} (build ${f.os_build}.${f.os_ubr})`], ['TPM', f.tpm_version || '-'], ['Secure Boot', f.secure_boot == null ? 'unknown' : f.secure_boot ? 'on' : 'off']].map(([k, v]) => `<tr><td class="muted" style="width:220px">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table></div>
     <div class="card" style="margin-top:16px"><h3>Devices (${(f.devices || []).length})</h3><table><tr><th>Name</th><th>Class</th><th>Status</th></tr>${(f.devices || []).map((d) => `<tr><td>${esc(d.name)}<small class="mono">${esc(d.instance_id)}</small></td><td>${esc(d.class)}</td><td>${esc(d.status)}</td></tr>`).join('')}</table></div></div>`; }
   const sw = f.software || [];
-  return head('Software Inventory', `${sw.length} installed applications · collected ${IST(f.collected_at)}`) + `<div class="wrap"><div class="card"><input id="swq" placeholder="Search" style="width:300px;margin-bottom:10px"><table id="swt"><tr><th>Application</th><th>Publisher</th><th>Version</th></tr>${sw.map((s) => `<tr><td>${esc(s.name)}</td><td>${esc(s.publisher)}</td><td>${esc(s.version)}</td></tr>`).join('')}</table></div></div>`;
+  return head('Software Inventory', `${sw.length} installed applications · collected ${IST(f.collected_at)}`, exportBtn('software-inventory')) + `<div class="wrap"><div class="card"><input id="swq" placeholder="Search" style="width:300px;margin-bottom:10px"><table id="swt"><tr><th>Application</th><th>Publisher</th><th>Version</th></tr>${sw.map((s) => `<tr><td>${esc(s.name)}</td><td>${esc(s.publisher)}</td><td>${esc(s.version)}</td></tr>`).join('')}</table></div></div>`;
 }
 PAGES.hardware = () => inventoryPage(true);
 PAGES.software = () => inventoryPage(false);
@@ -683,9 +743,51 @@ PAGES.settings = async () => {
     <h3 style="margin-top:18px">Emergency recovery</h3><p>Removes all ENFORIX restrictions immediately (your other policies are untouched) until you resume. Use when a business-critical application is blocked.</p>
     ${isAdmin() ? (S.status.recovery_mode ? '<button class="p" id="recexit">Resume enforcement</button>' : '<div class="row"><input id="recreason" placeholder="Reason (required)" style="flex:1"><button class="d" id="recenter">Enter recovery</button></div>') : ''}</div></div></div>`;
 };
-PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p>
+// Quick check (tester 2026-12-11: "block is selected, it is still opening the websites. Where to check first?"):
+// everything that must be true for blocking to work, each with what is wrong and where to fix it.
+const MODULE_PAGE = { device: 'Device Control', application: 'Application Control', web: 'Web & Internet Control', media: 'Media Control', data: 'Data Protection', network: 'Network Security', system: 'System Security' };
+async function quickCheck() {
+  const out = document.getElementById('qcout'); out.innerHTML = '<p><span class="spin"></span> Checking…</p>';
+  const rows = []; const add = (ok, text, fix = '') => rows.push(`<tr><td>${ok === true ? badge('PASS') : ok === 'w' ? badge('REVIEW') : badge('FAIL')}</td><td>${text}</td><td>${fix}</td></tr>`);
+  const go = (page, label) => `<button data-go="${page}">${esc(label)}</button>`;
+  try { await refreshStatus(); } catch { }
+  const st = S.status;
+  if (!st) { out.innerHTML = '<div class="savebar e" style="margin:12px 0">The ENFORIX service is not running, so nothing is blocked. Restart the PC; if this stays, reinstall ENFORIX.</div>'; return; }
+  add(true, `ENFORIX service is running (version ${esc(st.version)}).`);
+  let lic = null; try { lic = await api('licence.status'); } catch { }
+  if (lic && /^(active|expiring_soon|grace_period)$/.test(lic.state)) add(true, `Licence is valid (${esc(lic.days_remaining)} days left).`);
+  else add(false, 'The licence is not active, so ENFORIX keeps the last policy but cannot be changed.', go('licence', 'Open Licence'));
+  if (!st.policy) { add(false, 'No security policy is applied, so nothing is blocked.', go('policies', 'Open Security Policies')); }
+  else if (st.recovery_mode) { add(false, 'Emergency recovery is ON: ENFORIX has removed all its restrictions.', go('settings', 'Resume in Settings')); }
+  else if (st.policy.mode !== 'enforce') { add(false, '<b>The policy is in Audit mode</b>: everything is only recorded, nothing is blocked, even where a setting says Block.', go('policies', 'Switch to Enforce in Security Policies')); }
+  else add(true, `Policy <b>${esc(st.policy.name)}</b> is enforced.`);
+  await loadCurrent(); const pol = (S.current && S.current.policy) || { rules: [], exceptions: [] };
+  const aud = (pol.rules || []).filter((r) => r.action === 'audit');
+  if (aud.length && st.policy && st.policy.mode === 'enforce') add('w', `${aud.length} setting(s) are set to Record only, so they are not blocked: ${esc(aud.map((r) => r.title || r.id).join(', '))}.`, go('overview', 'Change to Block on Overview'));
+  const exs = (pol.exceptions || []).filter((e) => !e.expires_at || new Date(e.expires_at) > new Date());
+  if (exs.length) add('w', `${exs.length} approved exception(s) let something through on purpose: ${esc(exs.map((e) => targetText(e.target || {})).join(', '))}.`, go('approved', 'Approved Exceptions') + ' ' + go('temporary', 'Temporary Exceptions'));
+  await loadVerify(true); const cs = results();
+  const bad = cs.filter((c) => c.status === 'FAIL'); const conf = cs.filter((c) => c.status === 'REVIEW' && /conflict/.test(c.detail || ''));
+  const byMod = {}; bad.forEach((c) => (byMod[c.module] = byMod[c.module] || []).push(c));
+  Object.entries(byMod).forEach(([m, l]) => add(false, `${esc(MODULE_PAGE[m] || m)}: ${l.length} setting(s) not working in Windows (${esc(l.map((c) => String(c.title).replace(/_/g, ' ')).join(', '))}).`,
+    (isAdmin() ? '<button class="p" id="qcfix">Fix it: apply the policy again</button> ' : '') + (PAGES[m] ? go(m, 'Open ' + (MODULE_PAGE[m] || m)) : '')));
+  if (conf.length) add('w', `${conf.length} setting(s) are set differently by your company's Group Policy or Intune, and ENFORIX leaves them alone: ${esc(conf.map((c) => c.title).join(', '))}.`);
+  if (!bad.length && cs.length) add(true, `Windows and browser settings read back correctly (${cs.length} checked).`);
+  out.innerHTML = `<table><tr><th>Result</th><th>What ENFORIX found</th><th>Where to fix it</th></tr>${rows.join('')}</table>
+    <div class="note" style="margin-top:12px"><b>A website still opens?</b> Website blocking works in Google Chrome and Microsoft Edge. Other browsers (Firefox, Brave, Opera) are not covered: block them under Application Control. A page that was already open stays open until it is reloaded. In Chrome or Edge, open <b>chrome://policy</b> (or <b>edge://policy</b>), click <b>Reload policies</b> and look for <b>URLBlocklist</b>: it should list the blocked websites.</div>`;
+  out.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
+  const f = document.getElementById('qcfix'); if (f) f.onclick = async () => { f.disabled = true; try { await api('policy.apply', { policy: pol, keep_exceptions: true }); } catch (e) { flash('Not saved: ' + e.message, false); } quickCheck(); };
+}
+
+PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="card" style="margin-bottom:16px"><h3>Quick check: is blocking working?</h3><p class="muted">Checks the ENFORIX service, licence, Enforce or Audit mode, exceptions and every Windows and browser setting, and tells you where to fix anything that is off.</p><button class="p" id="qcrun">Run quick check</button><div id="qcout"></div></div><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p>
     <h4>Diagnostics</h4><p class="muted">A zip with ENFORIX service and Windows status only: no user names, PC name, employee details, documents or browsing data. Attach it to your support ticket.</p><button class="p" id="diaghelp">Save diagnostics</button></div>
-  <div class="card"><h3>Something important is blocked?</h3><ol class="clean"><li>An administrator can add a temporary exception (Temporary Exceptions).</li><li>Or roll back to the previous policy (Security Policies).</li><li>In an emergency, use Settings → Emergency recovery.</li></ol></div></div></div>`;
+  <div class="card"><h3>Something important is blocked?</h3><ol class="clean"><li>An administrator can add a temporary exception (Temporary Exceptions).</li><li>Or roll back to the previous policy (Security Policies).</li><li>In an emergency, use Settings → Emergency recovery.</li></ol></div></div>
+  ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Application log</h3><p class="muted">What the ENFORIX service on this PC did: every change and who made it, security events, licence and update checks, warnings and errors. Kept across restarts (2 MB plus one older file). Copy it for Ametecs support if something does not work.</p>
+    <div class="row"><label style="margin:0">Show last</label><select id="lglines" style="width:auto"><option>100</option><option selected>200</option><option>500</option><option>1000</option></select><label style="margin:0">lines</label>
+    <label style="margin:0">Show</label><select id="lglevel" style="width:auto"><option value="">Everything</option><option value="WARN">Warnings and errors</option><option value="ERROR">Errors only</option></select>
+    <input id="lgq" placeholder="Contains… e.g. policy, USB, licence" style="flex:1;min-width:180px"><button id="lgload">Load log</button><button class="p" id="lgcopy">Copy for developer</button><span class="muted" id="lgmeta"></span></div>
+    <pre id="lgout" class="logbox">Click Load log to read the most recent messages.</pre>
+    <p class="muted"><small>Tip: if something just failed, load the log right after. The newest lines at the bottom say what went wrong.</small></p></div>` : ''}</div>`;
 PAGES.about = async () => head('About ENFORIX', '') + `<div class="wrap"><div class="card" style="text-align:center"><img src="${window.ENFX_LOGO}" style="height:150px"><h2 style="color:var(--navy);margin:8px 0 2px">Enforce. Protect. Comply.</h2>
   <p class="muted">Version ${esc(S.status.version)} · © Ametecs India Private Limited · enforix.in</p><p>Installation ID: <b class="mono" style="font-size:14px">${esc(S.status.installation_id)}</b></p>
   <p>Built for India. Designed for Secure Business.</p>
@@ -743,8 +845,12 @@ async function editTemplate(id) {
 
 // ---------------------------------------------------------------- actions
 async function applyPolicyEdit(mut, title) {
-  try { const p = await basePolicy(); mut(p); await previewAndApply({ policy: p }, title); }
-  catch (e) { toast(e.message, true); }
+  try {
+    const p = await basePolicy(); mut(p); const src = { policy: p };
+    const pv = await api('policy.preview', src); const errs = (pv.issues || []).filter((i) => i.severity === 'error');
+    if (errs.length) return flash('Not saved: ' + errs.map((x) => x.message).join('; '), false);
+    showApplyResult(await api('policy.apply', src), title);
+  } catch (e) { flash('Not saved: ' + e.message, false); }
 }
 async function saveFiles(files) {
   const saved = []; for (const [name, b64] of files) if (b64) saved.push(await window.saveFile(name, b64)); return saved;
@@ -752,7 +858,7 @@ async function saveFiles(files) {
 
 function bind(page) {
   document.querySelectorAll('select + small.ah').forEach((n) => n.previousElementSibling.addEventListener('change', (e) => { n.textContent = ACTION_HELP[e.target.value] || ''; }));
-  document.querySelectorAll('select[data-cat]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => setCategory(p, s.dataset.cat, s.value), `${s.dataset.cat} → ${s.value}`));
+  document.querySelectorAll('select[data-cat]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => setCategory(p, s.dataset.cat, s.value), `${(S.catalog.find((c) => c.ID === s.dataset.cat) || {}).Title || s.dataset.cat}: ${actionLabel[s.value] || s.value}`));
   document.querySelectorAll('select[data-webcat]').forEach((s) => s.onchange = async () => {
     const t = await api('templates.get', { id: 'banking-recovery-agency' });
     applyPolicyEdit((p) => { p.web_categories = p.web_categories || {}; p.web_categories[s.dataset.webcat] = t.policy.web_categories[s.dataset.webcat];
@@ -767,9 +873,18 @@ function bind(page) {
   document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
   document.querySelectorAll('[data-tmpledit]').forEach((b) => b.onclick = () => editTemplate(b.dataset.tmpledit).catch((e) => toast(e.message, true)));
   document.querySelectorAll('[data-tmpl]').forEach((b) => b.onclick = () => previewAndApply({ template: b.dataset.tmpl, mode: b.dataset.mode, keep_exceptions: true }, `${b.dataset.tmpl} (${b.dataset.mode})`).catch((e) => toast(e.message, true)));
-  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason })); } catch (e) { toast(e.message, true); } });
+  // Revoke asks for the reason on the row itself (QA 2026-12-11: no pop-ups).
+  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = () => {
+    const td = b.parentElement; td.innerHTML = `<div class="row" style="gap:6px"><input placeholder="Reason for revoking" style="min-width:180px"><button class="d">Revoke</button><button>Cancel</button></div>`;
+    const [inp] = td.getElementsByTagName('input'); const [go, cancel] = td.getElementsByTagName('button'); inp.focus();
+    cancel.onclick = () => route();
+    go.onclick = async () => { const reason = inp.value.trim(); if (!reason) { inp.placeholder = 'Type a reason first'; inp.focus(); return; }
+      try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason }), 'Exception revoked'); } catch (e) { flash('Not saved: ' + e.message, false); } };
+  });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
   on('reverify', () => route());
+  document.querySelectorAll('[data-toblock]').forEach((b) => b.onclick = () => { const id = b.dataset.toblock; const r = S.current.policy.rules.find((x) => x.id === id);
+    applyPolicyEdit((p) => { (p.rules || []).forEach((x) => { if (x.id === id) x.action = 'block'; }); }, `${r.title || id} is now blocked`); });
   on('addapp', () => { const f = $('#newapp').value.trim().replace(/^.*[\\/]/, '');
     if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) throw new Error('Enter the program file name, for example anydesk.exe');
     return applyPolicyEdit((p) => addItem(p, 'app_execution', { path: f }, $('#newappact').value, 'Application: ' + f), `${actionLabel[$('#newappact').value]} ${f}`); });
@@ -803,7 +918,7 @@ function bind(page) {
   on('adddom', () => { const d = normDomain($('#dom').value); if (!validDomain(d)) throw new Error('Enter a domain like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
   on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
   on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });
-  on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback')); });
+  on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback'), 'previous policy restored'); });
   const ef = $('#excform');
   if (ef) {
     const fillDevs = () => { const c = $('#edcat').value; const ds = (S.excDevs || []).filter((d) => deviceCategory(d) === c);
@@ -826,9 +941,22 @@ function bind(page) {
     if (!reason) throw new Error('Enter the reason for this exception');
     const args = { category, target, action, reason };
         if (el.dataset.temp) { const v = $('#emin').value; if (v === 'custom') { const t = $('#eexp').value; if (!t) throw new Error('Choose the date and time the exception ends'); args.expires_at = new Date(t).toISOString(); } else args.minutes = +v; }
-    showApplyResult(await api('exception.add', args));
+    showApplyResult(await api('exception.add', args), 'exception approved');
   });
   on('diaghelp', saveDiagnostics);
+  on('qcrun', quickCheck);
+  on('lgload', async () => {
+    const out = $('#lgout'); out.textContent = 'Loading…'; $('#lgmeta').textContent = '';
+    const r = await api('logs.tail', { lines: +$('#lglines').value, level: $('#lglevel').value, query: $('#lgq').value.trim() });
+    if (!r.exists) { out.textContent = r.note || 'No log yet.'; return; } // "No messages match." when filtered
+    out.textContent = r.text || '(the log is empty)'; out.scrollTop = out.scrollHeight;
+    $('#lgmeta').textContent = `${r.size} · last ${r.lines} lines`;
+  });
+  on('lgcopy', async () => {
+    const t = $('#lgout').textContent; if (!t || /^Click Load log/.test(t)) throw new Error('Nothing to copy yet. Click Load log first.');
+    try { await navigator.clipboard.writeText(t); toast('Log copied. Paste it into your support ticket.'); }
+    catch { const r = document.createRange(); r.selectNodeContents($('#lgout')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Log selected: press Ctrl+C to copy it.'); }
+  });
   on('export', async () => { const b = await api('policy.export'); const p = await saveFiles([[`ENFORIX-policy-${new Date().toISOString().slice(0, 10)}.enfxpolicy`, b]]); toast('Saved ' + p[0]); });
   on('sample', async () => { const p = await saveFiles([['ENFORIX-sample-policy.json', await api('policy.sample')]]); toast('Saved ' + p[0]); });
   on('import', async () => {
@@ -838,7 +966,34 @@ function bind(page) {
     const src = j && j.policy && j.licence ? { package: await fileToB64(f) } : { policy: j };
     await previewAndApply({ ...src, keep_exceptions: true }, 'imported policy');
   });
-  on('genreport', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing and signing…'; const r = await api('report.generate', { kind: ($('#repkind') || {}).value || '' });
+  const lanPCs = () => ($('#lanpcs').value || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+  const lanSave = async (patch) => { const g = await api('lan.get'); return api('lan.set', { ...g.settings, ...patch }); };
+  on('lanon', async () => { await lanSave({ share: true, collector: $('#lancol').value.trim() }); setTimeout(() => flash('Changes saved: sharing is on.', true), 800); });
+  on('lanoff', async () => { await lanSave({ share: false }); setTimeout(() => flash('Changes saved: sharing is off.', true), 800); });
+  on('lansave', async () => { const s = await lanSave({ pcs: lanPCs() }); $('#lanpcs').value = (s.pcs || []).join('\n'); toast('Saved ' + (s.pcs || []).length + ' PCs'); });
+  on('landisc', async (el) => { el.innerHTML = '<span class="spin"></span> Looking…'; try { const f = await api('lan.discover') || [];
+    const have = new Set(lanPCs().map((x) => x.toLowerCase())); const add = f.filter((x) => !have.has(x.host.toLowerCase()));
+    if (add.length) $('#lanpcs').value = lanPCs().concat(add.map((x) => x.host)).join('\n');
+    $('#lanout').innerHTML = `<div class="note">${f.length ? `Found ${f.length} PC${f.length > 1 ? 's' : ''} sharing on this network: ${f.map((x) => `<b>${esc(x.computer)}</b> (${esc(x.host)})`).join(', ')}. Click <b>Save list</b> to keep them.` : 'No sharing PCs found on this network. Turn on sharing on the other PCs, or type their names.'}</div>`; } finally { el.textContent = 'Find sharing PCs on this network'; } });
+  on('lancollect', async (el) => { await lanSave({ pcs: lanPCs() }); el.innerHTML = '<span class="spin"></span> Collecting… (each PC runs a fresh assessment)';
+    try { const r = await api('lan.collect'); const fn = `ENFORIX-office-report-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')}`;
+      const paths = await saveFiles([[fn + '.pdf', r.pdf], [fn + '.csv', r.csv]]);
+      $('#lanout').innerHTML = `<div class="note">Combined report saved:<ul class="clean">${paths.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul></div><table><tr><th>PC</th><th>Result</th><th>Details</th></tr>${(r.endpoints || []).filter((e) => e.state !== 'DUPLICATE (superseded)').map((e) => { const m = LAN_STATE[e.state] || ['REVIEW', e.state];
+        return `<tr><td><b>${esc(e.computer || e.file)}</b>${e.file === 'This PC' ? ' <small>(this PC)</small>' : ''}</td><td><span class="b ${esc(m[0].replace(' ', ''))}">${esc(m[1])}</span></td><td class="muted">${esc([e.counts ? `${e.counts.PASS || 0} working, ${e.counts.FAIL || 0} not working, ${(e.counts.REVIEW || 0) + (e.counts['NOT VERIFIED'] || 0)} to check` : '', e.reason].filter(Boolean).join('. '))}</td></tr>`; }).join('')}</table>`;
+    } finally { el.textContent = 'Collect and build combined report'; } });
+  document.querySelectorAll('[data-export]').forEach((b) => { b.onclick = async () => { b.disabled = true; const t = b.textContent; b.innerHTML = '<span class="spin"></span> Exporting…';
+    try { const r = await api('report.generate', { kind: b.dataset.export }); const p = await saveFiles([[`${r.report_id}-${r.kind}.pdf`, r.pdf], [`${r.report_id}-${r.kind}.csv`, r.csv]]); toast('Saved ' + p[0] + ' and ' + p[1]); }
+    catch (e) { toast(e.message, true); } finally { b.disabled = false; b.textContent = t; } }; });
+  on('lanexport', async (el) => { el.innerHTML = '<span class="spin"></span> Collecting…'; try { const r = await api('lan.collect'); const fn = `ENFORIX-office-report-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')}`;
+    const p = await saveFiles([[fn + '.pdf', r.pdf], [fn + '.csv', r.csv]]); toast('Saved ' + p[0] + ' and ' + p[1]); } finally { el.textContent = 'Export to PDF'; } });
+  on('genreport', async (el) => { const kind = ($('#repkind') || {}).value || '';
+    if (kind === 'all') { el.innerHTML = '<span class="spin"></span> Assessing once and signing every report…';
+      try { const rs = await api('report.generate_all'); const files = [];
+        for (const r of rs) { const fn = r.report_id + '-' + r.kind; files.push([fn + '.pdf', r.pdf], [fn + '.csv', r.csv], [fn + '.enfxevidence', r.evidence]); }
+        const paths = await saveFiles(files); const dir = paths.length ? paths[0].replace(/[\\/][^\\/]*$/, '') : '';
+        $('#repout').innerHTML = `<div class="note"><b>${rs.length} reports</b> saved (${paths.length} files) to <span class="mono">${esc(dir)}</span>, all from the same assessment:<ul class="clean">${rs.map((r) => `<li>${esc((($('#repkind').querySelector(`option[value="${r.kind}"]`)) || {}).textContent || r.kind)}: <span class="mono">${esc(r.report_id)}</span></li>`).join('')}</ul></div>`;
+      } finally { el.textContent = 'Generate report'; } return; }
+    el.innerHTML = '<span class="spin"></span> Assessing and signing…'; const r = await api('report.generate', { kind });
     const fn = r.report_id + '-' + r.kind; const paths = await saveFiles([[fn + '.pdf', r.pdf], [fn + '.csv', r.csv], [fn + '.enfxevidence', r.evidence]]);
     $('#repout').innerHTML = `<div class="note">Report <b>${esc(r.report_id)}</b> saved:<ul class="clean">${paths.map((p) => `<li class="mono">${esc(p)}</li>`).join('')}</ul>Evidence SHA-256: <span class="mono">${esc(r.sha256)}</span></div>`;
     el.textContent = 'Generate report'; });
@@ -851,22 +1006,33 @@ function bind(page) {
   on('licrel', async () => { if (!confirm('Release this licence? Protection continues, but this PC will be unlicensed.')) return; const r = await api('licence.release'); await saveFiles([['enforix-release-receipt.json', btoa(JSON.stringify(r.receipt))]]); toast(r.submitted_online ? 'Released' : 'Receipt saved — upload it in the portal'); route(); });
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
-    const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); toast('Saved'); route(); });
-  on('uninst', async () => { if (!confirm('Allow ENFORIX to be uninstalled from this PC for the next 15 minutes?')) return; await api('uninstall.authorize');
-    toast('Uninstall allowed for 15 minutes: open Windows Settings > Apps > ENFORIX > Uninstall'); });
-  on('logodel', async () => { await api('org.set_logo', { logo: '' }); toast('Logo removed'); route(); });
+    const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); flash('Changes saved.', true); });
+  on('uninst', async (el) => { if (document.getElementById('uninstHelp')) return; el.insertAdjacentHTML('afterend', '<div class="note" id="uninstHelp" style="margin-top:8px">To remove ENFORIX, open Windows <b>Settings &gt; Apps</b> (or Control Panel &gt; Programs) &gt; ENFORIX &gt; <b>Uninstall</b>. Windows asks for this ENFORIX administrator user name and password (or <b>recovery</b> and the recovery key), then removes ENFORIX.</div>'); });
+  on('logodel', async () => { await api('org.set_logo', { logo: '' }); flash('Changes saved: logo removed.', true); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('signin2', async () => signIn());
   on('updcheck', async () => { const r = await api('update.check'); toast(r.available ? 'ENFORIX ' + r.available.version + ' is available' : 'ENFORIX is up to date'); route(); });
   on('updinstall', async () => { if (!confirm('Install the update now? ENFORIX restarts during installation; protection stays in place.')) return; const r = await api('update.install'); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('updoffline', async () => { const r = await api('update.install_offline', { dir: $('#upddir').value.trim() }); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('chpw', async () => { const m = modal(`<h3>Change password</h3><label>Current password</label><input type="password" id="cpold" style="width:100%">${pwFields('p')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cpgo">Change</button></div>`);
-    guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); toast('Password changed'); }); });
+    guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); flash('Changes saved: password changed.', true); }); });
   on('chmail', async () => { const m = modal(`<h3>Recovery e-mail</h3><p class="muted">Reset codes are sent here. Use an address the administrator can reach from another device.</p><input id="cmail" type="email" style="width:100%" value=""><div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cmgo">Save</button></div>`);
-    guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); route(); toast('Recovery e-mail updated'); }); });
+    guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); flash('Changes saved: recovery e-mail updated.', true); }); });
   on('newkey', async () => { if (!confirm('Create a new recovery key? The old key stops working.')) return; const k = await api('admin.recovery_key'); showRecoveryKey(k.recovery_key, () => refreshStatus().then(route)); });
   on('cert', async () => { await certificate(); });
   on('recexit', async () => { await api('recovery.exit'); await refreshStatus(); route(); });
+  const evq = $('#evq');
+  if (evq) {
+    const kind = evq.dataset.kind, run = () => { const f = $('#evfrom').value, t = $('#evto').value; if (f && t && f > t) throw new Error('From must be on or before To.'); S.evq[kind] = { q: evq.value.trim(), from: f, to: t }; route(); };
+    on('evgo', run); evq.onkeydown = (e) => { if (e.key === 'Enter') try { run(); } catch (x) { toast(x.message, true); } };
+    on('evclear', () => { S.evq[kind] = {}; route(); });
+    on('evcsv', async () => {
+      const evs = await eventsFiltered(kind), cell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+      const csv = '\ufeff' + [['Time (IST)', 'What happened', 'Details', 'By', 'Reference details'], ...evs.map((e) => [IST(e.ts), e.title || EVENT_TEXT[e.type] || e.type, e.summary || '', e.by || e.actor || '', (e.refs || []).map(([k, v]) => k + ': ' + v).join('; ')])].map((r) => r.map(cell).join(',')).join('\r\n');
+      const p = await saveFiles([[`ENFORIX-${kind === 'admin' ? 'audit-log' : 'security-events'}-${new Date().toISOString().slice(0, 10)}.csv`, btoa(unescape(encodeURIComponent(csv)))]]);
+      toast(`Saved ${evs.length} entries to ${p[0]}`);
+    });
+  }
   on('chain', async () => { const v = await api('verify.run'); toast(v.log_broken_at ? `Integrity BROKEN at record ${v.log_broken_at}` : `Hash chain intact (${v.log_records} records)`, !!v.log_broken_at); });
   const q = $('#swq'); if (q) q.oninput = () => document.querySelectorAll('#swt tr').forEach((tr, i) => { if (i) tr.style.display = tr.textContent.toLowerCase().includes(q.value.toLowerCase()) ? '' : 'none'; });
 }
@@ -888,7 +1054,7 @@ function showRecoveryKey(key, after) {
   $('#rkok').onchange = (e) => { $('#rkdone').disabled = !e.target.checked; };
   $('#rkprint').onclick = () => { document.body.classList.add('printing-key'); window.print(); document.body.classList.remove('printing-key'); };
   $('#rksave').onclick = async () => { const p = await saveFiles([[`ENFORIX-recovery-key-${S.status.installation_id}.txt`, btoa(`ENFORIX recovery key\r\nInstallation ID: ${S.status.installation_id}\r\n\r\n${key}\r\n\r\nKeep this safe and away from the PC. It resets the ENFORIX administrator password.\r\n`)]]); toast('Saved ' + p[0] + '. Move it off this PC.'); };
-  $('#rkdone').onclick = () => { m.remove(); if (after) after(); };
+  $('#rkdone').onclick = () => { api('admin.recovery_saved').catch(() => {}); m.remove(); if (after) after(); };
 }
 
 async function afterSignIn(r) {
@@ -964,7 +1130,13 @@ async function start() {
   const wizard = !s.completed_at && !sessionStorage.getItem('skipwiz');
   if (wizard && isAdmin() && window.ENFX_WIZARD) return window.ENFX_WIZARD(s);
   main();
-  if (wizard && S.admin.configured) { window.__afterSignIn = async () => window.ENFX_WIZARD(await api('setup.state')); signIn('Setup is not finished on this PC. Sign in to continue the setup wizard.'); }
+  if (wizard && S.admin.configured) {
+    window.__afterSignIn = async () => window.ENFX_WIZARD(await api('setup.state'));
+    // Right after installing: the administrator typed in the installer is not asked again.
+    const r = await api('admin.firstrun_session').catch(() => null);
+    if (r && r.token) return afterSignIn(r);
+    signIn('Setup is not finished on this PC. Sign in to continue the setup wizard.');
+  }
 }
 async function saveDiagnostics() {
   try {

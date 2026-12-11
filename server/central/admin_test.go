@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -305,7 +306,36 @@ func TestCentralAdminPages(t *testing.T) {
 	if b := upload("owner@ametecsindia.com", "0.1.4", "evil.msi", []byte("MZ not an msi")); !strings.Contains(b, "not a Windows Installer") {
 		t.Fatal("non-MSI accepted")
 	}
-	must("/releases", nil, "enfx-keytool manifest -key /root/enforix-keys/update.key -msi "+dir+"/ENFORIX-0.1.3-x64.msi -version 0.1.3")
+	// publish: no helper running = clear error and no request left behind
+	publishWait = 600 * time.Millisecond
+	must("/releases/publish", url.Values{"file": {"ENFORIX-0.1.3-x64.msi"}}, "did not answer")
+	if _, err := os.Stat(filepath.Join(dir, update.RequestName)); err == nil {
+		t.Fatal("publish request left behind")
+	}
+	// with the signing helper running, the page publishes the update
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+				update.Publish(dir, "https://updates.enforix.in/v1/stable/", priv)
+			}
+		}
+	}()
+	publishWait = 5 * time.Second
+	must("/releases/publish", url.Values{"file": {"ENFORIX-0.1.3-x64.msi"}, "notes": {"Faster tabs"}}, "Installed PCs will now update to 0.1.3")
+	must("/releases/publish", url.Values{"file": {"ENFORIX-9.9.9-x64.msi"}}, "is not on the server")
+	close(stop)
+	var penv sign.Envelope
+	praw, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	json.Unmarshal(praw, &penv)
+	if pm, err := update.Open(&penv, sign.NewKeyring(priv.Public())); err != nil || pm.Version != "0.1.3" || pm.Notes != "Faster tabs" || pm.URL != "https://updates.enforix.in/v1/stable/ENFORIX-0.1.3-x64.msi" {
+		t.Fatalf("published manifest: %+v %v", pm, err)
+	}
+	must("/audit?q=release.published", nil, "ENFORIX-0.1.3-x64.msi")
+	os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o644)
 
 	// an older upload never replaces the portal download; delete is guarded
 	old, _ := os.ReadFile("testdata/t-0.1.2.msi")

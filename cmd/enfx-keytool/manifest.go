@@ -44,3 +44,26 @@ func signManifest(args []string) {
 	must(os.WriteFile(*out, b, 0644))
 	fmt.Printf("signed %s %s (%d bytes, sha256 %s) with key %s -> %s\n", m.File, m.Version, n, m.SHA256, sign.KeyID(key.Public()), *out)
 }
+
+// publishPending signs the manifest that Central asked for (root-only
+// helper, run by the enforix-publish systemd path unit).
+func publishPending(args []string) {
+	fs := flag.NewFlagSet("publish", flag.ExitOnError)
+	keyF := fs.String("key", "/root/enforix-keys/update.key", "update signing private key")
+	dir := fs.String("dir", "/srv/enforix/updates/v1/stable", "updates folder")
+	base := fs.String("url", "https://updates.enforix.in/v1/stable/", "download URL prefix")
+	fs.Parse(args)
+	kb, err := os.ReadFile(*keyF)
+	must(err)
+	key, err := sign.ParsePrivatePEM(kb)
+	must(err)
+	res, pending := update.Publish(*dir, *base, key)
+	if !pending {
+		fmt.Println("nothing to publish")
+		return
+	}
+	fmt.Println(res.Message)
+	if !res.OK {
+		os.Exit(1)
+	}
+}

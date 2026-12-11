@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/winreg"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
@@ -24,7 +25,7 @@ import (
 // registered and before it starts. Everything here is idempotent so repair
 // and upgrade re-run it safely. The MSI itself installs files, the service,
 // shortcuts and the Add/Remove Programs entry.
-func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
+func setup(activationCode, licenceFile, msiPath string, adm [3]string, installerSID string) error {
 	// A portal download ships enforix-trial.json or enforix-licence.json next to the MSI.
 	if activationCode == "" && licenceFile == "" && msiPath != "" {
 		for _, n := range []string{"enforix-licence.json", "enforix-activation.json", "enforix-trial.json"} {
@@ -82,7 +83,10 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 			// The app tells the person why at first start (never the password itself).
 			os.WriteFile(agent.AdminInitFile(dataDir())+".rejected", []byte(err.Error()), 0600)
 		} else {
-			b, _ := json.Marshal(acc)
+			b, _ := json.Marshal(struct {
+				*agent.AdminAccount
+				InstallerSID string `json:"installer_sid,omitempty"`
+			}{acc, installerSID})
 			if err := os.WriteFile(agent.AdminInitFile(dataDir()), b, 0600); err != nil {
 				return err
 			}
@@ -140,7 +144,22 @@ func teardown(removeData bool) error {
 		// Service may already be stopped: the MSI still removes it; report but do not block uninstall.
 		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)
 	}
+	// Recovery emptied ENFORIX's Chrome/Edge records in the Local Group Policy. Apply that now and
+	// remove the empty keys Group Policy leaves, so a later Group Policy refresh has nothing to bring back.
+	gp := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "gpupdate.exe"), "/target:computer", "/force")
+	if gp.Start() == nil {
+		done := make(chan struct{})
+		go func() { gp.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(90 * time.Second):
+			gp.Process.Kill()
+		}
+	}
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\Google\Chrome`)
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\Microsoft\Edge`)
 	_ = eventlog.Remove(ServiceName)
+	_ = lanFirewall(false)
 	markAdmin(!removeData && agent.AdminExists(dataDir()))
 	if removeData {
 		// The service still holds enforix.db open here (the MSI stops services

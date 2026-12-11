@@ -53,19 +53,22 @@ type Options struct {
 }
 
 type Endpoint struct {
-	File       string                  `json:"file"`
-	State      EndpointState           `json:"state"`
-	Reason     string                  `json:"reason,omitempty"`
-	EndpointID string                  `json:"endpoint_id,omitempty"`
-	Computer   string                  `json:"computer,omitempty"`
-	AssetID    string                  `json:"asset_id,omitempty"`
-	Branch     string                  `json:"branch,omitempty"`
-	Asset      *evidence.Asset         `json:"asset,omitempty"`
-	ReportID   string                  `json:"report_id,omitempty"`
-	AssessedAt time.Time               `json:"assessed_at,omitempty"`
-	Policy     string                  `json:"policy,omitempty"`
-	Counts     map[evidence.Status]int `json:"counts,omitempty"`
-	Fails      []string                `json:"fails,omitempty"`
+	File       string                   `json:"file"`
+	State      EndpointState            `json:"state"`
+	Reason     string                   `json:"reason,omitempty"`
+	EndpointID string                   `json:"endpoint_id,omitempty"`
+	Computer   string                   `json:"computer,omitempty"`
+	AssetID    string                   `json:"asset_id,omitempty"`
+	Branch     string                   `json:"branch,omitempty"`
+	Asset      *evidence.Asset          `json:"asset,omitempty"`
+	ReportID   string                   `json:"report_id,omitempty"`
+	AssessedAt time.Time                `json:"assessed_at,omitempty"`
+	Policy     string                   `json:"policy,omitempty"`
+	Counts     map[evidence.Status]int  `json:"counts,omitempty"`
+	Fails      []string                 `json:"fails,omitempty"`
+	OS         string                   `json:"os,omitempty"`
+	Version    string                   `json:"app_version,omitempty"`
+	Controls   []evidence.ControlResult `json:"-"` // this PC's own checks, for its section of the report
 }
 
 type ControlAgg struct {
@@ -115,7 +118,7 @@ func Consolidate(in []Input, o Options) *Result {
 			continue
 		}
 		ep := Endpoint{File: f.Name, EndpointID: v.Fingerprint, Computer: r.Endpoint.Computer, AssetID: r.Endpoint.AssetID, Branch: r.Endpoint.Branch, Asset: r.Endpoint.Asset,
-			ReportID: r.ReportID, AssessedAt: r.GeneratedAt, Policy: policyLabel(r), Counts: r.Summary()}
+			ReportID: r.ReportID, AssessedAt: r.GeneratedAt, Policy: policyLabel(r), Counts: r.Summary(), OS: r.Endpoint.OS, Version: r.Endpoint.AppVersion, Controls: r.Controls}
 		if v.Binding.Evaluation() {
 			ep.Reason = "evaluation licence (trial)"
 		}
@@ -334,6 +337,27 @@ func (r *Result) PDF(w io.Writer) error {
 		cs = append(cs, evidence.ControlResult{ID: c.ID, Title: c.Title, Status: worst, Detail: strings.Join(parts, ", ")})
 	}
 	d.Controls(cs)
+	// One section per assessed PC with its own checks (stale ones too, marked as such).
+	for _, e := range r.Endpoints {
+		if len(e.Controls) == 0 || (e.State != Compliant && e.State != NeedsAttention && e.State != Stale) {
+			continue
+		}
+		d.NewPage()
+		d.H("PC " + e.Computer + ": " + string(e.State))
+		kv := [][2]string{{"Installation ID", sign.InstallationID(e.EndpointID)}, {"Assessed", report.IST(e.AssessedAt)}, {"Policy", e.Policy},
+			{"Results", fmt.Sprintf("%d PASS, %d FAIL, %d REVIEW, %d NOT VERIFIED", e.Counts[evidence.Pass], e.Counts[evidence.Fail], e.Counts[evidence.Review], e.Counts[evidence.NotVerified])}}
+		if e.Branch != "" {
+			kv = append(kv, [2]string{"Branch", e.Branch})
+		}
+		if e.OS != "" {
+			kv = append(kv, [2]string{"Windows", e.OS})
+		}
+		if e.Reason != "" {
+			kv = append(kv, [2]string{"Note", e.Reason})
+		}
+		d.KV(kv)
+		d.Controls(e.Controls)
+	}
 	return d.Write(w)
 }
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/devkey"
 	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
@@ -105,11 +106,12 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	a.registerAdmin(d)
 	a.registerUpdates(d)
 	a.registerUninstall(d)
+	a.registerLAN(d)
 
 	d.Register("status", E, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		p, pv, _ := a.Engine.Current()
 		ls := a.LicenceStatus()
-		out := map[string]any{"version": a.cfg.Version, "caller": c.User, "role": c.Role.String(), "licence_state": ls.State,
+		out := map[string]any{"version": a.cfg.Version, "caller": strings.SplitN(c.User, " [", 2)[0], "role": c.Role.String(), "licence_state": ls.State,
 			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "plan_features": ls.PlanFeatures(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
 		if ls.Licence != nil {
 			out["plan"] = licence.PlanNames[ls.Licence.EffectivePlan()]
@@ -176,7 +178,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	d.Register("policy.current", A, func(ipc.Caller, json.RawMessage) (any, error) {
 		p, pv, err := a.Engine.Current()
 		if err != nil || p == nil {
-			return nil, errors.New("no policy applied")
+			return nil, ipc.Quiet("no policy applied")
 		}
 		return map[string]any{"policy": p, "seq": pv.Seq, "status": pv.Status, "verification": pv.Verify, "next_change": p.NextChange(a.now())}, nil
 	})
@@ -332,7 +334,12 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		if x.Limit <= 0 || x.Limit > 5000 {
 			x.Limit = 500
 		}
-		return a.Store.Events(x.Kind, time.Now().AddDate(0, 0, -x.Days), x.Limit)
+		evs, err := a.Store.Events(x.Kind, time.Now().AddDate(0, 0, -x.Days), x.Limit)
+		out := make([]EventView, 0, len(evs))
+		for _, e := range evs {
+			out = append(out, Describe(e))
+		}
+		return out, err
 	})
 	d.Register("verify.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		cs, err := a.Engine.Verify()
@@ -349,6 +356,28 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			r.Evidence = nil // evidence for the Audit Consolidator is a Business plan feature
 		}
 		return r, err
+	})
+	// "All reports": one assessment, every report type.
+	d.Register("report.generate_all", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		var kinds []string
+		for _, k := range evidence.Kinds {
+			kinds = append(kinds, k.ID)
+		}
+		rs, err := a.GenerateReports(context.Background(), c.User, kinds)
+		if err == nil && !a.LicenceStatus().PlanAllows(licence.FeatConsolidator) {
+			for _, r := range rs {
+				r.Evidence = nil
+			}
+		}
+		return rs, err
+	})
+	d.Register("logs.tail", A, func(_ ipc.Caller, raw json.RawMessage) (any, error) {
+		var q struct {
+			Lines        int
+			Level, Query string
+		}
+		json.Unmarshal(raw, &q)
+		return applog.Tail(LogPath(a.cfg.DataDir), q.Lines, q.Level, q.Query), nil
 	})
 	d.Register("diagnostics", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.Diagnostics(), nil })
 	d.Register("report.kinds", E, func(ipc.Caller, json.RawMessage) (any, error) { return evidence.Kinds, nil })
@@ -398,6 +427,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	})
 	d.Register("setup.complete", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		a.Store.Set("setup.completed_at", a.now().Format(time.RFC3339))
+		a.Store.Set("admin.firstrun", "")
 		a.logAdmin(c, "setup.completed", "ok", nil)
 		pdf, saved, err := a.InstallationCertificate(context.Background(), c)
 		if err != nil {

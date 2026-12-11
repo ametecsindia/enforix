@@ -16,4 +16,6 @@ OUT=../../dist/ENFORIX-$V-x64${PREVIEW:+-preview}.msi
 wixl -a x64 --extdir build/ext --ext ui -D Version="$V" -D Bin="$BIN" -D Preview="${PREVIEW:-0}" -o "$OUT" enforix.wxs ui.wxs
 # wixl has no Password attribute: set msidbControlAttributesPasswordInput (0x200000) so typed passwords show as dots.
 msibuild "$OUT" -q "UPDATE \`Control\` SET \`Attributes\` = 2097155 WHERE \`Dialog_\` = 'EnfxAdminDlg' AND (\`Control\` = 'Pw' OR \`Control\` = 'Pw2')"
+# A failed ENFORIX step (refused removal, or setup) shows this instead of Windows' generic error 1722.
+msibuild "$OUT" -q "INSERT INTO \`Error\` (\`Error\`, \`Message\`) VALUES (1722, 'ENFORIX step [2] did not finish, so nothing was changed. If you are removing ENFORIX: it needs the ENFORIX administrator password or the recovery key: start the removal again and enter them when asked. For a silent removal add UNINSTALLKEY=<recovery key>.')"
 echo "$OUT"

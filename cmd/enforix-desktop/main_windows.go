@@ -64,6 +64,9 @@ func main() {
 			log.Printf("ENFORIX desktop %s starting (args %q)", Version, os.Args[1:])
 		}
 	}
+	if len(os.Args) > 1 && os.Args[1] == "-remove" { // uninstaller: ask for the ENFORIX administrator
+		os.Exit(removePrompt())
+	}
 	browser := len(os.Args) > 1 && os.Args[1] == "-browser" // fallback: open the UI in the default browser
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {

@@ -161,6 +161,16 @@ func (e *Engine) Apply(p *policy.Policy, actor string) (*Result, error) {
 }
 
 func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error {
+	enf, aud, _ := rulesFor(compiled)
+	watched.Lock()
+	watched.rules, watched.audit = enf, aud
+	watched.Unlock()
+	changed, devices := false, false
+	defer func() {
+		if changed {
+			refreshPolicy(devices) // browsers and Windows re-read policy now, not at the next 15-90 minute refresh
+		}
+	}()
 	for _, a := range e.Adapters {
 		want, _ := a.Desired(compiled)
 		ch, _, err := plan(e.Reg, a.Scopes(), want, e.regState(a))
@@ -168,11 +178,21 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 			return err
 		}
 		st, err := apply(e.Reg, ch, want)
+		if len(ch) > 0 {
+			changed = true
+			devices = devices || a.Name() == "device-install" || a.Name() == "removable-storage"
+		}
 		if err != nil {
 			return err
 		}
 		if err := e.Store.Set("regstate."+a.Name(), string(mustJSON(st))); err != nil {
 			return err
+		}
+	}
+	if e.syncBrowserGPO() {
+		changed = true
+		if BrowserChanged != nil {
+			go BrowserChanged()
 		}
 	}
 	for _, d := range e.Deployers {
@@ -181,6 +201,33 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 		}
 	}
 	return nil
+}
+
+// BrowserChanged runs after the Chrome/Edge website rules changed (Windows: restarts an open
+// Chrome with its tabs, which ignores Group Policy notices on PCs without a domain).
+var BrowserChanged func()
+
+// syncBrowserGPO copies the Chrome/Edge values now in the registry into the Local Group Policy
+// object (regpol.go), on every path that changes them (apply, check, rollback, recovery), so
+// Group Policy never puts back values ENFORIX removed. True when the file changed.
+func (e *Engine) syncBrowserGPO() bool {
+	cur := Desired{}
+	for _, sc := range (BrowserPolicy{}).Scopes() {
+		vals, err := e.Reg.Values(sc.Key)
+		if err != nil {
+			continue
+		}
+		for n, v := range vals {
+			if sc.Name == "*" || strings.EqualFold(sc.Name, n) {
+				cur.set(sc.Key, n, v)
+			}
+		}
+	}
+	changed, err := syncBrowserGPO(cur)
+	if err != nil {
+		e.log("security", "policy.browser_notify_failed", "", "", "service", "error", map[string]any{"error": err.Error()})
+	}
+	return changed
 }
 
 func (e *Engine) rollbackTo(snaps map[string]Snapshot) {
@@ -194,6 +241,9 @@ func (e *Engine) rollbackTo(snaps map[string]Snapshot) {
 	// policies removed); the previous version's rules return on the next apply.
 	for _, d := range e.Deployers {
 		_ = d.Deploy(map[string]*policy.CategoryState{})
+	}
+	if e.syncBrowserGPO() {
+		refreshPolicy(false)
 	}
 }
 
@@ -315,7 +365,7 @@ func (e *Engine) verify(p *policy.Policy, compiled map[string]*policy.CategorySt
 			}
 		}
 		if c.Limitation != "" {
-			r.Detail += " Limitation: " + c.Limitation
+			r.Detail += " Note: " + c.Limitation
 		}
 		out = append(out, r)
 	}

@@ -95,15 +95,21 @@
 
     <!-- Data folder, event source, auditors group, service recovery + permissions, first-start licence. -->
     <CustomAction Id="EnfxSetup" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="check"
-                  ExeCommand="-setup -activation-code &quot;[ACTIVATIONCODE]&quot; -licence-file &quot;[LICENCEFILE]&quot; -msi &quot;[OriginalDatabase]&quot; -admin-user &quot;[ADMINUSER]&quot; -admin-email &quot;[ADMINEMAIL]&quot; -admin-password &quot;[ADMINPASSWORD]&quot;" />
+                  ExeCommand="-setup -activation-code &quot;[ACTIVATIONCODE]&quot; -licence-file &quot;[LICENCEFILE]&quot; -msi &quot;[OriginalDatabase]&quot; -admin-user &quot;[ADMINUSER]&quot; -admin-email &quot;[ADMINEMAIL]&quot; -admin-password &quot;[ADMINPASSWORD]&quot; -installer-sid &quot;[UserSID]&quot;" />
     <!-- Leave enforcement before the service goes away, so uninstalling never leaves a PC locked down. -->
     <!-- Only the ENFORIX administrator may uninstall: authorised in the app, or UNINSTALLKEY=<recovery key>. -->
     <CustomAction Id="EnfxAuthUninstall" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="check"
                   ExeCommand="-check-uninstall -recovery-key &quot;[UNINSTALLKEY]&quot;" />
+    <!-- Removal with the installer's own pages, Settings > Apps or Control Panel: ask for the ENFORIX
+         administrator password or recovery key here (as the person removing ENFORIX). Silent removal
+         (/qn) uses UNINSTALLKEY; the SYSTEM check below enforces either way. -->
+    <CustomAction Id="EnfxRemovePrompt" FileKey="DesktopExe" Execute="immediate" Impersonate="yes" Return="check"
+                  ExeCommand="-remove" />
     <CustomAction Id="EnfxTeardown" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand="-teardown -remove-data=[REMOVEDATA]" />
     <CustomAction Id="EnfxLaunch" FileKey="DesktopExe" ExeCommand="" Return="asyncNoWait" Impersonate="yes" />
     <InstallExecuteSequence>
+      <Custom Action="EnfxRemovePrompt" Sequence="1490">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND UILevel &gt; 2 AND NOT UNINSTALLKEY</Custom>
       <Custom Action="EnfxAuthUninstall" Sequence="1540">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="EnfxTeardown" Sequence="1550">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="EnfxSetup" Sequence="5801">NOT REMOVE="ALL"</Custom>

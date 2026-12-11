@@ -8,6 +8,7 @@ package ipc
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 )
@@ -61,9 +62,24 @@ type Dispatcher struct {
 	}
 	// Session maps (token, transport caller) to the effective role.
 	Session func(token string, c Caller) Role
+	// Actor, if set, names who acts in logs (for example adds the signed-in ENFORIX administrator).
+	Actor func(token string, c Caller) string
 }
 
 func NewDispatcher() *Dispatcher { return &Dispatcher{cmds: map[string]command{}} }
+
+// quietCmd: screens poll these all the time and they change nothing, so a
+// successful call is not written to the Application log (failures still are).
+var quietCmd = map[string]bool{"status": true, "templates.list": true, "templates.get": true, "policy.evaluate": true, "catalog": true,
+	"policy.current": true, "policy.history": true, "events.list": true, "logs.tail": true, "report.kinds": true, "posture.last": true,
+	"inventory.get": true, "setup.state": true, "licence.status": true, "org.logo": true, "asset.get": true, "admin.state": true,
+	"lan.get": true, "update.status": true, "policy.preview": true}
+
+// Quiet is an expected answer (for example "no policy applied" on a new PC):
+// returned to the caller but not written to the Application log.
+type Quiet string
+
+func (q Quiet) Error() string { return string(q) }
 
 func (d *Dispatcher) Register(name string, min Role, h Handler) { d.cmds[name] = command{min, h} }
 
@@ -78,17 +94,27 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 	if c.Role < cmd.min {
 		return Response{Error: fmt.Sprintf("access denied: %s requires %s (you are %s)%s", req.Cmd, cmd.min, c.Role, map[bool]string{true: "; sign in as the ENFORIX administrator"}[cmd.min == RoleAdmin])}
 	}
+	if d.Actor != nil {
+		c.User = d.Actor(req.Token, c)
+	}
 	t0 := time.Now()
 	v, err := cmd.h(c, req.Args)
 	if took := time.Since(t0); took > time.Second {
 		d.slow.Lock()
+		log.Printf("SLOW %s took %s", req.Cmd, took.Round(time.Millisecond))
 		d.slow.list = append(d.slow.list, fmt.Sprintf("%s %s took %s", t0.UTC().Format(time.RFC3339), req.Cmd, took.Round(time.Millisecond)))
 		if len(d.slow.list) > 20 {
 			d.slow.list = d.slow.list[1:]
 		}
 		d.slow.Unlock()
 	}
+	if err == nil && !quietCmd[req.Cmd] {
+		log.Printf("OK %s by %s (%s)", req.Cmd, c.User, time.Since(t0).Round(time.Millisecond)) // Application log
+	}
 	if err != nil {
+		if _, routine := err.(Quiet); !routine {
+			log.Printf("ERROR %s by %s: %v", req.Cmd, c.User, err) // shown in Help & Support > Application log
+		}
 		return Response{Error: err.Error()}
 	}
 	b, err := json.Marshal(v)

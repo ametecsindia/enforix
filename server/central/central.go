@@ -60,6 +60,7 @@ type Central struct {
 	UpdatesDir     string // e.g. /srv/enforix/updates/v1/stable (manifest.json + MSIs)
 	MSIPath        string // MSI the portal serves for downloads
 	Sandbox        bool   // ENFX_PAYMENT_SANDBOX is on (warn: never on production)
+	Log            *DBLog // Application log; nil hides the messages
 }
 
 const schema = `
@@ -210,6 +211,7 @@ func (c *Central) audit(ctx context.Context, actor, action, id string, detail an
 }
 
 func (c *Central) auditAs(ctx context.Context, actor, action, entity, id string, detail any) {
+	licensing.AuditLog(action, "who", "central:"+actor, "item", entity+" "+id)
 	c.DB.Exec(ctx, `INSERT INTO audit_log(actor,action,entity,entity_id,detail) VALUES($1,$2,$3,$4,$5)`, "central:"+actor, action, entity, id, detail)
 }
 
@@ -238,6 +240,8 @@ func (c *Central) Handler() http.Handler {
 	m.HandleFunc("POST /settings/razorpay/test", c.guard(Owner, c.testRazorpay))
 	m.HandleFunc("POST /settings/razorpay/remove", c.guard(Owner, c.removeRazorpay))
 	m.HandleFunc("GET /audit", c.guard(Support, c.auditPage))
+	m.HandleFunc("GET /logs", c.guard(Admin, c.logsPage))
+	m.HandleFunc("GET /static/log.js", serveLogJS)
 	m.HandleFunc("GET /staff", c.guard(Owner, c.staffPage))
 	m.HandleFunc("POST /staff", c.guard(Owner, c.addStaff))
 	m.HandleFunc("POST /staff/{id}/disable", c.guard(Owner, c.disableStaff))

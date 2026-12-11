@@ -149,6 +149,7 @@ func (s *Server) respond(w http.ResponseWriter, v any, err error) {
 	case err == nil:
 		writeJSON(w, 200, v)
 	case errors.As(err, &ae):
+		s.Log.Warn("refused", "code", ae.Code, "reason", ae.Msg)
 		writeJSON(w, ae.Status, ae)
 	default:
 		s.Log.Error("internal error", "err", err)
@@ -251,6 +252,7 @@ func (l *limiter) allow(ctx context.Context, key string) bool {
 
 func (s *Server) audit(ctx context.Context, tx pgx.Tx, actor, action, entity, id string, detail any) error {
 	d, _ := json.Marshal(detail)
+	AuditLog(action, "who", actor, "item", entity+" "+id)
 	_, err := tx.Exec(ctx, `INSERT INTO audit_log(actor,action,entity,entity_id,detail) VALUES($1,$2,$3,$4,$5)`, actor, action, entity, id, d)
 	return err
 }

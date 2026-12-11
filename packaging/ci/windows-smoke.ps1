@@ -57,11 +57,20 @@ Check 'Diagnostics zip without PC or user name' {
   foreach ($p in @($env:COMPUTERNAME, $env:USERNAME)) { if ($p -and $all -match [regex]::Escape($p)) { throw "contains '$p'" } }
   "$($z.Name) $([math]::Round($z.Length/1KB)) KB"
 }
+Check 'Application log (Help & Support) shows the service messages' {
+  $r = Ctl @('logs', '-lines', '100'); if ($r -notmatch 'ENFORIX service \S+ starting') { throw "no start-up line: $r" }
+  if (-not (Test-Path 'C:\ProgramData\ENFORIX\logs\enforix.log')) { throw 'log file missing' }; ($r -split "`n" | Select-Object -Last 1)
+}
 Check 'Windows security assessment (PowerShell collector)' { $r = Ctl @('assess'); if ($r -notmatch 'OSCaption|os_caption|results') { throw $r.Substring(0, [math]::Min(400, $r.Length)) }; 'collected' }
 Check 'Endpoint assessment report (PDF, CSV, evidence)' {
   Ctl @('report', '-out', $Out) | Out-Null
   $pdf = Get-ChildItem $Out -Filter '*-endpoint-assessment.pdf' | Select-Object -First 1; if (-not $pdf -or $pdf.Length -lt 10KB) { throw 'no PDF' }
   "$($pdf.Name) $([math]::Round($pdf.Length/1KB)) KB"
+}
+Check 'All reports: every report type from one assessment' {
+  $d = "$Out\all-reports"; New-Item -ItemType Directory $d -Force | Out-Null
+  Ctl @('report', '-type', 'all', '-out', $d) | Out-Null
+  $n = (Get-ChildItem $d -Filter *.pdf).Count; if ($n -ne 14) { throw "$n PDFs" }; "$n PDFs"
 }
 Check 'Software inventory report' { Ctl @('report', '-type', 'software-inventory', '-out', $Out) | Out-Null; if (-not (Get-ChildItem $Out -Filter '*-software-inventory.pdf')) { throw 'no PDF' }; 'ok' }
 # ---------------------------------------------------------------- enforcement
@@ -134,15 +143,14 @@ Check 'Value changed by someone else is reported (REVIEW conflict, not overwritt
   if (-not $rv) { throw "not reported: $(($v.controls | Group-Object status | ForEach-Object { $_.Name + '=' + $_.Count }) -join ' ')" }
   "$($rv[0].status): $($rv[0].detail)"
 }
-Check 'Deleted value is reported (FAIL) and restored after a service restart' {
-  Remove-ItemProperty -Path $rsa -Name 'Deny_Write'
-  $v = Ctl @('verify') | ConvertFrom-Json; $f = @(Fails $v.controls)
-  Restart-Service ENFORIXService -Force
-  $deadline = (Get-Date).AddSeconds(90); while ((RegVal $rsa 'Deny_Write') -ne 1 -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
-  $healed = (RegVal $rsa 'Deny_Write') -eq 1
-  if (-not $f) { throw "deletion not reported by verify (restored after restart: $healed)" }
-  if (-not $healed) { throw "reported ($($f[0].detail)) but not restored after restart" }
-  "FAIL reported: $($f[0].detail); restored at service start"
+Check 'Deleted value is put back within seconds and recorded in Security Events' {
+  $sw = [Diagnostics.Stopwatch]::StartNew(); Remove-ItemProperty -Path $rsa -Name 'Deny_Write'
+  while ((RegVal $rsa 'Deny_Write') -ne 1 -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 500 }
+  if ((RegVal $rsa 'Deny_Write') -ne 1) { throw 'not put back within 60 s' }
+  $t = $sw.Elapsed.TotalSeconds
+  $ev = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'policy.reconciled' } | Select-Object -First 1
+  if (-not $ev) { throw "put back after $([int]$t) s but no Security Events entry" }
+  "put back after $([math]::Round($t,1)) s; Security Events: $($ev.title): $($ev.summary)"
 }
 $soft['App Control (WDAC) audit policy deployed'] = $true
 Check 'App Control (WDAC) audit policy deployed' {
@@ -186,6 +194,108 @@ Check 'Speed: status, templates and verification answer quickly (what every app 
   $slow = $t | Where-Object { [int](($_ -split '=')[1] -replace 'ms') -gt 3000 }; if ($slow) { throw "slow: $($t -join ', ')" }; $t -join ', '
 }
 Check 'Re-apply Banking template for the next checks' { $r = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; $r.status }
+Check 'Approved read-only pen drive stays readable (USB storage blocked)' {
+  $r = Ctl @('exception', 'add', '-category', 'usb_storage', '-vid', '0781', '-pid', '5581', '-readonly', '-reason', 'CI read-only pen drive', '-minutes', '15') $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
+  $di = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
+  $allow = (Get-ItemProperty "$di\AllowDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties.Value
+  $deny = (Get-ItemProperty "$di\DenyDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties.Value
+  if ($allow -notcontains 'USB\VID_0781&PID_5581') { throw "approved drive not in AllowDeviceIDs: $allow" }
+  if ($deny -notcontains 'USBSTOR\Disk') { throw "other USB disks not denied: $deny" }
+  $w, $rd = (RegVal $rsa 'Deny_Write'), (RegVal $rsa 'Deny_Read'); if ($rd -eq 1 -or $w -ne 1) { throw "Deny_Read=$rd Deny_Write=$w (approved drive must be readable, not writable)" }
+  'approved by ID, other USB disks denied, read allowed, write denied'
+}
+Check 'Saving a policy refreshes Windows Group Policy at once (Chrome/Edge re-read URL lists)' {
+  $t0 = Get-Date; Start-Sleep 1
+  $r = Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'example.org', '-reason', 'CI refresh test', '-minutes', '15') $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
+  $deadline = (Get-Date).AddSeconds(60)
+  do { Start-Sleep 2; $ev = Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-GroupPolicy/Operational'; Id = 4004, 4006, 8004, 8006; StartTime = $t0 } -ErrorAction SilentlyContinue | Select-Object -First 1 } while (-not $ev -and (Get-Date) -lt $deadline)
+  if (-not $ev) { throw 'no Group Policy refresh within 60 s of saving' }
+  "Group Policy refresh event $($ev.Id) $([int]($ev.TimeCreated - $t0).TotalSeconds) s after saving"
+}
+Check 'Blocked program: running copy is stopped within seconds and cannot start again' {
+  $d = 'C:\enfxci'; New-Item -ItemType Directory $d -Force | Out-Null; Copy-Item "$env:SystemRoot\System32\waitfor.exe" "$d\waitfor.exe" -Force
+  $p = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '300', 'enfxcisignal' -PassThru -WindowStyle Hidden
+  Start-Sleep 1; if ($p.HasExited) { throw 'test program did not start' }
+  $cur = (Ctl @('current') | ConvertFrom-Json).policy; $orig = "$Out\ci-before-app.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $orig -Encoding UTF8
+  $cur.rules += [pscustomobject]@{ id = 'CI-APP-001'; category = 'app_execution'; title = 'CI block'; target = @{ path = 'waitfor.exe' }; action = 'block'; priority = 100; audit = $false }
+  $f = "$Out\ci-app.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $f -Encoding UTF8
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $r = Ctl @('apply', '-file', $f) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }
+  $saved = $sw.Elapsed.TotalSeconds
+  while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 250 }
+  if (-not $p.HasExited) { throw "running program still open $([int]$sw.Elapsed.TotalSeconds) s after saving" }
+  $stopped = $sw.Elapsed.TotalSeconds
+  $again = $null; try { $again = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisignal2' -PassThru -WindowStyle Hidden -ErrorAction Stop; Start-Sleep 4 } catch { $blockedMsg = $_.Exception.Message }
+  if ($again -and -not $again.HasExited) { Stop-Process $again -Force; throw 'program started again after being blocked' }
+  $ev = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'app.blocked' } | Select-Object -First 1
+  if (-not $ev) { throw 'no "Blocked program stopped" event' }
+  if ($blockedMsg) {
+    $lb = $null; $w = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $lb -and $w.Elapsed.TotalSeconds -lt 15) { Start-Sleep 1; $lb = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'app.launch_blocked' -and $_.summary -match 'waitfor' } | Select-Object -First 1 }
+    if (-not $lb) { throw 'App Control stopped the program but Security Events has no "Program blocked from starting" entry' }
+    $launchEv = "; Security Events: $($lb.title) ($([math]::Round($w.Elapsed.TotalSeconds,1)) s)"
+  }
+  $r = Ctl @('apply', '-file', $orig) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "restore: $($r.status) $($r.error)" }
+  Start-Sleep 3; $ok = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisignal3' -PassThru -WindowStyle Hidden; Start-Sleep 3
+  if ($ok.HasExited) { throw 'program still blocked after the rule was removed' }; Stop-Process $ok -Force
+  "saved in $([math]::Round($saved,1)) s; running copy stopped $([math]::Round($stopped,1)) s after saving; new start refused ($(if ($blockedMsg) { 'App Control' } else { 'stopped at once' }))$launchEv; runs again after the rule is removed"
+}
+
+Check 'Windows without the ConfigCI module: program blocking still applies (no roll back), running copy stopped' {
+  # Tester 2026-12-11: Windows 11 PC without ConfigCI rolled the whole policy back. Hide the module like that PC.
+  $m = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\ConfigCI"; $h = "$m.enfxci-hidden"
+  if (-not (Test-Path $m)) { throw "ConfigCI not on this runner: $m" }
+  takeown /f $m /r /d y | Out-Null; icacls $m /grant '*S-1-5-32-544:(OI)(CI)F' /t /q | Out-Null; Rename-Item $m $h
+  try {
+    if (powershell -NoProfile -Command 'if (Get-Module -ListAvailable ConfigCI) { 1 }') { throw 'ConfigCI still found' }
+    $p = Start-Process "C:\enfxci\waitfor.exe" -ArgumentList '/t', '300', 'enfxcisig4' -PassThru -WindowStyle Hidden; Start-Sleep 1
+    $cur = (Ctl @('current') | ConvertFrom-Json).policy; $orig = "$Out\ci-before-noci.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $orig -Encoding UTF8
+    $cur.rules += [pscustomobject]@{ id = 'CI-APP-002'; category = 'app_execution'; title = 'CI block'; target = @{ path = 'waitfor.exe' }; action = 'block'; priority = 100; audit = $false }
+    $f = "$Out\ci-noci.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $f -Encoding UTF8
+    $r = Ctl @('apply', '-file', $f) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }
+    $sw = [Diagnostics.Stopwatch]::StartNew(); while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 250 }
+    if (-not $p.HasExited) { Stop-Process $p -Force; throw 'running program still open' }
+    $again = Start-Process "C:\enfxci\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisig5' -PassThru -WindowStyle Hidden; Start-Sleep 4
+    if (-not $again.HasExited) { Stop-Process $again -Force; throw 'program started again' }
+    $v = Ctl @('verify') | ConvertFrom-Json; $c = @($v.controls | Where-Object { $_.detail -match 'service stops blocked programs' })
+    if (-not $c) { throw "verification does not say the service blocks programs: $(($v.controls | ForEach-Object { "$($_.status) $($_.detail)" }) -join ' | ')" }
+    if (@(Fails $v.controls).Count) { throw "FAIL after apply: $((Fails $v.controls | ForEach-Object { $_.detail }) -join ' | ')" }
+    $line = "$($c[0].status): $($c[0].detail)"
+    $r = Ctl @('apply', '-file', $orig) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "restore: $($r.status) $($r.error)" }
+    "applied ($($r.status)); running copy stopped; new start stopped; verification: $($line.Trim())"
+  } finally { Rename-Item $h $m }
+}
+
+# ------------------------------------------------- office network reports (0.1.8)
+$lanRule = 'ENFORIX office network reports'
+$otherPC = 'ENFX-CI00-0000-0000-0001'   # a collecting PC that is not this one
+function LanListening { [bool](Get-NetTCPConnection -LocalPort 47820 -State Listen -ErrorAction SilentlyContinue) }
+Check 'Office network sharing off by default: no port, no firewall rule' {
+  if (LanListening) { throw 'port 47820 open' }; if (Get-NetFirewallRule -DisplayName $lanRule -ErrorAction SilentlyContinue) { throw 'firewall rule exists' }; 'closed'
+}
+Check 'Sharing on: port 47820 open, firewall rule for the service on Domain/Private only' {
+  Ctl @('lan', 'share', $otherPC) $creds | Out-Null
+  $deadline = (Get-Date).AddSeconds(20); while (-not (LanListening)) { if ((Get-Date) -gt $deadline) { throw "not listening: $(Ctl @('lan','status'))" }; Start-Sleep 1 }
+  $r = Get-NetFirewallRule -DisplayName $lanRule -ErrorAction Stop
+  $prof = [string]$r.Profile; if ($prof -match 'Public' -or $prof -match 'Any') { throw "profile $prof" }
+  $app = ($r | Get-NetFirewallApplicationFilter).Program; if ($app -notmatch 'enforix-service.exe') { throw "program $app" }
+  $port = ($r | Get-NetFirewallPortFilter).LocalPort; if ($port -ne '47820') { throw "port $port" }
+  "rule: $prof, $app, TCP $port"
+}
+Check 'Collect over TLS: combined report built, PC that shares with another collector refuses' {
+  $o = Ctl @('lan', 'collect', '-out', $Out, '127.0.0.1') $creds
+  if ($o -notmatch 'shares its reports only with ' + [regex]::Escape($otherPC)) { throw "unexpected: $o" }
+  $pdf = Get-ChildItem $Out -Filter 'ENFORIX-office-report-*.pdf' | Select-Object -First 1; if (-not $pdf -or $pdf.Length -lt 2000) { throw 'no combined PDF' }
+  "$($pdf.Name) $([math]::Round($pdf.Length/1KB)) KB; this PC included, 127.0.0.1 refused (wrong collector)"
+}
+Check 'Sharing off: port closed and firewall rule removed' {
+  Ctl @('lan', 'stop') $creds | Out-Null
+  $deadline = (Get-Date).AddSeconds(20); while (LanListening) { if ((Get-Date) -gt $deadline) { throw 'still listening' }; Start-Sleep 1 }
+  if (Get-NetFirewallRule -DisplayName $lanRule -ErrorAction SilentlyContinue) { throw 'rule still there' }; 'closed'
+}
+Check 'Sharing left on for the uninstall check' { Ctl @('lan', 'share', $otherPC) $creds | Out-Null; Start-Sleep 3; if (-not (Get-NetFirewallRule -DisplayName $lanRule -ErrorAction SilentlyContinue)) { throw 'no rule' }; 'on' }
 
 # ------------------------------------------------- temporary exception + restart
 Check 'Temporary exception expires across a service restart' {
@@ -307,12 +417,14 @@ Check 'Desktop app draws its menu inside WebView2 (DOM check + screenshot)' {
   if ($s.log -match 'page jserr|CSP violation') { throw "page errors. desktop.log: $($s.log)" }
   if ($s.log -notmatch 'page rendered: [1-9]|page wizard: step') { throw "scripts ran but nothing drawn. desktop.log: $($s.log)" }
   if ($s.cdp -and $s.nav -lt 1 -and "$($s.main)" -notmatch 'Setup|Step') { throw "DevTools view: no menu or wizard. main='$($s.main)'" }
+  if ($s.cdp -and ($s.help -ne 'object' -or $s.info -lt 1)) { throw "help icons missing: help=$($s.help) info=$($s.info)" }
   "WebView2 $wv; $(($s.log -split ' \| ' | Select-String 'page rendered|page wizard' | Select-Object -First 2) -join '; '); devtools nav=$($s.nav) ($($s.navText)); main starts '$(($s.main -replace '\s+',' ').Substring(0, [math]::Min(80, "$($s.main)".Length)))'"
 }
-Check 'First run in the desktop app: sign-in, recovery key, all setup wizard steps, Finish' {
+Check 'First run in the desktop app: no second sign-in after the installer, recovery key, all setup wizard steps, Finish' {
   $f = & "$PSScriptRoot\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out
   if ($f.result -notmatch 'selftest: PASS:') { throw "$($f.result). Steps: $(($f.lines | Select-Object -Last 4) -join ' | ')" }
   if ($f.lines -match 'page jserr|CSP violation') { throw "page errors: $($f.lines -match 'jserr|CSP')" }
+  if (-not ($f.lines -match 'no second sign-in')) { throw 'asked for the ENFORIX administrator password again after the installer' }
   $steps = @($f.lines | Select-String 'Step \d+ of \d+').Count
   "$steps wizard steps shown; $(($f.result -split 'selftest: ')[1])"
 }
@@ -326,6 +438,13 @@ Check 'Installation certificate PDF (ProgramData + Documents\ENFORIX), no passwo
   $key = (Get-Content (Get-ChildItem "$env:USERPROFILE\Documents\ENFORIX\ENFORIX-recovery-key-*.txt")[0].FullName | Select-String '^[A-Z0-9]{5}-').Line
   foreach ($x in $c) { $t = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($x.FullName)); if ($t.Contains($pw) -or ($key -and $t.Contains($key))) { throw "$($x.FullName) contains the password or recovery key" } }
   ($c | ForEach-Object { "$($_.FullName) $($_.Length) bytes" }) -join '; '
+}
+Check 'Light on the PC: ENFORIX service CPU and memory over 60 s with a policy enforced' {
+  $p = Get-Process enforix-service; $c0 = $p.TotalProcessorTime.TotalSeconds; Start-Sleep 60; $p.Refresh()
+  $cpu = ($p.TotalProcessorTime.TotalSeconds - $c0) / 60 * 100 / [Environment]::ProcessorCount
+  $mb = [math]::Round($p.WorkingSet64 / 1MB)
+  if ($cpu -gt 2) { throw "service used $([math]::Round($cpu,2))% CPU on average (limit 2%), $mb MB" }
+  "average CPU $([math]::Round($cpu,2))% of the PC ($([Environment]::ProcessorCount) cores), memory $mb MB"
 }
 Check 'Uninstall refused without authorisation' {
   $c = Msiexec @('/x', "`"$Msi`"", '/qn', '/l*v', "`"$Out\uninstall-refused.log`"")
@@ -343,6 +462,7 @@ Check 'No leftovers' {
   if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { $left += 'service' }
   foreach ($p in 'C:\Program Files\ENFORIX', 'C:\ProgramData\ENFORIX', 'HKLM:\SOFTWARE\AMETECS\ENFORIX', "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ENFORIX.lnk") { if (Test-Path $p) { $left += $p } }
   if (Get-Process enforix-* -ErrorAction SilentlyContinue) { $left += 'running process' }
+  if (Get-NetFirewallRule -DisplayName 'ENFORIX office network reports' -ErrorAction SilentlyContinue) { $left += 'office network firewall rule' }
   $camAfter = (Get-ItemProperty $cam -ErrorAction SilentlyContinue).Value; if ($camAfter -ne $camBefore) { $left += "camera consent $camBefore -> $camAfter" }
   if (Test-Path "$env:SystemRoot\System32\CiTool.exe") { $lp = & "$env:SystemRoot\System32\CiTool.exe" -lp 2>&1 | Out-String; if ($lp -match 'ENFORIX') { $left += 'ENFORIX App Control policy still active' } }
   reg export 'HKLM\SOFTWARE\Policies' "$Out\policies-after.reg" /y | Out-Null

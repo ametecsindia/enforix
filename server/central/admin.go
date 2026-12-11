@@ -63,6 +63,7 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.Handle("POST /releases/upload", bigUpload(c.guard(Owner, c.uploadMSI)))
 	m.HandleFunc("POST /releases/portal", c.guard(Owner, c.usePortalPost))
 	m.HandleFunc("POST /releases/delete", c.guard(Owner, c.deleteMSI))
+	m.HandleFunc("POST /releases/publish", c.guard(Owner, c.publishPost))
 	m.HandleFunc("GET /reports", c.guard(Support, c.reports))
 	m.HandleFunc("GET /export/{what}", c.guard(Admin, c.export))
 	m.HandleFunc("POST /settings/pricing", c.guard(Admin, c.savePricing))
@@ -780,46 +781,45 @@ func (c *Central) releasesWith(w http.ResponseWriter, r *http.Request, s *sess, 
 	b := msg + `<div class="g">`
 	// what the portal hands out
 	b += `<div class="card"><h2>Portal download (new installs)</h2>`
-	if c.MSIPath == "" {
-		b += `<p class="muted">ENFX_PORTAL_MSI is not set.</p>`
-	} else if sum, n, mt, err := fileSHA(c.MSIPath); err != nil {
-		b += `<div class="note e">` + e(c.MSIPath) + `: ` + e(portal.ErrText(err)) + `</div>`
+	if sum, _, mt, err := fileSHA(c.MSIPath); c.MSIPath == "" || err != nil {
+		b += `<div class="note e">No installer is set for portal downloads.</div>`
 	} else {
 		portalSum = sum
-		b += `<label>File</label><span class="mono">` + e(c.MSIPath) + `</span><label>Size</label>` + e(n/1024) + ` KB<label>Changed</label>` + when(&mt) + `<label>SHA-256</label><small class="mono" style="word-break:break-all">` + e(sum) + `</small>`
+		v := c.portalVersion()
+		if v == "" {
+			v = "unknown version"
+		}
+		b += `<label>Version</label><b>` + e(v) + `</b><label>Changed</label>` + when(&mt)
 	}
 	b += `</div>`
 	// what installed PCs see
 	b += `<div class="card"><h2>Automatic update (installed PCs)</h2>`
-	dir := c.UpdatesDir
-	if dir == "" {
-		dir = "/srv/enforix/updates/v1/stable"
-	}
+	dir := c.updatesDir()
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	var env sign.Envelope
 	switch {
 	case err != nil:
-		b += `<p>No update is published (` + e(filepath.Join(dir, "manifest.json")) + ` not found). PCs stay on their current version.</p>`
+		b += `<p>No update is published. PCs stay on their current version.</p>`
 	case json.Unmarshal(raw, &env) != nil:
-		b += `<div class="note e">manifest.json is not valid JSON.</div>`
+		b += `<div class="note e">The published update is damaged. Publish a version again.</div>`
 	default:
 		pubs, _ := sign.ParsePublicPEMs([]byte(productionUpdateKey))
 		m, err := update.Open(&env, sign.NewKeyring(pubs...))
 		if err != nil {
-			b += `<div class="note e">The published manifest is NOT accepted by ENFORIX PCs: ` + e(portal.ErrText(err)) + ` (signed with key ` + e(env.KeyID) + `; PCs trust 9a4352d89348ce33).</div>`
+			b += `<div class="note e">The published update is NOT accepted by ENFORIX PCs (wrong signature). Publish a version again.</div>`
 			break
 		}
 		b += `<label>Version</label><b>` + e(m.Version) + `</b>`
 		if m.Security {
-			b += ` <span class="tag bad">security fixes</span>`
+			b += ` <span class="tag bad">security fix</span>`
 		}
-		b += `<label>Released</label>` + when(&m.ReleasedAt) + `<label>File</label>` + e(m.File) + ` (` + e(m.Size/1024) + ` KB)<label>Notes</label>` + e(m.Notes)
+		b += `<label>Published</label>` + when(&m.ReleasedAt) + `<label>What's new</label>` + e(m.Notes)
 		if sum, _, _, err := fileSHA(filepath.Join(dir, m.File)); err != nil {
-			b += `<div class="note e">The MSI named in the manifest is missing from ` + e(dir) + `: PCs will fail to download it.</div>`
+			b += `<div class="note e">The installer for this update is missing: PCs cannot download it.</div>`
 		} else if sum != m.SHA256 {
-			b += `<div class="note e">The MSI on the server does not match the manifest's SHA-256: PCs will refuse it.</div>`
+			b += `<div class="note e">The installer was changed after publishing: PCs will refuse it. Publish it again.</div>`
 		} else {
-			b += `<div class="note">Signature valid (key 9a4352d89348ce33) and the MSI matches.</div>`
+			b += `<div class="note">✓ Ready: PCs on older versions update to ` + e(m.Version) + `.</div>`
 		}
 	}
 	b += `</div></div>`
