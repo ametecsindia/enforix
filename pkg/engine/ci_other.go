@@ -39,4 +39,4 @@ func refreshPolicy(devices bool) {}
 // WatchPrograms is Windows-only; development builds have nothing to end.
 func WatchPrograms(stop <-chan struct{}, ended, audited func(p RunningProgram, path, rule string)) {}
 
-func syncBrowserGPO(want Desired) error { return nil }
+func syncBrowserGPO(want Desired) (bool, error) { return false, nil }

@@ -181,11 +181,6 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 		if len(ch) > 0 {
 			changed = true
 			devices = devices || a.Name() == "device-install" || a.Name() == "removable-storage"
-			if a.Name() == "browser-policy" {
-				if err := syncBrowserGPO(want); err != nil {
-					e.log("security", "policy.browser_notify_failed", "", "", "service", "error", map[string]any{"error": err.Error()})
-				}
-			}
 		}
 		if err != nil {
 			return err
@@ -194,12 +189,38 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 			return err
 		}
 	}
+	if e.syncBrowserGPO() {
+		changed = true
+	}
 	for _, d := range e.Deployers {
 		if err := d.Deploy(compiled); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// syncBrowserGPO copies the Chrome/Edge values now in the registry into the Local Group Policy
+// object (regpol.go), on every path that changes them (apply, check, rollback, recovery), so
+// Group Policy never puts back values ENFORIX removed. True when the file changed.
+func (e *Engine) syncBrowserGPO() bool {
+	cur := Desired{}
+	for _, sc := range (BrowserPolicy{}).Scopes() {
+		vals, err := e.Reg.Values(sc.Key)
+		if err != nil {
+			continue
+		}
+		for n, v := range vals {
+			if sc.Name == "*" || strings.EqualFold(sc.Name, n) {
+				cur.set(sc.Key, n, v)
+			}
+		}
+	}
+	changed, err := syncBrowserGPO(cur)
+	if err != nil {
+		e.log("security", "policy.browser_notify_failed", "", "", "service", "error", map[string]any{"error": err.Error()})
+	}
+	return changed
 }
 
 func (e *Engine) rollbackTo(snaps map[string]Snapshot) {
@@ -213,6 +234,9 @@ func (e *Engine) rollbackTo(snaps map[string]Snapshot) {
 	// policies removed); the previous version's rules return on the next apply.
 	for _, d := range e.Deployers {
 		_ = d.Deploy(map[string]*policy.CategoryState{})
+	}
+	if e.syncBrowserGPO() {
+		refreshPolicy(false)
 	}
 }
 
