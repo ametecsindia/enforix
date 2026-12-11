@@ -238,6 +238,31 @@ Check 'Blocked program: running copy is stopped within seconds and cannot start 
   "saved in $([math]::Round($saved,1)) s; running copy stopped $([math]::Round($stopped,1)) s after saving; new start refused ($(if ($blockedMsg) { 'App Control' } else { 'stopped at once' })); runs again after the rule is removed"
 }
 
+Check 'Windows without the ConfigCI module: program blocking still applies (no roll back), running copy stopped' {
+  # Tester 2026-12-11: Windows 11 PC without ConfigCI rolled the whole policy back. Hide the module like that PC.
+  $m = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\ConfigCI"; $h = "$m.enfxci-hidden"
+  if (-not (Test-Path $m)) { throw "ConfigCI not on this runner: $m" }
+  takeown /f $m /r /d y | Out-Null; icacls $m /grant '*S-1-5-32-544:(OI)(CI)F' /t /q | Out-Null; Rename-Item $m $h
+  try {
+    if (powershell -NoProfile -Command 'if (Get-Module -ListAvailable ConfigCI) { 1 }') { throw 'ConfigCI still found' }
+    $p = Start-Process "C:\enfxci\waitfor.exe" -ArgumentList '/t', '300', 'enfxcisig4' -PassThru -WindowStyle Hidden; Start-Sleep 1
+    $cur = (Ctl @('current') | ConvertFrom-Json).policy; $orig = "$Out\ci-before-noci.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $orig -Encoding UTF8
+    $cur.rules += [pscustomobject]@{ id = 'CI-APP-002'; category = 'app_execution'; title = 'CI block'; target = @{ path = 'waitfor.exe' }; action = 'block'; priority = 100; audit = $false }
+    $f = "$Out\ci-noci.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $f -Encoding UTF8
+    $r = Ctl @('apply', '-file', $f) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }
+    $sw = [Diagnostics.Stopwatch]::StartNew(); while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 250 }
+    if (-not $p.HasExited) { Stop-Process $p -Force; throw 'running program still open' }
+    $again = Start-Process "C:\enfxci\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisig5' -PassThru -WindowStyle Hidden; Start-Sleep 4
+    if (-not $again.HasExited) { Stop-Process $again -Force; throw 'program started again' }
+    $v = Ctl @('verify') | ConvertFrom-Json; $c = @($v.controls | Where-Object { $_.detail -match 'service stops blocked programs' })
+    if (-not $c) { throw "verification does not say the service blocks programs: $(($v.controls | ForEach-Object { "$($_.status) $($_.detail)" }) -join ' | ')" }
+    if (@(Fails $v.controls).Count) { throw "FAIL after apply: $((Fails $v.controls | ForEach-Object { $_.detail }) -join ' | ')" }
+    $line = "$($c[0].status): $($c[0].detail)"
+    $r = Ctl @('apply', '-file', $orig) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "restore: $($r.status) $($r.error)" }
+    "applied ($($r.status)); running copy stopped; new start stopped; verification: $($line.Trim())"
+  } finally { Rename-Item $h $m }
+}
+
 # ------------------------------------------------- office network reports (0.1.8)
 $lanRule = 'ENFORIX office network reports'
 $otherPC = 'ENFX-CI00-0000-0000-0001'   # a collecting PC that is not this one

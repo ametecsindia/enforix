@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"regexp"
@@ -66,6 +67,12 @@ type Deployer interface {
 	Deploy(states map[string]*policy.CategoryState) error
 	Status(cat string) (configured bool, detail string)
 }
+
+// ErrNoAppControl: this Windows cannot compile App Control policies (no ConfigCI module).
+// Blocked programs are then stopped by the service's program watcher instead.
+var ErrNoAppControl = errors.New("App Control is not available on this Windows edition")
+
+const watchMode = "watch:"
 
 // CIRunner compiles and activates App Control policies on Windows.
 type CIRunner interface {
@@ -258,7 +265,7 @@ func (a AppControl) Plan(states map[string]*policy.CategoryState) (changes, note
 	for _, id := range []string{ciEnforceID, ciAuditID} {
 		cur := a.State("ci." + id)
 		switch {
-		case docs[id] != "" && cur != digest(docs[id]):
+		case docs[id] != "" && strings.TrimPrefix(cur, watchMode) != digest(docs[id]):
 			mode := "enforced"
 			if id == ciAuditID {
 				mode = "audit"
@@ -279,20 +286,24 @@ func (a AppControl) Deploy(states map[string]*policy.CategoryState) error {
 	for _, id := range []string{ciEnforceID, ciAuditID} {
 		cur := a.State("ci." + id)
 		switch {
-		case docs[id] != "" && cur != digest(docs[id]):
+		case docs[id] != "" && strings.TrimPrefix(cur, watchMode) != digest(docs[id]):
 			if a.Runner == nil {
 				return fmt.Errorf("App Control is not available on this platform")
 			}
-			if err := a.Runner.Activate(id, docs[id]); err != nil {
-				return fmt.Errorf("App Control: %w", err)
+			val := digest(docs[id])
+			if err := a.Runner.Activate(id, docs[id]); errors.Is(err, ErrNoAppControl) {
+				// ponytail: watcher ends programs ~1 s after start; App Control would stop the launch itself.
+				val = watchMode + val
+			} else if err != nil {
+				return fmt.Errorf("application blocking: %w", err)
 			}
-			if err := a.Save("ci."+id, digest(docs[id])); err != nil {
+			if err := a.Save("ci."+id, val); err != nil {
 				return err
 			}
 		case docs[id] == "" && cur != "":
-			if a.Runner != nil {
+			if a.Runner != nil && !strings.HasPrefix(cur, watchMode) {
 				if err := a.Runner.Remove(id); err != nil {
-					return fmt.Errorf("App Control removal: %w", err)
+					return fmt.Errorf("application blocking: %w", err)
 				}
 			}
 			if err := a.Save("ci."+id, ""); err != nil {
@@ -310,6 +321,9 @@ func (a AppControl) Status(cat string) (bool, string) {
 	}
 	if a.State("ci."+id) == "" || a.Runner == nil {
 		return false, "no App Control policy deployed"
+	}
+	if strings.HasPrefix(a.State("ci."+id), watchMode) {
+		return true, "ENFORIX service stops blocked programs as soon as they start (App Control is not available on this Windows edition)"
 	}
 	return a.Runner.Active(id)
 }

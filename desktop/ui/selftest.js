@@ -42,11 +42,11 @@
       const err = $('#wbody .note.e'); if (err) throw new Error(`${title}: ${text(err)}`);
       if ($('#eula') && !$('#eula').checked) $('#eula').checked = true;
       if ($('#worg') && !$('#worg').value.trim()) $('#worg').value = 'CI Test Bank';
-      if ($('#wapply') && !/Result:/.test(text($('#wres')))) {
-        $('#wapply').click(); await until(() => /Result:/.test(text($('#wres'))) || errToast(), 'apply result', 180000);
+      if ($('#wapply') && !/Applied\.|Not applied/.test(text($('#wres')))) {
+        $('#wapply').click(); await until(() => /Applied\.|Not applied/.test(text($('#wres'))) || errToast(), 'apply result', 180000);
         if (errToast()) throw new Error('apply: ' + errToast());
         L('apply: ' + text($('#wres')));
-        if (!/applied/.test(text($('#wres')))) throw new Error('policy not applied: ' + text($('#wres')));
+        if (!/Applied\. Click/.test(text($('#wres')))) throw new Error('policy not applied: ' + text($('#wres')));
       }
       if ($('#wrep') && !$('#wrepout li')) {
         $('#wrep').click(); await until(() => $('#wrepout li') || errToast(), 'report', 180000);

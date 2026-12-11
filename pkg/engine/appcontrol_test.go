@@ -72,3 +72,28 @@ func TestAppRestrictions(t *testing.T) {
 		t.Fatal("audit must not write values")
 	}
 }
+
+type noCI struct{ removed bool }
+
+func (*noCI) Activate(string, string) error { return ErrNoAppControl }
+func (n *noCI) Remove(string) error         { n.removed = true; return nil }
+func (*noCI) Active(string) (bool, string)  { return false, "" }
+
+// Windows without the ConfigCI module (tester 2026-12-11): apply must not fail or roll back.
+func TestAppControlWithoutConfigCI(t *testing.T) {
+	st, r := map[string]string{}, &noCI{}
+	a := AppControl{Runner: r, State: func(k string) string { return st[k] }, Save: func(k, v string) error { st[k] = v; return nil }}
+	states := map[string]*policy.CategoryState{"app_execution": {Action: policy.Allow, Blocked: []policy.Target{{Path: "waitfor.exe"}}}}
+	if err := a.Deploy(states); err != nil {
+		t.Fatal(err)
+	}
+	if ok, d := a.Status("app_execution"); !ok || !strings.Contains(d, "service stops") {
+		t.Fatal(ok, d)
+	}
+	if ch, _ := a.Plan(states); len(ch) != 0 {
+		t.Fatalf("re-apply plans changes: %v", ch)
+	}
+	if err := a.Deploy(map[string]*policy.CategoryState{}); err != nil || r.removed || st["ci."+ciEnforceID] != "" {
+		t.Fatal(err, r.removed, st)
+	}
+}
