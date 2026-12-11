@@ -92,6 +92,8 @@ func main() {
 		show(do("templates.list", nil))
 	case "preview":
 		show(do("policy.preview", source(args)))
+	case "current":
+		show(do("policy.current", nil))
 	case "apply":
 		fs := flag.NewFlagSet("apply", flag.ExitOnError)
 		audit := fs.Bool("audit", false, "audit mode")
