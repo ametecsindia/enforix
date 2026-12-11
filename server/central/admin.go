@@ -35,7 +35,6 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("POST /customers/{id}/orders", c.guard(Admin, c.createOrder))
 	m.HandleFunc("POST /subscriptions/{id}/extend", c.guard(Admin, c.extendSub))
 	m.HandleFunc("POST /subscriptions/{id}/seats", c.guard(Admin, c.setSeats))
-	m.HandleFunc("POST /subscriptions/{id}/plan", c.guard(Admin, c.setPlan))
 	m.HandleFunc("POST /subscriptions/{id}/code", c.guard(Admin, c.newCode))
 	m.HandleFunc("POST /activations/{id}/extend", c.guard(Admin, c.extendPC))
 	m.HandleFunc("POST /portal-users/{id}", c.guard(Admin, c.portalUser))
@@ -109,32 +108,12 @@ func (c *Central) setSeats(w http.ResponseWriter, r *http.Request, s *sess) {
 	c.toCustomer(w, r, s, err, "Number of PCs changed.")
 }
 
-func (c *Central) setPlan(w http.ResponseWriter, r *http.Request, s *sess) {
-	_, err := c.api(r, s, "POST", "/api/v1/admin/subscriptions/"+r.PathValue("id")+"/plan", map[string]any{"plan": r.FormValue("plan"), "reason": r.FormValue("reason")})
-	c.toCustomer(w, r, s, err, "Plan changed. Online PCs get the new features at their next check-in; offline PCs need a renewal file.")
-}
-
-// planLabel: what the PC enforces. Trials and subscriptions from before plans get Business features.
-func planLabel(plan string, trial bool) string {
-	switch {
-	case trial:
-		return "Business (trial)"
-	case plan == "":
-		return "Business (default)"
+// planLabel: every subscription is the Standard licence (one edition since 2026-12-10).
+func planLabel(_ string, trial bool) string {
+	if trial {
+		return "Standard (trial)"
 	}
-	return strings.ToUpper(plan[:1]) + plan[1:]
-}
-
-func planSelect(cur string) string {
-	o := ""
-	for _, p := range []string{"starter", "business", "enterprise"} {
-		sel := ""
-		if p == cur || (cur == "" && p == "business") {
-			sel = " selected"
-		}
-		o += `<option value="` + p + `"` + sel + `>` + planLabel(p, false) + `</option>`
-	}
-	return `<select name="plan">` + o + `</select>`
+	return "Standard"
 }
 
 func (c *Central) newCode(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -265,14 +244,11 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 	if c.Portal != nil {
 		b += `<div class="card"><h2>Orders</h2>` + c.orderTable(ctx, s, "WHERE o.customer_id=$1", id, id) + `</div>`
 		if admin {
-			po := ""
-			for _, x := range c.Portal.Plans(ctx) {
-				po += `<option value="` + e(x.ID) + `">` + e(x.Name) + ` (₹` + portal.Rupees(x.Monthly) + `/month, ₹` + portal.Rupees(x.Yearly) + `/year per PC)</option>`
-			}
+			std := c.Portal.Standard(ctx)
 			b += `<div class="card"><h2>New order (offline sale)</h2><p class="muted">Creates an unpaid order with GST worked out from this customer's state code. Record the payment on the order when the money arrives: that creates the licences and a numbered GST invoice.</p><form method="post" action="/customers/` + e(id) + `/orders">` + csrf(s) + `<div class="row">
-<label>Plan <select name="plan">` + po + `</select></label><label>Term <select name="term"><option value="1y">1 year</option><option value="2y">2 years</option><option value="3y">3 years</option><option value="monthly">1 month</option></select></label>
+<span>` + e(std.Name) + ` licence, ₹` + portal.Rupees(std.Yearly) + ` per PC per year</span><label>Term <select name="term"><option value="1y">1 year</option><option value="2y">2 years</option><option value="3y">3 years</option></select></label>
 <label>PCs <input name="seats" type="number" min="1" max="100000" value="10" required style="width:90px"></label>
-<label>Negotiated price per PC per year (or month), ₹ <input name="unit" type="number" min="0" step="0.01" placeholder="plan price" style="width:120px"></label><button class="p">Create order</button></div></form></div>`
+<label>Negotiated price per PC per year, ₹ <input name="unit" type="number" min="0" step="0.01" placeholder="` + portal.Rupees(std.Yearly) + `" style="width:120px"></label><button class="p">Create order</button></div></form></div>`
 		}
 	}
 	if c.Portal != nil {
@@ -599,9 +575,9 @@ func (c *Central) createOrder(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 		unit = int64(f*100 + 0.5)
 	}
-	oid, err := c.Portal.CreateOrder(r.Context(), id, r.FormValue("plan"), r.FormValue("term"), atoi(r.FormValue("seats")), unit)
+	oid, err := c.Portal.CreateOrder(r.Context(), id, r.FormValue("term"), atoi(r.FormValue("seats")), unit)
 	if err == nil {
-		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": id, "plan": r.FormValue("plan"), "term": r.FormValue("term"), "seats": r.FormValue("seats"), "unit_paise": unit})
+		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": id, "plan": portal.StandardID, "term": r.FormValue("term"), "seats": r.FormValue("seats"), "unit_paise": unit})
 	}
 	c.toCustomer(w, r, s, err, "Order "+oid+" created. Record the payment on it when the money arrives.")
 }

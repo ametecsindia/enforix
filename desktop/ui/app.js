@@ -179,10 +179,10 @@ const ACTION_HELP = {
   readonly: 'Files on the device can be opened, but nothing can be copied or saved onto it.',
   audit: 'Not stopped. Shown as REVIEW in reports, and use is recorded where Windows reports it (for example pen drives and blocked programs). Use it to see who needs something before you choose Block.',
 };
-// Licence plan (Starter / Business / Enterprise). No licence or no plan info: nothing is shown as locked;
+// Licence plan: one Standard edition with every feature. No licence or no plan info: nothing is shown as locked;
 // the service still decides.
 const hasFeat = (f) => !S.status || !S.status.plan || (S.status.plan_features || []).includes(f);
-const FEAT_PLAN = { app_control: 'Business', banking_templates: 'Business', consolidator: 'Business', offline_activation: 'Business', custom_templates: 'Enterprise' };
+const FEAT_PLAN = { app_control: 'Standard', banking_templates: 'Standard', consolidator: 'Standard', offline_activation: 'Standard', custom_templates: 'Standard' };
 const planLock = (f, what) => `<div class="note w"><b>Available in the ${FEAT_PLAN[f]} plan.</b> ${esc(what)} This PC's licence is the ${esc(S.status.plan)} plan. To upgrade, contact Ametecs or use the customer portal.</div>`;
 const actionNote = (a) => `<small class="ah">${esc(ACTION_HELP[a] || '')}</small>`;
 const actionLegend = (acts) => `<div class="note"><b>What the settings mean</b><ul class="clean" style="margin:6px 0 0">${acts.map((a) => `<li><b>${actionLabel[a]}</b>: ${esc(ACTION_HELP[a])}</li>`).join('')}</ul></div>`;

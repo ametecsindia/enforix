@@ -26,14 +26,18 @@ import (
 )
 
 func TestQuoteGST(t *testing.T) {
-	pr := pricing{150000, 1800, "36"}
-	q := calcQuote(pr, "36", 10, 1)
-	if q.Taxable != 1500000 || q.CGST != 135000 || q.SGST != 135000 || q.IGST != 0 || q.Total != 1770000 {
-		t.Fatalf("intra-state %+v", q)
+	// one Standard licence at the default ₹999 per PC per year + 18% GST
+	u := DefaultPlans[0].Yearly
+	if len(DefaultPlans) != 1 || DefaultPlans[0].ID != StandardID || u != 99900 {
+		t.Fatalf("default plans %+v", DefaultPlans)
 	}
-	q = calcQuote(pr, "27", 3, 2)
-	if q.Taxable != 900000 || q.IGST != 162000 || q.CGST != 0 || q.Total != 1062000 {
-		t.Fatalf("inter-state %+v", q)
+	g := licensing.ComputeGST(u*1, 1800, "36", "36")
+	if g.CGSTPaise != 8991 || g.SGSTPaise != 8991 || g.TotalPaise != 117882 {
+		t.Fatalf("intra-state %+v", g)
+	}
+	g = licensing.ComputeGST(u*10, 1800, "36", "27")
+	if g.IGSTPaise != 179820 || g.TotalPaise != 1178820 {
+		t.Fatalf("inter-state %+v", g)
 	}
 	if rupees(1770000) != "17,700.00" || rupees(1234567890) != "1,23,45,678.90" || rupees(5) != "0.05" {
 		t.Fatal(rupees(1770000), rupees(1234567890))
@@ -181,11 +185,15 @@ func TestPortalFlow(t *testing.T) {
 	}
 
 	// buy 10 PCs (Telangana buyer -> CGST+SGST), pay in sandbox, get an invoice
-	if _, b := a("/buy", url.Values{"plan": {"business"}, "cycle": {"yearly"}, "seats": {"2"}}); !strings.Contains(b, "for 5 to 500 PCs") {
-		t.Fatal("plan PC limits not enforced")
+	if _, b := a("/buy", url.Values{"seats": {"0"}}); !strings.Contains(b, "Choose 1 to 100000 PCs") {
+		t.Fatal("PC limits not enforced")
 	}
-	_, b := a("/buy", url.Values{"plan": {"starter"}, "cycle": {"yearly"}, "seats": {"10"}})
-	if !strings.Contains(b, "17,688.20") || !strings.Contains(b, "CGST 9%") || !strings.Contains(b, "SANDBOX") {
+	if _, b := a("/buy", nil); !strings.Contains(b, "₹999.00</b> / PC / year") || !strings.Contains(b, "₹83.25 per month") || strings.Contains(b, "Monthly") || strings.Contains(b, `name="plan"><option`) {
+		t.Fatalf("buy page is not the single Standard licence: %.800s", b)
+	}
+	// old links with a plan/cycle still buy the Standard licence, yearly
+	_, b := a("/buy", url.Values{"plan": {"starter"}, "cycle": {"monthly"}, "seats": {"10"}})
+	if !strings.Contains(b, "11,788.20") || !strings.Contains(b, "Standard licence") || !strings.Contains(b, "1 year") || !strings.Contains(b, "CGST 9%") || !strings.Contains(b, "SANDBOX") {
 		t.Fatalf("checkout: %.500s", b)
 	}
 	var oid string
@@ -241,7 +249,7 @@ func TestPortalFlow(t *testing.T) {
 		t.Fatal("other tenant's order listed")
 	}
 	// inter-state buyer -> IGST
-	if _, b := bt("/buy", url.Values{"plan": {"starter"}, "cycle": {"monthly"}, "seats": {"3"}}); !strings.Contains(b, "IGST 18%") || !strings.Contains(b, "527.46") || !strings.Contains(b, "1 month") {
+	if _, b := bt("/buy", url.Values{"seats": {"3"}}); !strings.Contains(b, "IGST 18%") || !strings.Contains(b, "3,536.46") || !strings.Contains(b, "1 year") {
 		t.Fatalf("igst checkout: %.500s", b)
 	}
 	// support ticket
@@ -413,19 +421,19 @@ func TestPortalFlow(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
-	// one-time payment link: /buy?plan=...&cycle=... deep link, checkout needs policy consent
+	// one-time payment link: /buy deep link, checkout needs policy consent
 	if _, b := client()("/buy?plan=business&cycle=monthly", nil); !strings.Contains(b, "Sign in (or create an account) to buy") {
 		t.Fatal("deep link did not ask to sign in")
 	}
-	if _, b := a("/buy?plan=business&cycle=monthly", nil); !strings.Contains(b, `<option value="business" selected>`) || !strings.Contains(b, `<option value="monthly" selected>`) {
-		t.Fatal("deep link did not preselect plan and cycle")
+	if _, b := a("/buy?plan=business&cycle=monthly", nil); !strings.Contains(b, "Standard") || strings.Contains(b, "Monthly") {
+		t.Fatal("old deep link did not show the Standard licence")
 	}
-	_, b = a("/buy", url.Values{"plan": {"starter"}, "cycle": {"yearly"}, "seats": {"2"}})
+	_, b = a("/buy", url.Values{"seats": {"2"}})
 	if !strings.Contains(b, "securely with Razorpay") || !strings.Contains(b, "TEST MODE") || !strings.Contains(b, "refund-policy.html") {
 		t.Fatalf("razorpay checkout: %.400s", b)
 	}
 	var ro string
-	db.QueryRow(ctx, `SELECT id FROM orders WHERE state='created' AND plan='starter' AND seats=2`).Scan(&ro)
+	db.QueryRow(ctx, `SELECT id FROM orders WHERE state='created' AND plan='standard' AND seats=2`).Scan(&ro)
 	if _, b := a("/pay/"+ro+"/razorpay", url.Values{}); !strings.Contains(b, "accept the terms") {
 		t.Fatal("checkout without consent")
 	}
@@ -453,11 +461,11 @@ func TestPortalFlow(t *testing.T) {
 	if res, _ := http.DefaultClient.Do(req); res.StatusCode != 401 {
 		t.Fatal("unsigned webhook accepted")
 	}
-	// autopay: business monthly, 5 PCs
-	a("/buy", url.Values{"plan": {"business"}, "cycle": {"monthly"}, "seats": {"5"}, "autopay": {"1"}})
+	// autopay: Standard, yearly, 5 PCs
+	a("/buy", url.Values{"seats": {"5"}, "autopay": {"1"}})
 	var so string
 	var sTotal int64
-	db.QueryRow(ctx, `SELECT id, total_paise FROM orders WHERE state='created' AND plan='business'`).Scan(&so, &sTotal)
+	db.QueryRow(ctx, `SELECT id, total_paise FROM orders WHERE state='created' AND plan='standard' AND seats=5`).Scan(&so, &sTotal)
 	if _, b := a("/pay/"+so+"/razorpay", url.Values{"agree": {"1"}, "autopay": {"1"}}); !strings.Contains(b, "https://rzp.io/i/s1") {
 		t.Fatalf("subscription not started: %.300s", b)
 	}
@@ -467,13 +475,13 @@ func TestPortalFlow(t *testing.T) {
 	var licSub string
 	var end1 time.Time
 	db.QueryRow(ctx, `SELECT r.licence_sub_id, s.term_end FROM rzp_subscriptions r JOIN subscriptions s ON s.id=r.licence_sub_id WHERE r.id='sub_R1'`).Scan(&licSub, &end1)
-	if licSub == "" || end1.Sub(time.Now()) > 32*24*time.Hour {
-		t.Fatal("monthly licence not created", licSub, end1)
+	if licSub == "" || end1.Sub(time.Now()) < 360*24*time.Hour {
+		t.Fatal("yearly licence not created", licSub, end1)
 	}
 	var subPlan string
 	db.QueryRow(ctx, `SELECT plan FROM subscriptions WHERE id=$1`, licSub).Scan(&subPlan)
-	if subPlan != "business" {
-		t.Fatalf("subscription plan %q, want business", subPlan)
+	if subPlan != "standard" {
+		t.Fatalf("subscription plan %q, want standard", subPlan)
 	}
 	hook("subscription.charged", "evt_2", `{}`) // same event id: ignored
 	if hook("subscription.charged", "evt_3", fmt.Sprintf(`{"subscription":{"entity":{"id":"sub_R1","status":"active"}},"payment":{"entity":{"id":"pay_S2","amount":%d}}}`, sTotal)) != 200 {
@@ -483,8 +491,8 @@ func TestPortalFlow(t *testing.T) {
 	var paidOrders int
 	db.QueryRow(ctx, `SELECT term_end FROM subscriptions WHERE id=$1`, licSub).Scan(&end2)
 	db.QueryRow(ctx, `SELECT count(*) FROM orders WHERE gateway_ref='sub_R1' AND state='paid'`).Scan(&paidOrders)
-	if end2.Sub(end1) < 27*24*time.Hour || paidOrders != 2 { // first + renewal
-		t.Fatal("renewal did not extend by a month / create an order", end1, end2, paidOrders)
+	if end2.Sub(end1) < 360*24*time.Hour || paidOrders != 2 { // first + renewal
+		t.Fatal("renewal did not extend by a year / create an order", end1, end2, paidOrders)
 	}
 	// pre-debit notice 24h before the next charge
 	lastMail = ""

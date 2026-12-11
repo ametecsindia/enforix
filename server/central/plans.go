@@ -81,21 +81,14 @@ func (c *Central) plansWith(w http.ResponseWriter, r *http.Request, s *sess, msg
 		dis = " disabled"
 	}
 	rs := func(p int64) string { return fmt.Sprintf("%.2f", float64(p)/100) }
-	b := msg + `<div class="card"><p class="muted">Prices are per PC, before GST. The portal Buy page, Razorpay checkout and staff orders use them. Existing orders, invoices and running automatic renewals keep the price they started with.</p></div><form method="post" action="/plans">` + csrf(s) + `<div class="g">`
-	for i, x := range c.Portal.Plans(r.Context()) {
-		n := strconv.Itoa(i)
-		pop := ""
-		if x.Popular {
-			pop = " checked"
-		}
-		b += `<div class="card"><input type="hidden" name="id` + n + `" value="` + e(x.ID) + `"><h2>` + e(x.ID) + `</h2>
-<label>Name</label><input name="name` + n + `" value="` + e(x.Name) + `" style="width:100%"` + dis + `>
-<label>Tagline</label><input name="tagline` + n + `" value="` + e(x.Tagline) + `" style="width:100%"` + dis + `>
-<div class="row"><label>₹ per PC / month<input name="monthly` + n + `" type="number" step="0.01" min="1" value="` + rs(x.Monthly) + `" style="width:110px"` + dis + `></label><label>₹ per PC / year<input name="yearly` + n + `" type="number" step="0.01" min="1" value="` + rs(x.Yearly) + `" style="width:120px"` + dis + `></label></div>
-<div class="row"><label>Min PCs<input name="min` + n + `" type="number" min="1" value="` + e(x.MinPCs) + `" style="width:90px"` + dis + `></label><label>Max PCs<input name="max` + n + `" type="number" min="1" value="` + e(x.MaxPCs) + `" style="width:100px"` + dis + `></label><label><input type="checkbox" name="popular` + n + `" value="1"` + pop + dis + `> "Most popular"</label></div>
-<label>Features (one per line)</label><textarea name="features` + n + `" rows="7" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"` + dis + `>` + e(strings.Join(x.Features, "\n")) + `</textarea></div>`
-	}
-	b += `</div><button class="p"` + dis + `>Save plans</button></form>`
+	x := c.Portal.Standard(r.Context())
+	b := msg + `<div class="card"><p class="muted">ENFORIX is sold as one Standard licence: one PC, one year, every feature. The price is per PC per year, before GST (GST is under Settings &amp; system). The portal Buy page, Razorpay checkout and staff orders use it. Existing orders, invoices and running automatic renewals keep the price they started with.</p></div>
+<form method="post" action="/plans">` + csrf(s) + `<div class="card"><h2>` + e(x.Name) + ` licence</h2>
+<label>Name</label><input name="name" value="` + e(x.Name) + `" style="width:100%"` + dis + `>
+<label>Tagline</label><input name="tagline" value="` + e(x.Tagline) + `" style="width:100%"` + dis + `>
+<div class="row"><label>₹ per PC / year<input name="yearly" type="number" step="0.01" min="1" value="` + rs(x.Yearly) + `" style="width:120px"` + dis + `></label><label>Min PCs<input name="min" type="number" min="1" value="` + e(x.MinPCs) + `" style="width:90px"` + dis + `></label><label>Max PCs<input name="max" type="number" min="1" value="` + e(x.MaxPCs) + `" style="width:100px"` + dis + `></label></div>
+<label>Features shown to customers (one per line)</label><textarea name="features" rows="7" style="width:100%;font:inherit;padding:8px;border:1px solid #cfd9e2;border-radius:7px"` + dis + `>` + e(strings.Join(x.Features, "\n")) + `</textarea>
+<button class="p"` + dis + `>Save price</button></div></form>`
 	c.page(w, s, "Plans & pricing", b)
 }
 
@@ -104,34 +97,23 @@ func (c *Central) savePlans(w http.ResponseWriter, r *http.Request, s *sess) {
 		notFound(w)
 		return
 	}
-	var pl []portal.Plan
-	for i := 0; i < 10; i++ {
-		n := strconv.Itoa(i)
-		id := r.FormValue("id" + n)
-		if id == "" {
-			break
-		}
-		money := func(k string) int64 {
-			f, err := strconv.ParseFloat(strings.TrimSpace(r.FormValue(k+n)), 64)
-			if err != nil {
-				return 0
-			}
-			return int64(f*100 + 0.5)
-		}
-		var feats []string
-		for _, l := range strings.Split(r.FormValue("features"+n), "\n") {
-			if l = strings.TrimSpace(l); l != "" {
-				feats = append(feats, l)
-			}
-		}
-		pl = append(pl, portal.Plan{ID: id, Name: strings.TrimSpace(r.FormValue("name" + n)), Tagline: strings.TrimSpace(r.FormValue("tagline" + n)), Features: feats,
-			Monthly: money("monthly"), Yearly: money("yearly"), MinPCs: atoi(r.FormValue("min" + n)), MaxPCs: atoi(r.FormValue("max" + n)), Popular: r.FormValue("popular"+n) == "1"})
+	yearly := int64(0)
+	if f, err := strconv.ParseFloat(strings.TrimSpace(r.FormValue("yearly")), 64); err == nil {
+		yearly = int64(f*100 + 0.5)
 	}
+	var feats []string
+	for _, l := range strings.Split(r.FormValue("features"), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			feats = append(feats, l)
+		}
+	}
+	pl := []portal.Plan{{ID: portal.StandardID, Name: strings.TrimSpace(r.FormValue("name")), Tagline: strings.TrimSpace(r.FormValue("tagline")), Features: feats,
+		Yearly: yearly, MinPCs: atoi(r.FormValue("min")), MaxPCs: atoi(r.FormValue("max"))}}
 	err := c.Portal.SavePlans(r.Context(), pl)
 	if err == nil {
 		c.auditAs(r.Context(), s.Email, "settings.plans", "settings", "plans", pl)
 	}
-	c.plansWith(w, r, s, flash(err, "Plans saved. The portal shows the new prices now."))
+	c.plansWith(w, r, s, flash(err, "Price saved. The portal shows it now."))
 }
 
 // ---- Settings → Payments (Razorpay keys) --------------------------------------------
