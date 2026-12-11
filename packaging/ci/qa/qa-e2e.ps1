@@ -66,8 +66,10 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
     if ($back) {
       Start-Sleep 1; $now = "window '$(& $title)'; tabs '$(& powershell.exe -NoProfile -File "$PSScriptRoot\chrome-tabs.ps1")'"
       $hit = $now -match "'$([regex]::Escape($hostname))\b|\|$([regex]::Escape($hostname))\b"
-      $real = @((($now -split "tabs '")[1].TrimEnd("'") -split '\|') + (& $title) | Where-Object { $_ -and $_ -notmatch "^(New Tab|Untitled|What's New.*|Google Chrome)$" })
-      # a loading tab also shows the bare host for a moment: BLOCKED must hold on two polls in a row
+      # OPEN = a tab whose title names the site (e.g. 'Wikipedia', 'ChatGPT ...') and is not the host error page.
+      # The What's New page's own section tabs and 'New Tab' do not count: they mean the user's tab was lost.
+      $sld = ($hostname -split '\.')[-2]
+      $real = @((($now -split "tabs '")[1].TrimEnd("'") -split '\|') | Where-Object { $_ -match [regex]::Escape($sld) -and $_ -notmatch "^$([regex]::Escape($hostname))" })
       $ok = (($want -eq 'BLOCKED') -and $hit) -or (($want -eq 'OPEN') -and -not $hit -and $real); $streak = if ($ok) { $streak + 1 } else { 0 }
       if ($streak -ge 2) { $shown = $sw.Elapsed.TotalSeconds }
     }
@@ -130,6 +132,20 @@ Check 'Silent install with licence file' {
   $t = (Get-Date).AddSeconds(60); do { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -in 'active', 'expiring_soon') { break }; Start-Sleep 3 } while ((Get-Date) -lt $t)
   "licence $($l.state)"
 }
+function StartApp { Get-Process enforix-desktop, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+  $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = '1'
+  $pf = "$env:LOCALAPPDATA\ENFORIX\WebView2\EBWebView\DevToolsActivePort"; Remove-Item $pf -ErrorAction SilentlyContinue
+  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''; $env:ENFX_DESKTOP_DEBUG = ''
+  $t = (Get-Date).AddSeconds(40); do { Start-Sleep 2; if (Test-Path $pf) { $port = [int](Get-Content $pf -First 1) }; try { if (Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page') { break } } catch { } } while ((Get-Date) -lt $t)
+  $alive = -not $p.HasExited; $w = (Get-Process enforix-desktop -ErrorAction SilentlyContinue | Select-Object -First 1).MainWindowTitle
+  $f = @(Get-ChildItem $env:LOCALAPPDATA, $env:TEMP, "$env:ProgramData\ENFORIX" -Recurse -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)=$((Get-Content $_.FullName -First 1))@$($_.LastWriteTime.ToString('HH:mm:ss'))" }) -join ', '
+  $wv = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { ($_.CommandLine -replace '\s+', ' ').Substring(0, [math]::Min(400, $_.CommandLine.Length)) }) -join ' || '
+  $dp = @(Get-CimInstance Win32_Process -Filter "Name='enforix-desktop.exe'" | ForEach-Object { "pid $($_.ProcessId) parent $($_.ParentProcessId) [$($_.CommandLine)]" }) -join ' || '
+  $script:appDiag = "APPDIAG desktop procs: [$dp] mine pid $($p.Id) alive=$alive window='$w' port=$port DevToolsActivePort: [$f] expected $pf exists=$(Test-Path $pf); webview2 browser procs: [$wv]"; Write-Host $script:appDiag
+  Start-Sleep 8; @($p, $port) }
+function StopApp($p) { if (-not $p.HasExited) { Stop-Process $p -Force }; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+# Desktop debug port before any policy is applied (QA-CDP diagnosis)
+$p0, $port0 = StartApp; Write-Host "APPDIAG-BEFORE-POLICY $script:appDiag json/list=$(try { (Invoke-RestMethod "http://127.0.0.1:$port0/json/list" -TimeoutSec 5 | Measure-Object).Count } catch { 'refused' })"; StopApp $p0
 Check 'Banking Recovery Agency template applied (Enforce)' { $s = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; if ($s.status -notin 'applied', 'verified') { throw "$($s.status) $($s.error)" }; $s.status }
 
 # ------------------------------------------------------------------ websites (LAPTOP-ALTAF, ChatGPT allow)
@@ -274,18 +290,6 @@ Check 'Performance: desktop app open (memory incl. WebView2)' {
 }
 # ------------------------------------------------------------------ desktop app (real WebView2 window)
 & "$PSScriptRoot\..\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out | Out-Null
-function StartApp { Get-Process enforix-desktop, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
-  $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = '1'
-  $pf = "$env:LOCALAPPDATA\ENFORIX\WebView2\EBWebView\DevToolsActivePort"; Remove-Item $pf -ErrorAction SilentlyContinue
-  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''; $env:ENFX_DESKTOP_DEBUG = ''
-  $t = (Get-Date).AddSeconds(40); do { Start-Sleep 2; if (Test-Path $pf) { $port = [int](Get-Content $pf -First 1) }; try { if (Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page') { break } } catch { } } while ((Get-Date) -lt $t)
-  $alive = -not $p.HasExited; $w = (Get-Process enforix-desktop -ErrorAction SilentlyContinue | Select-Object -First 1).MainWindowTitle
-  $f = @(Get-ChildItem $env:LOCALAPPDATA, $env:TEMP, "$env:ProgramData\ENFORIX" -Recurse -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)=$((Get-Content $_.FullName -First 1))@$($_.LastWriteTime.ToString('HH:mm:ss'))" }) -join ', '
-  $wv = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { ($_.CommandLine -replace '\s+', ' ').Substring(0, [math]::Min(400, $_.CommandLine.Length)) }) -join ' || '
-  $dp = @(Get-CimInstance Win32_Process -Filter "Name='enforix-desktop.exe'" | ForEach-Object { "pid $($_.ProcessId) parent $($_.ParentProcessId) [$($_.CommandLine)]" }) -join ' || '
-  $script:appDiag = "APPDIAG desktop procs: [$dp] mine pid $($p.Id) alive=$alive window='$w' port=$port DevToolsActivePort: [$f] expected $pf exists=$(Test-Path $pf); webview2 browser procs: [$wv]"; Write-Host $script:appDiag
-  Start-Sleep 8; @($p, $port) }
-function StopApp($p) { if (-not $p.HasExited) { Stop-Process $p -Force }; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
 Check 'Every page: no internal labels, raw errors or empty pages; no pop-ups while browsing' {
   $p, $port = StartApp; try { $c = QaUi @('crawl', $port, $Out) } finally { StopApp $p }
   $c | ConvertTo-Json -Depth 6 | Set-Content "$Out\ui-crawl.json"
