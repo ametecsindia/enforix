@@ -515,19 +515,45 @@ func (p *Portal) pcsWith(w http.ResponseWriter, r *http.Request, u *user, msg st
 		}
 		rows.Close()
 	}
-	body += `</table></div><div class="card"><h2>Lost an activation code?</h2><p>Your licences. Codes are shown once. Issue a new one for a subscription:</p>`
-	subs, _ := p.DB.Query(r.Context(), `SELECT id, seats, term_end, plan FROM subscriptions WHERE customer_id=$1 AND state='paid' AND NOT trial AND term_end>now()`, u.CustomerID)
+	body += `</table></div>`
+	lic := `<div class="card"><h2>Your licences` + Info("Renew a licence before it ends, or add PCs to it: added PCs end on the same date, so you pay only for the days left. Activation codes are shown once; make a new one here if you lost it.") + `</h2><table><tr><th>Licence</th><th>PCs in use</th><th>Valid until</th><th></th></tr>`
+	subs, _ := p.DB.Query(r.Context(), `SELECT s.id, s.seats, s.term_end, s.term_end + s.grace_days*interval '1 day' > now(), (SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active')
+		FROM subscriptions s WHERE s.customer_id=$1 AND s.state='paid' AND NOT s.trial ORDER BY s.term_end DESC`, u.CustomerID)
+	now := p.now()
 	for subs != nil && subs.Next() {
-		var id, plan string
-		var seats int
+		var id string
+		var seats, used int
 		var end time.Time
-		subs.Scan(&id, &seats, &end, &plan)
-		body += `<form class="row" method="post" action="/subscriptions/` + e(id) + `/code">` + csrf(u) + `<span class="mono">` + e(id) + `</span> · ` + e(planName(plan)) + ` plan · ` + e(seats) + ` PCs · until ` + when(&end) + ` <button>New activation code</button></form>`
+		var usable bool
+		subs.Scan(&id, &seats, &end, &usable, &used)
+		left := int(end.Sub(now).Hours() / 24)
+		status := `<span class="tag ok">active</span>`
+		switch {
+		case !usable:
+			status = `<span class="tag bad">ended</span>`
+		case left < 0:
+			status = `<span class="tag warn">ended, grace period</span>`
+		case left <= 30:
+			status = `<span class="tag warn">` + e(left) + ` days left</span>`
+		}
+		acts := `<a class="btn" href="/licences/` + e(id) + `/renew">Renew</a> `
+		if left >= 1 {
+			acts += `<a class="btn" href="/licences/` + e(id) + `/add">Add PCs</a> `
+		}
+		if end.After(now) {
+			acts += `<form class="i" method="post" action="/subscriptions/` + e(id) + `/code">` + csrf(u) + `<button>New activation code</button></form>`
+		}
+		pct := 0
+		if seats > 0 {
+			pct = min(100, used*100/seats)
+		}
+		lic += `<tr><td><b>Standard · annual</b><br><small class="mono muted">` + e(id) + `</small></td><td><div class="meter"><b>` + e(used) + `</b> of ` + e(seats) + `<i><span style="width:` + e(pct) + `%"></span></i></div></td><td><span class="nw">` + end.In(istZone).Format("02 Jan 2006") + `</span><br>` + status + `</td><td class="ra">` + acts + `</td></tr>`
 	}
 	if subs != nil {
 		subs.Close()
 	}
-	p.page(w, u, "PCs & licences", body+`</div>`)
+	body = note(msg, bad) + lic + `</table><p class="muted" style="margin-top:12px">Need a new licence for another set of PCs? <a href="/buy">Buy licences</a>.</p></div>` + strings.TrimPrefix(body, note(msg, bad))
+	p.page(w, u, "PCs & licences", body)
 }
 
 func (p *Portal) owns(r *http.Request, u *user, q string, id string) bool {
@@ -828,7 +854,7 @@ form.i{display:inline}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:cent
 .meter{min-width:110px;font-size:12.5px;color:var(--muted)}.meter b{color:var(--ink);font-size:14px}.meter i{display:block;height:6px;border-radius:3px;background:var(--soft);margin-top:5px;overflow:hidden}.meter i span{display:block;height:100%;background:var(--teal);border-radius:3px}.meter.full i span{background:#F59E0B}
 .nw{white-space:nowrap}a.btn{display:inline-flex;padding:7px 14px;border:1px solid #CBD5E1;border-radius:9px;background:#fff;color:var(--ink);font-weight:600;font-size:13px;text-decoration:none}a.btn:hover{border-color:var(--teal);color:var(--teal-d)}small.bad{color:var(--red);font-weight:600}small.warn{color:var(--amber);font-weight:600}td.ra{text-align:right;width:1%;white-space:nowrap}
 .menu{position:relative;display:inline-block;text-align:left}.menu>summary{display:inline-flex;padding:7px 12px;border:1px solid #CBD5E1;border-radius:9px;background:#fff;font-size:13px;font-weight:600}.menu>summary:hover{border-color:#94A3B8;background:#F8FAFC}.menu>summary:before{order:2;transform:rotate(45deg);margin:-3px 0 0 4px}.menu[open]>summary{margin:0;border-color:var(--teal);box-shadow:0 0 0 3px rgba(36,199,173,.18)}.menu[open]>summary:before{transform:rotate(-135deg);margin-top:3px}
-.menu .pop{position:absolute;right:0;top:calc(100% + 6px);z-index:40;width:360px;max-width:86vw;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 44px rgba(15,27,42,.18);padding:6px;white-space:normal}
+.menu .pop{position:absolute;right:0;top:calc(100% + 6px);z-index:40;width:360px;max-width:86vw;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 44px rgba(15,27,42,.18);padding:6px;white-space:normal;max-height:72vh;overflow-y:auto}
 .act{padding:12px 12px 14px;border-radius:10px}.act+.act{border-top:1px solid var(--soft)}.act h4{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}.act form{display:flex;flex-direction:column;gap:8px;margin:0}.act input:not([type=checkbox]){width:100%}.act button{align-self:flex-start}.act .two{display:grid;grid-template-columns:90px 1fr;gap:8px}
 .act.danger{background:#FEF7F7;border:1px solid #FBD5D5;margin-top:6px}.act.danger h4{color:var(--red)}label.ck{display:flex;align-items:center;margin:0;font-weight:500;color:var(--text)}
 .hero{padding:22px 24px}.hero-h{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}.hero h2{font-size:20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:0!important;padding:0!important;margin:0 0 14px!important}

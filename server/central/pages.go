@@ -277,12 +277,19 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 		m := ""
 		if admin {
 			h := csrf(s) + back(id)
+			if st == "paid" && !trial && c.Portal != nil {
+				price := `<input name="unit" type="number" min="0" step="0.01" placeholder="Price per PC per year, ₹ (blank = list price)">`
+				m += actBox("Renew with a paid order", `<form method="post" action="/subscriptions/`+e(sid)+`/order">`+h+`<input type="hidden" name="kind" value="renew"><select name="years" aria-label="Years"><option value="1">1 year</option><option value="2">2 years</option><option value="3">3 years</option></select>`+price+`<button class="p">Create renewal order</button></form>`)
+				if te.After(now) {
+					m += actBox("Add PCs with a paid order", `<form method="post" action="/subscriptions/`+e(sid)+`/order">`+h+`<input type="hidden" name="kind" value="addpcs"><input name="pcs" type="number" min="1" placeholder="PCs to add" required>`+price+`<small class="muted">Charged for the days left until `+day(te)+`.</small><button class="p">Create order for more PCs</button></form>`)
+				}
+			}
 			if st == "paid" && !trial {
-				m += actBox("Renew for 1 year", `<form method="post" action="/subscriptions/`+e(sid)+`/renew">`+h+`<input name="reference" placeholder="Order or payment reference" required><button class="p">Renew 1 year</button></form>`)
-				m += actBox("Extend the end date", `<form method="post" action="/subscriptions/`+e(sid)+`/extend">`+h+`<div class="two"><input name="days" type="number" min="1" max="366" placeholder="Days" required><input name="reason" placeholder="Reason" required></div><button>Extend end date</button></form>`)
+				m += actBox("Renew 1 year without charge", `<form method="post" action="/subscriptions/`+e(sid)+`/renew">`+h+`<input name="reference" placeholder="Reason or reference (audit log)" required><button>Renew 1 year free</button></form>`)
+				m += actBox("Extend the end date without charge", `<form method="post" action="/subscriptions/`+e(sid)+`/extend">`+h+`<div class="two"><input name="days" type="number" min="1" max="366" placeholder="Days" required><input name="reason" placeholder="Reason" required></div><button>Extend end date</button></form>`)
 			}
 			if st == "paid" {
-				m += actBox("Change the number of PCs", `<form method="post" action="/subscriptions/`+e(sid)+`/seats">`+h+`<div class="two"><input name="seats" type="number" min="1" value="`+e(seats)+`" required aria-label="Number of PCs"><input name="reason" placeholder="Reason" required></div><button>Save number of PCs</button></form>`)
+				m += actBox("Change the number of PCs without charge", `<form method="post" action="/subscriptions/`+e(sid)+`/seats">`+h+`<div class="two"><input name="seats" type="number" min="1" value="`+e(seats)+`" required aria-label="Number of PCs"><input name="reason" placeholder="Reason" required></div><button>Save number of PCs</button></form>`)
 				m += actBox("Activation code", `<form method="post" action="/subscriptions/`+e(sid)+`/code">`+h+`<input type="hidden" name="sub" value="`+e(sid)+`"><label class="ck"><input type="checkbox" name="revoke_old" value="1"> Stop earlier codes from working</label><button>Create new activation code</button></form>`)
 			}
 			for _, n := range subNext[st] {

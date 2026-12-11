@@ -36,6 +36,7 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("POST /subscriptions/{id}/extend", c.guard(Admin, c.extendSub))
 	m.HandleFunc("POST /subscriptions/{id}/seats", c.guard(Admin, c.setSeats))
 	m.HandleFunc("POST /subscriptions/{id}/code", c.guard(Admin, c.newCode))
+	m.HandleFunc("POST /subscriptions/{id}/order", c.guard(Admin, c.changeOrder))
 	m.HandleFunc("POST /activations/{id}/extend", c.guard(Admin, c.extendPC))
 	m.HandleFunc("POST /portal-users/{id}", c.guard(Admin, c.portalUser))
 	m.HandleFunc("GET /licences", c.guard(Support, c.licences))
@@ -436,21 +437,28 @@ func (c *Central) pricing(ctx context.Context) priceCfg {
 func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo string) string {
 	rows, err := c.DB.Query(ctx, `SELECT o.id, c.id, c.name, o.seats, o.years, o.total_paise, o.state, o.gateway, coalesce(o.payment_id,''), o.created_at, o.paid_at,
 		coalesce((SELECT i.id FROM invoices i WHERE i.order_id=o.id),''), coalesce((SELECT i.snapshot->>'number' FROM invoices i WHERE i.order_id=o.id),''),
-		coalesce((SELECT n.id FROM credit_notes n WHERE n.order_id=o.id),''), coalesce((SELECT n.snapshot->>'number' FROM credit_notes n WHERE n.order_id=o.id),'')
+		coalesce((SELECT n.id FROM credit_notes n WHERE n.order_id=o.id),''), coalesce((SELECT n.snapshot->>'number' FROM credit_notes n WHERE n.order_id=o.id),''), coalesce(o.kind,'')
 		FROM orders o JOIN customers c ON c.id=o.customer_id `+where+` ORDER BY o.created_at DESC LIMIT 300`, arg)
 	if err != nil {
 		return `<div class="note e">` + e(portal.ErrText(err)) + `</div>`
 	}
 	defer rows.Close()
 	admin := rank[s.Role] >= rank[Admin]
-	b := `<table><tr><th>Order</th><th>Customer</th><th>PCs × years</th><th>Total</th><th>State</th><th>Invoice</th><th></th></tr>`
+	b := `<table><tr><th>Order</th><th>Customer</th><th>What</th><th>Total</th><th>State</th><th>Invoice</th><th></th></tr>`
 	for rows.Next() {
-		var id, cid, cn, st, gw, pay, invID, invNo, cnID, cnNo string
+		var id, cid, cn, st, gw, pay, invID, invNo, cnID, cnNo, kind string
 		var seats, years int
 		var total int64
 		var at time.Time
 		var paid *time.Time
-		rows.Scan(&id, &cid, &cn, &seats, &years, &total, &st, &gw, &pay, &at, &paid, &invID, &invNo, &cnID, &cnNo)
+		rows.Scan(&id, &cid, &cn, &seats, &years, &total, &st, &gw, &pay, &at, &paid, &invID, &invNo, &cnID, &cnNo, &kind)
+		what := e(seats) + ` PCs × ` + e(years) + ` yr`
+		switch kind {
+		case "renew":
+			what = `Renewal<br><small class="muted">` + e(seats) + ` PCs × ` + e(years) + ` yr</small>`
+		case "addpcs":
+			what = `More PCs<br><small class="muted">+` + e(seats) + ` PCs to current end</small>`
+		}
 		inv, act := "-", ""
 		if invID != "" {
 			inv = `<a href="/invoices/` + e(invID) + `/pdf">` + e(invNo) + `</a>`
@@ -459,7 +467,7 @@ func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo st
 			inv += `<br><small>credit note <a href="/credit-notes/` + e(cnID) + `/pdf">` + e(cnNo) + `</a></small>`
 		}
 		if admin && st == "paid" && invID != "" {
-			act = menu("Manage", `<div class="act danger"><h4>Full refund (credit note)</h4><p class="muted">Policy: full refund within 7 days of the first purchase only (no pro-rata). Razorpay payments are refunded to the customer automatically.</p><form method="post" action="/orders/` + e(id) + `/refund">` + csrf(s) + back(backTo) + `<label>Reason (printed on the credit note)</label><input name="reason" required minlength="5" maxlength="300" style="width:100%"><label>Refund bank / UTR reference (optional)</label><input name="refund_ref" maxlength="100" style="width:100%">
+			act = menu("Manage", `<div class="act danger"><h4>Full refund (credit note)</h4><p class="muted">Policy: full refund within 7 days of the first purchase only (no pro-rata). Razorpay payments are refunded to the customer automatically.</p><form method="post" action="/orders/`+e(id)+`/refund">`+csrf(s)+back(backTo)+`<label>Reason (printed on the credit note)</label><input name="reason" required minlength="5" maxlength="300" style="width:100%"><label>Refund bank / UTR reference (optional)</label><input name="refund_ref" maxlength="100" style="width:100%">
 <label><input type="checkbox" name="confirm" value="1" required> Refund the full amount and revoke this order's licences (PCs lose them at their next check-in)</label><button class="d">Issue credit note</button></form></div>`)
 		}
 		if admin && (st == "created" || st == "failed") {
@@ -476,7 +484,7 @@ func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo st
 		if gw == "sandbox" {
 			st += " (sandbox)"
 		}
-		b += `<tr><td>` + idCopy(id) + `<br>` + detail + `</td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="nw">` + e(seats) + ` PCs × ` + e(years) + ` yr</td><td class="nw"><b>₹` + portal.Rupees(total) + `</b></td><td>` + badge(st) + `</td><td>` + inv + `</td><td class="ra">` + act + `</td></tr>`
+		b += `<tr><td>` + idCopy(id) + `<br>` + detail + `</td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="nw">` + what + `</td><td class="nw"><b>₹` + portal.Rupees(total) + `</b></td><td>` + badge(st) + `</td><td>` + inv + `</td><td class="ra">` + act + `</td></tr>`
 	}
 	return b + `</table>`
 }
@@ -592,6 +600,46 @@ func (c *Central) createOrder(w http.ResponseWriter, r *http.Request, s *sess) {
 		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": id, "plan": portal.StandardID, "term": r.FormValue("term"), "seats": r.FormValue("seats"), "unit_paise": unit})
 	}
 	c.toCustomer(w, r, s, err, "Order "+oid+" created. Record the payment on it when the money arrives.")
+}
+
+// changeOrder: a priced renewal or more PCs for an existing licence. The
+// licence changes when the payment is recorded on the order (Orders page).
+func (c *Central) changeOrder(w http.ResponseWriter, r *http.Request, s *sess) {
+	sid := r.PathValue("id")
+	if c.Portal == nil {
+		c.back(w, r, s, fmt.Errorf("the Customer Portal is not enabled on this server"), "")
+		return
+	}
+	var cid string
+	if c.DB.QueryRow(r.Context(), `SELECT customer_id FROM subscriptions WHERE id=$1`, sid).Scan(&cid) != nil {
+		notFound(w)
+		return
+	}
+	r.Form.Set("back", cid)
+	var unit int64
+	if u := strings.TrimSpace(r.FormValue("unit")); u != "" {
+		f, err := strconv.ParseFloat(u, 64)
+		if err != nil || f < 0 || f > 1e7 {
+			c.back(w, r, s, fmt.Errorf("price must be a number of rupees"), "")
+			return
+		}
+		unit = int64(f*100 + 0.5)
+	}
+	kind := r.FormValue("kind")
+	ch, err := c.Portal.PriceChange(r.Context(), cid, sid, kind, atoi(r.FormValue("years")), atoi(r.FormValue("pcs")), unit)
+	oid := ""
+	if err == nil {
+		oid, err = c.Portal.OrderChange(r.Context(), cid, ch, "manual")
+	}
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": cid, "subscription": sid, "kind": kind, "seats": ch.Seats, "years": ch.Years, "unit_paise": ch.UnitPaise, "total_paise": ch.Quote.Total})
+	}
+	c.back(w, r, s, err, "Order "+oid+" created for ₹"+func() string {
+		if ch == nil {
+			return ""
+		}
+		return portal.Rupees(ch.Quote.Total)
+	}()+" incl. GST. The customer can pay it in the portal, or record the payment under Orders: the licence changes and the GST invoice is issued at once.")
 }
 
 func (c *Central) invoicePDF(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -1327,7 +1375,9 @@ func menu(label, inner string) string {
 }
 
 // act is one titled action inside a menu.
-func actBox(title, form string) string { return `<div class="act"><h4>` + e(title) + `</h4>` + form + `</div>` }
+func actBox(title, form string) string {
+	return `<div class="act"><h4>` + e(title) + `</h4>` + form + `</div>`
+}
 
 type sumItem struct{ tone, key, label, href string }
 

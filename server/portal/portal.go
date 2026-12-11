@@ -173,7 +173,7 @@ CREATE TABLE IF NOT EXISTS rzp_events (id text PRIMARY KEY, event text NOT NULL,
 CREATE TABLE IF NOT EXISTS reminders_sent (key text PRIMARY KEY, sent_at timestamptz NOT NULL DEFAULT now());`
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, schema)
+	_, err := db.Exec(ctx, schema+upgradeSchema)
 	return err
 }
 
@@ -321,6 +321,9 @@ func (p *Portal) Handler() http.Handler {
 	m.HandleFunc("GET /pay/{id}/return", p.guard(p.payReturn))
 	m.HandleFunc("POST /autopay/{id}/cancel", p.guard(p.cancelAutopay))
 	m.HandleFunc("GET /orders/{id}", p.guard(p.orderPage))
+	m.HandleFunc("GET /licences/{id}/{kind}", p.guard(p.changePage))
+	m.HandleFunc("POST /licences/{id}/{kind}", p.guard(p.changePage))
+	m.HandleFunc("POST /pay/{id}/bank", p.guard(p.bankTransfer))
 	m.HandleFunc("POST /subscriptions/{id}/code", p.guard(p.newCode))
 	m.HandleFunc("GET /invoices", p.guard(p.invoicesPage))
 	m.HandleFunc("GET /invoices/{n}/pdf", p.guard(p.invoicePDF))
