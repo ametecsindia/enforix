@@ -73,7 +73,7 @@ func (a DeviceInstall) Desired(states map[string]*policy.CategoryState) (Desired
 		}
 	}
 	allowTargets := func(cat string, st *policy.CategoryState) {
-		for _, t := range st.Allowed {
+		for _, t := range append(append([]policy.Target{}, st.Allowed...), st.ReadOnly...) {
 			id, inst := HardwareID(t)
 			switch {
 			case id == "":
@@ -93,7 +93,7 @@ func (a DeviceInstall) Desired(states map[string]*policy.CategoryState) (Desired
 		block := st.Action == policy.Block
 		switch cat {
 		case "usb_storage":
-			if block && len(st.Allowed) > 0 {
+			if block && len(st.Allowed)+len(st.ReadOnly) > 0 {
 				add("DenyDeviceIDs", idsUSBDisk...)
 				retro["DenyDeviceIDs"] = true
 				allowTargets(cat, st)

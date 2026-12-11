@@ -55,6 +55,16 @@ func (a RemovableStorage) Desired(states map[string]*policy.CategoryState) (Desi
 	d := Desired{}
 	var notes []string
 	level := map[string]int{} // guid -> 0 none, 1 readonly, 2 block
+	// "Allow approved devices only": usb_storage blocked with approved devices
+	// (full or read-only). Removable Storage Access cannot exempt individual
+	// devices, so the device-install adapter denies other USB disks and allows
+	// the approved IDs; here the Removable Disks class only gets write
+	// protection when an approved device is read-only. sd_card shares that
+	// class, so its block must not deny reading the approved drives.
+	approvedOnly := false
+	if u := states["usb_storage"]; u != nil && u.Action == policy.Block && len(u.Allowed)+len(u.ReadOnly) > 0 {
+		approvedOnly = true
+	}
 	for _, cat := range a.Categories() {
 		st := states[cat]
 		if st == nil {
@@ -67,13 +77,22 @@ func (a RemovableStorage) Desired(states map[string]*policy.CategoryState) (Desi
 		case policy.ReadOnly:
 			l = 1
 		}
-		if l == 2 && cat == "usb_storage" && len(st.Allowed) > 0 {
-			// "allow approved devices only": handled by the device-install
-			// adapter (deny USB disks, allow approved IDs), because Removable
-			// Storage Access cannot exempt individual devices.
-			continue
+		if approvedOnly && (cat == "usb_storage" || cat == "sd_card") {
+			max := 0 // approved drives must stay readable; write-protect only if one is read-only
+			if len(states["usb_storage"].ReadOnly) > 0 {
+				max = 1
+			}
+			if cat == "usb_storage" && max == 1 && len(st.Allowed) > 0 {
+				notes = append(notes, "usb_storage: read-only applies to every approved device because one approved device is read-only")
+			}
+			if cat == "sd_card" && l > max {
+				notes = append(notes, "sd_card: shares the Windows device class of the approved pen drives, so built-in card readers follow the approved-drive setting; USB card readers stay blocked")
+			}
+			if cat == "usb_storage" || l > max {
+				l = max
+			}
 		}
-		if l == 1 && len(st.Allowed) > 0 {
+		if !approvedOnly && l == 1 && len(st.Allowed) > 0 {
 			notes = append(notes, fmt.Sprintf("%s: read-only applies to all devices including %d approved device(s)", cat, len(st.Allowed)))
 		}
 		for _, g := range rsaClasses[cat] {

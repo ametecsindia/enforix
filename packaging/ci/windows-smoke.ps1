@@ -105,6 +105,17 @@ Check 'Apply Banking Recovery Agency template (enforce)' {
 Check 'Removable storage policy values written' {
   $w, $rd = (RegVal $rsa 'Deny_Write'), (RegVal $rsa 'Deny_Read'); if ($w -ne 1 -and $rd -ne 1) { throw "Deny_Write=$w Deny_Read=$rd" }; "Deny_Read=$rd Deny_Write=$w"
 }
+Check 'Approved read-only pen drive stays readable (USB storage blocked)' {
+  $r = Ctl @('exception', 'add', '-category', 'usb_storage', '-vid', '0781', '-pid', '5581', '-readonly', '-reason', 'CI read-only pen drive', '-minutes', '15') $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
+  $di = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
+  $allow = (Get-ItemProperty "$di\AllowDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties.Value
+  $deny = (Get-ItemProperty "$di\DenyDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties.Value
+  if ($allow -notcontains 'USB\VID_0781&PID_5581') { throw "approved drive not in AllowDeviceIDs: $allow" }
+  if ($deny -notcontains 'USBSTOR\Disk') { throw "other USB disks not denied: $deny" }
+  $w, $rd = (RegVal $rsa 'Deny_Write'), (RegVal $rsa 'Deny_Read'); if ($rd -eq 1 -or $w -ne 1) { throw "Deny_Read=$rd Deny_Write=$w (approved drive must be readable, not writable)" }
+  'approved by ID, other USB disks denied, read allowed, write denied'
+}
 Check 'Chrome and Edge URLBlocklist + DNS-over-HTTPS off written' {
   $o = foreach ($r in $roots) { $n = @((Get-Item "$r\URLBlocklist" -ErrorAction Stop).Property).Count; $doh = RegVal $r 'DnsOverHttpsMode'; if ($n -lt 1 -or $doh -ne 'off') { throw "$r blocklist=$n doh=$doh" }; "$(Split-Path $r -Leaf): $n entries, DoH $doh" }; $o -join '; '
 }
