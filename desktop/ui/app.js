@@ -729,7 +729,43 @@ PAGES.settings = async () => {
     <h3 style="margin-top:18px">Emergency recovery</h3><p>Removes all ENFORIX restrictions immediately (your other policies are untouched) until you resume. Use when a business-critical application is blocked.</p>
     ${isAdmin() ? (S.status.recovery_mode ? '<button class="p" id="recexit">Resume enforcement</button>' : '<div class="row"><input id="recreason" placeholder="Reason (required)" style="flex:1"><button class="d" id="recenter">Enter recovery</button></div>') : ''}</div></div></div>`;
 };
-PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p>
+// Quick check (tester 2026-12-11: "block is selected, it is still opening the websites. Where to check first?"):
+// everything that must be true for blocking to work, each with what is wrong and where to fix it.
+const MODULE_PAGE = { device: 'Device Control', application: 'Application Control', web: 'Web & Internet Control', media: 'Media Control', data: 'Data Protection', network: 'Network Security', system: 'System Security' };
+async function quickCheck() {
+  const out = document.getElementById('qcout'); out.innerHTML = '<p><span class="spin"></span> Checking…</p>';
+  const rows = []; const add = (ok, text, fix = '') => rows.push(`<tr><td>${ok === true ? badge('PASS') : ok === 'w' ? badge('REVIEW') : badge('FAIL')}</td><td>${text}</td><td>${fix}</td></tr>`);
+  const go = (page, label) => `<button data-go="${page}">${esc(label)}</button>`;
+  try { await refreshStatus(); } catch { }
+  const st = S.status;
+  if (!st) { out.innerHTML = '<div class="savebar e" style="margin:12px 0">The ENFORIX service is not running, so nothing is blocked. Restart the PC; if this stays, reinstall ENFORIX.</div>'; return; }
+  add(true, `ENFORIX service is running (version ${esc(st.version)}).`);
+  let lic = null; try { lic = await api('licence.status'); } catch { }
+  if (lic && /^(active|expiring_soon|grace_period)$/.test(lic.state)) add(true, `Licence is valid (${esc(lic.days_remaining)} days left).`);
+  else add(false, 'The licence is not active, so ENFORIX keeps the last policy but cannot be changed.', go('licence', 'Open Licence'));
+  if (!st.policy) { add(false, 'No security policy is applied, so nothing is blocked.', go('policies', 'Open Security Policies')); }
+  else if (st.recovery_mode) { add(false, 'Emergency recovery is ON: ENFORIX has removed all its restrictions.', go('settings', 'Resume in Settings')); }
+  else if (st.policy.mode !== 'enforce') { add(false, '<b>The policy is in Audit mode</b>: everything is only recorded, nothing is blocked, even where a setting says Block.', go('policies', 'Switch to Enforce in Security Policies')); }
+  else add(true, `Policy <b>${esc(st.policy.name)}</b> is enforced.`);
+  await loadCurrent(); const pol = (S.current && S.current.policy) || { rules: [], exceptions: [] };
+  const aud = (pol.rules || []).filter((r) => r.action === 'audit');
+  if (aud.length && st.policy && st.policy.mode === 'enforce') add('w', `${aud.length} setting(s) are set to Record only, so they are not blocked: ${esc(aud.map((r) => r.title || r.id).join(', '))}.`, go('overview', 'Change to Block on Overview'));
+  const exs = (pol.exceptions || []).filter((e) => !e.expires_at || new Date(e.expires_at) > new Date());
+  if (exs.length) add('w', `${exs.length} approved exception(s) let something through on purpose: ${esc(exs.map((e) => targetText(e.target || {})).join(', '))}.`, go('approved', 'Approved Exceptions') + ' ' + go('temporary', 'Temporary Exceptions'));
+  await loadVerify(true); const cs = results();
+  const bad = cs.filter((c) => c.status === 'FAIL'); const conf = cs.filter((c) => c.status === 'REVIEW' && /conflict/.test(c.detail || ''));
+  const byMod = {}; bad.forEach((c) => (byMod[c.module] = byMod[c.module] || []).push(c));
+  Object.entries(byMod).forEach(([m, l]) => add(false, `${esc(MODULE_PAGE[m] || m)}: ${l.length} setting(s) not working in Windows (${esc(l.map((c) => String(c.title).replace(/_/g, ' ')).join(', '))}).`,
+    (isAdmin() ? '<button class="p" id="qcfix">Fix it: apply the policy again</button> ' : '') + (PAGES[m] ? go(m, 'Open ' + (MODULE_PAGE[m] || m)) : '')));
+  if (conf.length) add('w', `${conf.length} setting(s) are set differently by your company's Group Policy or Intune, and ENFORIX leaves them alone: ${esc(conf.map((c) => c.title).join(', '))}.`);
+  if (!bad.length && cs.length) add(true, `Windows and browser settings read back correctly (${cs.length} checked).`);
+  out.innerHTML = `<table><tr><th>Result</th><th>What ENFORIX found</th><th>Where to fix it</th></tr>${rows.join('')}</table>
+    <div class="note" style="margin-top:12px"><b>A website still opens?</b> Website blocking works in Google Chrome and Microsoft Edge. Other browsers (Firefox, Brave, Opera) are not covered: block them under Application Control. A page that was already open stays open until it is reloaded. In Chrome or Edge, open <b>chrome://policy</b> (or <b>edge://policy</b>), click <b>Reload policies</b> and look for <b>URLBlocklist</b>: it should list the blocked websites.</div>`;
+  out.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
+  const f = document.getElementById('qcfix'); if (f) f.onclick = async () => { f.disabled = true; try { await api('policy.apply', { policy: pol, keep_exceptions: true }); } catch (e) { flash('Not saved: ' + e.message, false); } quickCheck(); };
+}
+
+PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="card" style="margin-bottom:16px"><h3>Quick check: is blocking working?</h3><p class="muted">Checks the ENFORIX service, licence, Enforce or Audit mode, exceptions and every Windows and browser setting, and tells you where to fix anything that is off.</p><button class="p" id="qcrun">Run quick check</button><div id="qcout"></div></div><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p>
     <h4>Diagnostics</h4><p class="muted">A zip with ENFORIX service and Windows status only: no user names, PC name, employee details, documents or browsing data. Attach it to your support ticket.</p><button class="p" id="diaghelp">Save diagnostics</button></div>
   <div class="card"><h3>Something important is blocked?</h3><ol class="clean"><li>An administrator can add a temporary exception (Temporary Exceptions).</li><li>Or roll back to the previous policy (Security Policies).</li><li>In an emergency, use Settings → Emergency recovery.</li></ol></div></div>
   ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Application log</h3><p class="muted">What the ENFORIX service on this PC did: every change and who made it, security events, licence and update checks, warnings and errors. Kept across restarts (2 MB plus one older file). Copy it for Ametecs support if something does not work.</p>
@@ -887,6 +923,7 @@ function bind(page) {
     showApplyResult(await api('exception.add', args), 'exception approved');
   });
   on('diaghelp', saveDiagnostics);
+  on('qcrun', quickCheck);
   on('lgload', async () => {
     const out = $('#lgout'); out.textContent = 'Loading…'; $('#lgmeta').textContent = '';
     const r = await api('logs.tail', { lines: +$('#lglines').value, level: $('#lglevel').value, query: $('#lgq').value.trim() });
