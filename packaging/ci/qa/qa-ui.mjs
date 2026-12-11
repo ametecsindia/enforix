@@ -49,7 +49,7 @@ if (mode === 'check') {
   const res = []; for (const u of urls) res.push(await visit(page, u));
   await br.close(); out(res);
 } else if (mode === 'live') {
-  const [ch, url, log, secs] = a; const br = await launch(ch, false); // a real window, like a person's browser const page = await (await br.newContext()).newPage();
+  const [ch, url, log, secs] = a; const br = await launch(ch, false); /* a real window, like a person's browser */ const page = await (await br.newContext()).newPage();
   const end = Date.now() + +secs * 1000;
   while (Date.now() < end) { const r = await visit(page, url); fs.appendFileSync(log, `${Date.now()} ${r.blocked ? 'BLOCKED' : 'OPEN'} ${r.error || r.title || ''}\n`); await page.waitForTimeout(1000); }
   await br.close(); out({ done: true });
