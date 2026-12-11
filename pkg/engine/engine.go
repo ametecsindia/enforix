@@ -181,6 +181,11 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 		if len(ch) > 0 {
 			changed = true
 			devices = devices || a.Name() == "device-install" || a.Name() == "removable-storage"
+			if a.Name() == "browser-policy" {
+				if err := syncBrowserGPO(want); err != nil {
+					e.log("security", "policy.browser_notify_failed", "", "", "service", "error", map[string]any{"error": err.Error()})
+				}
+			}
 		}
 		if err != nil {
 			return err

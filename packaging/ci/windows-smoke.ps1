@@ -439,6 +439,13 @@ Check 'Installation certificate PDF (ProgramData + Documents\ENFORIX), no passwo
   foreach ($x in $c) { $t = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($x.FullName)); if ($t.Contains($pw) -or ($key -and $t.Contains($key))) { throw "$($x.FullName) contains the password or recovery key" } }
   ($c | ForEach-Object { "$($_.FullName) $($_.Length) bytes" }) -join '; '
 }
+Check 'Light on the PC: ENFORIX service CPU and memory over 60 s with a policy enforced' {
+  $p = Get-Process enforix-service; $c0 = $p.TotalProcessorTime.TotalSeconds; Start-Sleep 60; $p.Refresh()
+  $cpu = ($p.TotalProcessorTime.TotalSeconds - $c0) / 60 * 100 / [Environment]::ProcessorCount
+  $mb = [math]::Round($p.WorkingSet64 / 1MB)
+  if ($cpu -gt 2) { throw "service used $([math]::Round($cpu,2))% CPU on average (limit 2%), $mb MB" }
+  "average CPU $([math]::Round($cpu,2))% of the PC ($([Environment]::ProcessorCount) cores), memory $mb MB"
+}
 Check 'Uninstall refused without authorisation' {
   $c = Msiexec @('/x', "`"$Msi`"", '/qn', '/l*v', "`"$Out\uninstall-refused.log`"")
   if ($c -eq 0) { throw 'uninstalled without authorisation' }
