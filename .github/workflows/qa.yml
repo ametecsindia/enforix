@@ -1,0 +1,112 @@
+name: qa
+# Independent QA for the ENFORIX Windows client (CI only, disposable VMs, no secrets).
+# Builds this branch's client, runs packaging/ci/qa/qa-e2e.ps1 (real Chrome/Edge kept open,
+# real AnyDesk, live Security Events, desktop pages) and upgrades from every released version.
+on:
+  push:
+    branches: ['claude/project-thread-sifk36']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $bad = 0; Get-ChildItem -Recurse -Filter *.ps1 packaging | ForEach-Object { $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e); if ($e) { $bad++; $e | ForEach-Object { "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" } } }; if ($bad) { exit 1 }
+      - name: Throwaway CI licence key + 2-day evaluation licence
+        run: |
+          mkdir -p dist/ci; K="$RUNNER_TEMP/ci-licence.key"
+          go run ./cmd/enfx-keytool gen -purpose licence -out "$K"
+          cat "$K.pub.pem" >> cmd/enforix-service/issuer_keys.pem
+          go run ./cmd/enfx-keytool eval -key "$K" -customer "ENFORIX QA" -plan standard \
+            -from "$(date -u -d '-1 hour' +%FT%TZ)" -until "$(date -u -d '+2 days' +%FT%TZ)" -out dist/ci/ci-licence.json
+          cp "$K.pub.pem" dist/ci/ci-issuer.pem && rm -f "$K" "$K.pub.pem"
+      - name: This build (0.1.99) + lifecycle policy
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq wixl msitools python3-pil fonts-inter
+          mkdir -p dist/windows-amd64
+          for c in enforix-service enforixctl enforix-consolidator; do GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=0.1.99" -o dist/windows-amd64/ ./cmd/$c; done
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.Version=0.1.99" -o dist/windows-amd64/ ./cmd/enforix-desktop
+          bash packaging/msi/build.sh 0.1.99 dist/windows-amd64
+          go run ./packaging/ci/mkpolicy > dist/ci/lifecycle-policy.json
+      - name: Every released version, built from its release commit
+        run: |
+          mkdir -p dist/old
+          for rel in 0.1.1:ca2fabaa14589efee3edb83b0692a0e7bc8cfd90 0.1.2:f35cde867e924ca61df6bc2fa169022dd48f45c6 0.1.3:59afd7aab9b295b3ec4ad9f1258804339bff9715 \
+                     0.1.4:e7e42c1fe02c4682274c34a84e241f95a2d1d6c1 0.1.5:83f2df2c99b7bdc5d78127ae98c7d844c8b148f0 0.1.6:8cd9288a3bee874bdc1116bd0b4769689f7c0728 \
+                     0.1.7:9dcba307edf55cb7f1ee80ffd521832db092ec90 0.1.11:54a25fd; do
+            v=${rel%%:*}; c=${rel##*:}
+            ( git worktree add -q "$RUNNER_TEMP/r$v" "$c" && cd "$RUNNER_TEMP/r$v" && cat "$GITHUB_WORKSPACE/dist/ci/ci-issuer.pem" >> cmd/enforix-service/issuer_keys.pem && mkdir -p bin &&
+              for x in enforix-service enforixctl enforix-consolidator; do GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$v" -o bin/ ./cmd/$x; done &&
+              GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.Version=$v" -o bin/ ./cmd/enforix-desktop &&
+              bash packaging/msi/build.sh "$v" "$PWD/bin" && cp "dist/ENFORIX-$v-x64.msi" "$GITHUB_WORKSPACE/dist/old/" ) || echo "::warning::could not build $v"
+          done
+          ls -la dist/old
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-build
+          path: |
+            dist/ENFORIX-0.1.99-x64.msi
+            dist/ci/*
+            dist/old/*.msi
+          retention-days: 7
+
+  qa:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: qa-build, path: artifact }
+      - name: playwright-core (drives installed Chrome, Edge and the WebView2 window)
+        working-directory: packaging/ci/qa
+        run: npm i --no-save --no-audit --no-fund playwright-core@1
+      - name: Which MSI
+        id: pick
+        shell: pwsh
+        run: |
+          # QA_MSI=0.1.11 tests the delivered release; default is this branch's build.
+          $m = if ("${{ vars.QA_MSI }}" -and (Test-Path "artifact\old\ENFORIX-${{ vars.QA_MSI }}-x64.msi")) { "artifact\old\ENFORIX-${{ vars.QA_MSI }}-x64.msi" } else { 'artifact\ENFORIX-0.1.99-x64.msi' }
+          New-Item -ItemType Directory msi | Out-Null; Copy-Item $m msi\; "msi=$PWD\msi\$(Split-Path $m -Leaf)" >> $env:GITHUB_OUTPUT
+      - name: QA end to end
+        shell: pwsh
+        run: ./packaging/ci/qa/qa-e2e.ps1 -Msi "${{ steps.pick.outputs.msi }}" -LicenceFile "$PWD\artifact\ci\ci-licence.json" -Out "$PWD\qa-out"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: qa-out, path: qa-out, retention-days: 7 }
+
+  upgrade:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7', '0.1.11']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: qa-build, path: artifact }
+      - name: ${{ matrix.from }} -> this build
+        shell: pwsh
+        run: >
+          New-Item -ItemType Directory old, new | Out-Null;
+          Copy-Item "artifact\old\ENFORIX-${{ matrix.from }}-x64.msi" old\;
+          Copy-Item artifact\ENFORIX-0.1.99-x64.msi new;
+          ./packaging/ci/lifecycle.ps1 -OldMsi "$PWD\old\ENFORIX-${{ matrix.from }}-x64.msi" -NewMsi "$PWD\new\ENFORIX-0.1.99-x64.msi"
+          -Policy "$PWD\artifact\ci\lifecycle-policy.json" -LicenceFile "$PWD\artifact\ci\ci-licence.json" -Out "$PWD\lifecycle-out"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'upgrade-${{ matrix.from }}', path: lifecycle-out, retention-days: 7 }

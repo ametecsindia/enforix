@@ -1,0 +1,230 @@
+# ENFORIX independent QA (CI only, disposable Windows VM). Regression tests for the bugs testers
+# reported on 2026-12-11 plus end-to-end checks the smoke test does not make:
+# real Chrome/Edge kept open while a policy changes (time from save to effect), "allow" inside a
+# blocked category (ChatGPT), Audit vs Enforce in the browser, real AnyDesk blocked while running,
+# Security Events / Audit Logs written at once and shown live, installer block for a standard user,
+# Quick check, routine changes without pop-ups or repeated sign-in, and plain wording on every page.
+# Results: PASS / FAIL / GAP (requirement not met by design yet) / SKIP (runner cannot do it).
+param([Parameter(Mandatory)][string]$Msi, [Parameter(Mandatory)][string]$LicenceFile, [string]$Out = "$PWD\qa-out")
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force $Out | Out-Null
+$results = [System.Collections.Generic.List[object]]::new()
+function Check($name, [scriptblock]$test, [string]$onFail = 'FAIL') {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  try { $d = & $test; $r = 'PASS' } catch { $d = $_.Exception.Message; $r = $onFail }
+  $results.Add([pscustomobject]@{ Check = $name; Result = $r; Seconds = [int]$sw.Elapsed.TotalSeconds; Detail = "$d" }); Write-Host "$r  $name  $d"
+}
+$ctl = 'C:\Program Files\ENFORIX\enforixctl.exe'; $user = 'qaadmin'; $pw = 'Qa-Admin-Pass-2026'; $creds = "$user`n$pw`n"
+function Ctl([string[]]$a, [string]$stdin = '') {
+  $o = if ($stdin) { $stdin | & $ctl @a 2>"$Out\ctl-err.txt" } else { & $ctl @a 2>"$Out\ctl-err.txt" }
+  if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a[0]) exit $LASTEXITCODE`: $((Get-Content "$Out\ctl-err.txt" -Raw) -replace '.*Password: ','')" }; ($o | Out-String)
+}
+function Node([string[]]$a) { $o = & node "$PSScriptRoot\qa-ui.mjs" @a 2>"$Out\node-err.txt"; if ($LASTEXITCODE -ne 0) { throw "qa-ui $($a[0]): $(Get-Content "$Out\node-err.txt" -Raw)" }; ($o | Select-Object -Last 1) | ConvertFrom-Json }
+function Policy { (Ctl @('current') | ConvertFrom-Json).policy }
+$script:rid = 0
+function Apply($p) {
+  $f = "$Out\policy-$((Get-Date).Ticks).json"; $p | ConvertTo-Json -Depth 30 | Set-Content $f -Encoding UTF8
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $r = Ctl @('apply', '-file', $f) $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }; $sw.Elapsed.TotalSeconds
+}
+function Rule($cat, $target, $action, $title = 'QA') { $script:rid++; [pscustomobject]@{ id = "QA-$cat-$script:rid"; category = $cat; title = $title; target = $target; action = $action; priority = 100; audit = $false } }
+function Events($kind) { @(Ctl @('events', '-kind', $kind, '-days', '1') | ConvertFrom-Json) }
+function NewEvents($kind, [datetime]$since) { @(Events $kind | Where-Object { ([datetime]$_.ts).ToUniversalTime() -ge $since.ToUniversalTime().AddSeconds(-1) }) }
+$browsers = @(@('Chrome', 'chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"), @('Edge', 'msedge', "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe")) | Where-Object { Test-Path $_[2] }
+function Blocked($ch, [string[]]$urls) { @(Node (@('check', $ch) + $urls)) }
+function Expect($ch, [string[]]$block, [string[]]$open) {
+  $r = Blocked $ch ($block + $open); $bad = @()
+  foreach ($x in $r) { $want = $block -contains $x.url; if ($x.blocked -ne $want) { $bad += "$($x.url) $(if ($want) { 'OPENED (should be blocked)' } else { "BLOCKED (should open) $($x.error)" })" } }
+  if ($bad) { throw ($bad -join '; ') }; "$(@($block).Count) blocked, $(@($open).Count) open as expected"
+}
+# Starts a real browser kept open on $url, runs $change, returns seconds from the change until the open browser shows $want.
+function LiveEffect($ch, $url, [scriptblock]$change, [string]$want, [int]$limit = 120) {
+  $log = "$Out\live-$ch-$((Get-Date).Ticks).log"
+  $p = Start-Process node -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'live', $ch, $url, "`"$log`"", ($limit + 40) -PassThru -WindowStyle Hidden
+  $t = (Get-Date).AddSeconds(30); while (-not (Test-Path $log) -and (Get-Date) -lt $t) { Start-Sleep 1 }; Start-Sleep 4
+  $first = (Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 1)
+  $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); & $change | Out-Null
+  $hit = $null; $deadline = (Get-Date).AddSeconds($limit)
+  while (-not $hit -and (Get-Date) -lt $deadline) { Start-Sleep 1; $hit = Get-Content $log | Where-Object { [int64]($_ -split ' ')[0] -gt $t0 -and ($_ -split ' ')[1] -eq $want } | Select-Object -First 1 }
+  Stop-Process $p -Force -ErrorAction SilentlyContinue
+  if (-not $hit) { throw "still not $want in the open browser $limit s after saving (before: $first; last: $(Get-Content $log | Select-Object -Last 1))" }
+  [math]::Round(([int64]($hit -split ' ')[0] - $t0) / 1000, 1)
+}
+
+# ------------------------------------------------------------------ install
+Copy-Item $LicenceFile (Join-Path (Split-Path $Msi) 'enforix-licence.json') -Force
+Check 'Silent install with licence file' {
+  $c = (Start-Process msiexec.exe -ArgumentList '/i', "`"$Msi`"", '/qn', '/l*v', "`"$Out\install.log`"", "ADMINUSER=$user", 'ADMINEMAIL=qa@example.com', "ADMINPASSWORD=$pw" -Wait -PassThru).ExitCode
+  if ($c -ne 0) { throw "msiexec exit $c" }
+  $t = (Get-Date).AddSeconds(60); while ((Get-Service ENFORIXService).Status -ne 'Running') { if ((Get-Date) -gt $t) { throw 'service not running' }; Start-Sleep 2 }
+  $t = (Get-Date).AddSeconds(60); do { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -in 'active', 'expiring_soon') { break }; Start-Sleep 3 } while ((Get-Date) -lt $t)
+  "licence $($l.state)"
+}
+Check 'Banking Recovery Agency template applied (Enforce)' { $s = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; if ($s.status -notin 'applied', 'verified') { throw "$($s.status) $($s.error)" }; $s.status }
+
+# ------------------------------------------------------------------ websites (LAPTOP-ALTAF, ChatGPT allow)
+$ai = @('https://chatgpt.com/', 'https://gemini.google.com/'); $okSites = @('https://example.com/')
+foreach ($b in $browsers) { Check "$($b[0]): Generative AI category blocked - chatgpt.com and gemini.google.com show the block page" { Expect $b[1] $ai $okSites } }
+foreach ($b in $browsers) { Check "$($b[0]): category block covers sub-sites (m.youtube.com, www.netflix.com)" { Expect $b[1] @('https://m.youtube.com/', 'https://www.netflix.com/') @() } }
+Check 'Allowed website chatgpt.com saved while Generative AI is blocked' { $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'chatgpt.com' } 'allow' 'Allowed website: chatgpt.com'; "saved in $([math]::Round((Apply $p),1)) s" }
+foreach ($b in $browsers) {
+  Check "$($b[0]): ChatGPT allowed - chatgpt.com opens, its sign-in (auth.openai.com) and files (cdn.oaistatic.com) are not blocked, Gemini still blocked" {
+    Expect $b[1] @('https://gemini.google.com/') @('https://chatgpt.com/', 'https://auth.openai.com/', 'https://cdn.oaistatic.com/')
+  }
+}
+Check 'Allowed website removed again' { $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.category -eq 'web_domain' -and $_.target.domain -eq 'chatgpt.com') }); "saved in $([math]::Round((Apply $p),1)) s" }
+Check 'Temporary exception for chatgpt.com (2 minutes): opens now, blocked again after it ends' {
+  $r = Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'chatgpt.com', '-reason', 'QA expiry', '-minutes', '2') $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
+  $b = $browsers[0]; $now = Blocked $b[1] @('https://chatgpt.com/'); if ($now[0].blocked) { throw 'still blocked while the exception is active' }
+  $t = (Get-Date).AddSeconds(240); do { Start-Sleep 10; $x = Blocked $b[1] @('https://chatgpt.com/') } while (-not $x[0].blocked -and (Get-Date) -lt $t)
+  if (-not $x[0].blocked) { throw 'chatgpt.com still opens 4 minutes after a 2-minute exception' }; 'opened during the exception, blocked after it ended'
+}
+foreach ($b in $browsers) {
+  Check "$($b[0]) left open: newly blocked website (wikipedia.org) is blocked in the already-open browser - seconds from save" {
+    $s = LiveEffect $b[1] 'https://www.wikipedia.org/' { $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'wikipedia.org' } 'block' 'Blocked website: wikipedia.org'; Apply $p } 'BLOCKED'
+    if ($s -gt 30) { throw "took $s s (over 30 s)" }; "$s s"
+  }
+  Check "$($b[0]) left open: unblocked website opens again in the already-open browser - seconds from save" {
+    $s = LiveEffect $b[1] 'https://www.wikipedia.org/' { $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.target.domain -eq 'wikipedia.org') }); Apply $p } 'OPEN'
+    if ($s -gt 30) { throw "took $s s (over 30 s)" }; "$s s"
+  }
+}
+Check 'Audit mode: blocked categories open in the browser (recorded only)' {
+  $p = Policy; $p.mode = 'audit'; Apply $p | Out-Null
+  Expect $browsers[0][1] @() @('https://www.netflix.com/', 'https://chatgpt.com/')
+}
+foreach ($b in $browsers) {
+  Check "$($b[0]) left open: switching Audit -> Enforce blocks netflix.com in the open browser - seconds from save" {
+    $s = LiveEffect $b[1] 'https://www.netflix.com/' { $p = Policy; $p.mode = 'enforce'; Apply $p } 'BLOCKED'
+    if ($s -gt 30) { throw "took $s s (over 30 s)" }; $p = Policy; $p.mode = 'audit'; Apply $p | Out-Null; "$s s"
+  }
+}
+Check 'Back to Enforce' { $p = Policy; $p.mode = 'enforce'; "saved in $([math]::Round((Apply $p),1)) s" }
+Check 'Blocked website visit recorded in Security Events' {
+  $t0 = Get-Date; Blocked $browsers[0][1] @('https://chatgpt.com/') | Out-Null; Start-Sleep 5
+  $e = NewEvents 'security' $t0 | Where-Object { "$($_.type) $($_.detail | ConvertTo-Json -Compress)" -match 'web|url|site|chatgpt' }
+  if (-not $e) { throw 'no Security Events entry for a blocked website visit (Chrome/Edge do not report blocks to ENFORIX)' }; "$($e[0].type)"
+} 'GAP'
+
+# ------------------------------------------------------------------ AnyDesk (real program)
+$ad = "$env:USERPROFILE\Downloads\AnyDesk.exe"
+$haveAD = $false; try { Invoke-WebRequest 'https://download.anydesk.com/AnyDesk.exe' -OutFile $ad -UseBasicParsing; $haveAD = (Get-Item $ad).Length -gt 1MB } catch { Write-Host "AnyDesk download failed: $_" }
+function AdRunning { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path $_.Path -Leaf) -match '^AnyDesk' }) }
+function WaitGone([int]$s) { $sw = [Diagnostics.Stopwatch]::StartNew(); while ((AdRunning).Count -and $sw.Elapsed.TotalSeconds -lt $s) { Start-Sleep -Milliseconds 250 }; if ((AdRunning).Count) { -1 } else { [math]::Round($sw.Elapsed.TotalSeconds, 1) } }
+if ($haveAD) {
+  $v = (Get-Item $ad).VersionInfo
+  Check 'AnyDesk (real download) cannot start while remote-access tools are blocked' {
+    $t0 = Get-Date; try { Start-Process $ad -ErrorAction Stop | Out-Null } catch { $msg = "$_" }; Start-Sleep 1; $g = WaitGone 10
+    if ($g -lt 0) { throw "AnyDesk $($v.ProductVersion) (product '$($v.ProductName)') is running 10 s after start" }
+    $e = NewEvents 'security' $t0 | Where-Object { $_.type -match 'app' }
+    "refused ($(if ($msg) { 'Windows refused to start it' } else { "ended after $g s" })); event: $(if ($e) { $e[0].type } else { 'NONE' })"
+  }
+  Check 'Renamed download "AnyDesk (1).exe" is blocked too' {
+    $r = "$env:USERPROFILE\Downloads\AnyDesk (1).exe"; Copy-Item $ad $r -Force; try { Start-Process $r -ErrorAction Stop | Out-Null } catch { }; Start-Sleep 1; $g = WaitGone 10
+    if ($g -lt 0) { throw 'renamed AnyDesk still running' }; 'blocked'
+  }
+  Check 'AnyDesk already running is ended within seconds of Block being saved, and the Security Events entry is written at once' {
+    $p = Policy; $orig = $p | ConvertTo-Json -Depth 30
+    $p.rules = @($p.rules | ForEach-Object { if ($_.category -eq 'remote_access_apps') { $_.action = 'allow' }; $_ }); Apply $p | Out-Null; Start-Sleep 3
+    Start-Process $ad | Out-Null; Start-Sleep 8; if (-not (AdRunning).Count) { throw 'AnyDesk did not stay open when allowed' }
+    $t0 = Get-Date; $s = Apply ($orig | ConvertFrom-Json); $g = WaitGone 20; if ($g -lt 0) { Get-Process AnyDesk* | Stop-Process -Force -ErrorAction SilentlyContinue; throw 'AnyDesk still running 20 s after Block was saved' }
+    $sw = [Diagnostics.Stopwatch]::StartNew(); do { $e = NewEvents 'security' $t0 | Where-Object type -eq 'app.blocked'; if ($e) { break }; Start-Sleep -Milliseconds 500 } while ($sw.Elapsed.TotalSeconds -lt 10)
+    if (-not $e) { throw "ended $g s after saving, but no Security Events entry within 10 s" }
+    "saved in $([math]::Round($s,1)) s; ended $g s later; event after $([math]::Round($sw.Elapsed.TotalSeconds,1)) s"
+  }
+  Check 'Audit mode: AnyDesk keeps running and a "would block" entry is recorded' {
+    $p = Policy; $p.mode = 'audit'; Apply $p | Out-Null; $t0 = Get-Date; Start-Process $ad | Out-Null; Start-Sleep 10
+    $run = (AdRunning).Count; Get-Process AnyDesk* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $p = Policy; $p.mode = 'enforce'; Apply $p | Out-Null
+    if (-not $run) { throw 'AnyDesk was stopped in Audit mode' }
+    $e = NewEvents 'security' $t0 | Where-Object { $_.type -match 'app' }; if (-not $e) { throw 'kept running (correct) but nothing recorded' }; "running; recorded $($e[0].type)"
+  } 'GAP'
+} else { $results.Add([pscustomobject]@{ Check = 'AnyDesk tests'; Result = 'SKIP'; Seconds = 0; Detail = 'download failed' }) }
+
+# ------------------------------------------------------------------ installer block for a standard user
+Check 'Unauthorised software installation = Block: a standard Windows user cannot run an MSI (exit 1625)' {
+  $p = Policy; $p.rules = @($p.rules | ForEach-Object { if ($_.category -eq 'app_installers') { $_.action = 'block' }; $_ }); Apply $p | Out-Null
+  $pwU = 'Qa-Std-User-2026!'; $null = net user qastd $pwU /add 2>&1
+  $msiCopy = 'C:\Users\Public\qa-test.msi'; Copy-Item $Msi $msiCopy -Force
+  $cred = [pscredential]::new("$env:COMPUTERNAME\qastd", (ConvertTo-SecureString $pwU -AsPlainText -Force))
+  $pr = Start-Process msiexec.exe -ArgumentList '/i', $msiCopy, '/qn' -Credential $cred -Wait -PassThru -LoadUserProfile -WorkingDirectory 'C:\Users\Public'
+  if ($pr.ExitCode -ne 1625) { throw "exit $($pr.ExitCode) (1625 = refused by policy)" }; 'refused by Windows Installer policy (1625)'
+}
+
+# ------------------------------------------------------------------ Audit Logs written at once
+Check 'Audit Logs: policy change recorded within 3 s with the ENFORIX administrator' {
+  $t0 = Get-Date; $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'qa-audit.example.com' } 'block'; Apply $p | Out-Null
+  $sw = [Diagnostics.Stopwatch]::StartNew(); do { $e = NewEvents 'admin' $t0 | Where-Object type -eq 'policy.applied'; if ($e) { break }; Start-Sleep -Milliseconds 300 } while ($sw.Elapsed.TotalSeconds -lt 3)
+  if (-not $e) { throw 'no policy.applied entry within 3 s' }; if ("$($e[0].actor)" -notmatch $user) { throw "by '$($e[0].actor)'" }; "$([math]::Round($sw.Elapsed.TotalSeconds,1)) s, by $($e[0].actor)"
+}
+Check 'Audit Logs: exception approval recorded' {
+  $t0 = Get-Date; Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'qa-exc.example.com', '-reason', 'QA', '-minutes', '15') $creds | Out-Null
+  $e = NewEvents 'admin' $t0 | Where-Object type -eq 'exception.created'; if (-not $e) { throw 'not recorded' }; 'recorded'
+}
+Check 'Drift: a Windows setting removed behind ENFORIX is restored and recorded within 60 s (no restart)' {
+  $k = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; $t0 = Get-Date; Remove-Item "$k\URLBlocklist" -Recurse -Force
+  $sw = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path "$k\URLBlocklist") -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep 2 }
+  $back = Test-Path "$k\URLBlocklist"; $e = @(NewEvents 'security' $t0) + @(NewEvents 'admin' $t0) | Where-Object type -match 'reconcil|drift'
+  if (-not $back) { Restart-Service ENFORIXService -Force; Start-Sleep 15; throw 'Chrome block list not restored within 60 s' }
+  if (-not $e) { throw "restored after $([int]$sw.Elapsed.TotalSeconds) s but not recorded" }; "restored after $([int]$sw.Elapsed.TotalSeconds) s; $($e[0].type)"
+}
+
+# ------------------------------------------------------------------ Quick check + Application log
+Check 'Application log: no ERROR lines after normal use' { $l = Ctl @('logs', '-level', 'ERROR', '-lines', '50'); $n = @($l -split "`n" | Where-Object { $_ -match 'ERROR' }).Count; if ($n) { throw "$n ERROR lines: $((($l -split "`n") | Select-Object -Last 3) -join ' | ')" }; 'none' }
+
+# ------------------------------------------------------------------ desktop app (real WebView2 window)
+& "$PSScriptRoot\..\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out | Out-Null
+function StartApp { $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
+  $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''
+  $t = (Get-Date).AddSeconds(40); do { Start-Sleep 2; try { if (Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page') { break } } catch { } } while ((Get-Date) -lt $t)
+  Start-Sleep 8; @($p, $port) }
+function StopApp($p) { if (-not $p.HasExited) { Stop-Process $p -Force }; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+Check 'Every page: no internal labels, raw errors or empty pages; no pop-ups while browsing' {
+  $p, $port = StartApp; try { $c = Node @('crawl', $port, $Out) } finally { StopApp $p }
+  $c | ConvertTo-Json -Depth 6 | Set-Content "$Out\ui-crawl.json"
+  $bad = @($c.pages | Where-Object { $_.issues.Count }); $c.pages | ForEach-Object { Write-Host "UIPAGE $($_.page) [$($_.label)] $($_.chars) chars $($_.issues -join ' / ')" }
+  if ($c.dialogs.Count) { throw "pop-ups: $($c.dialogs -join ' | ')" }
+  if ($bad) { throw "$($bad.Count) of $(@($c.pages).Count) pages: $(($bad | ForEach-Object { "$($_.page): $($_.issues -join ', ')" }) -join ' || ')" }; "$(@($c.pages).Count) pages clean"
+}
+Check 'Routine changes in the app: one sign-in, no pop-ups, "Changes saved" each time' {
+  $p, $port = StartApp; try { $c = Node @('change', $port, $user, $pw) } finally { StopApp $p }
+  $c | ConvertTo-Json -Depth 6 | Set-Content "$Out\ui-change.json"; $bad = @()
+  if ($c.signInPrompts -gt 1) { $bad += "asked to sign in $($c.signInPrompts) times" }
+  if ($c.dialogs.Count) { $bad += "pop-ups: $($c.dialogs -join ' | ')" }
+  foreach ($s in $c.steps) { if ($s.error -or -not $s.saved) { $bad += "$($s.name): $(if ($s.error) { $s.error } else { 'no Changes saved line' })" } }
+  if ($bad) { throw ($bad -join '; ') }; "sign-ins: $($c.signInPrompts); $(($c.steps | ForEach-Object { "$($_.name) $([math]::Round($_.ms/1000,1)) s" }) -join ', ')"
+}
+Check 'Quick check (Help & Support): Enforce PC shows no problem; Audit mode is flagged' {
+  $p, $port = StartApp; try { $e = Node @('quick', $port) } finally { StopApp $p }
+  $pol = Policy; $pol.mode = 'audit'; Apply $pol | Out-Null
+  $p, $port = StartApp; try { $a = Node @('quick', $port) } finally { StopApp $p }
+  $pol = Policy; $pol.mode = 'enforce'; Apply $pol | Out-Null
+  Write-Host "QUICK-ENFORCE $($e.text -replace '\s+',' ')"; Write-Host "QUICK-AUDIT $($a.text -replace '\s+',' ')"
+  $bad = @(); if ($e.text -match 'Not working|not applied|problem|Fix it') { $bad += 'Enforce PC reported a problem' }
+  if ($a.text -notmatch 'Audit') { $bad += 'Audit mode not flagged' }; if ($e.dialogs.Count + $a.dialogs.Count) { $bad += 'pop-ups' }
+  if ($bad) { throw ($bad -join '; ') }; 'Enforce: clean; Audit: flagged'
+}
+if ($haveAD) {
+  Check 'Security Events page open: a blocked AnyDesk appears without reloading (live)' {
+    $p, $port = StartApp; $ready = "$Out\events-ready.txt"; Remove-Item $ready -ErrorAction SilentlyContinue
+    $j = Start-Job { param($s, $port, $ready) & node $s events $port $ready 'AnyDesk' 45 } -ArgumentList "$PSScriptRoot\qa-ui.mjs", $port, $ready
+    $t = (Get-Date).AddSeconds(40); while (-not (Test-Path $ready) -and (Get-Date) -lt $t) { Start-Sleep 1 }
+    try { Start-Process $ad -ErrorAction Stop | Out-Null } catch { }; WaitGone 10 | Out-Null
+    $r = ($j | Wait-Job -Timeout 90 | Receive-Job | Select-Object -Last 1) | ConvertFrom-Json; StopApp $p
+    if (-not $r) { throw 'no result from the page' }
+    if ($null -eq $r.seenAfterMs) { throw "not shown within 45 s without reloading (after reload: $($r.afterReload))" }
+    if ($r.seenAfterMs -gt 5000) { throw "shown after $([math]::Round($r.seenAfterMs/1000,1)) s (over 5 s)" }; "shown after $([math]::Round($r.seenAfterMs/1000,1)) s"
+  }
+}
+
+# ------------------------------------------------------------------ report
+$results | Format-Table -AutoSize -Wrap | Out-String -Width 300 | Write-Host
+$results | ConvertTo-Json -Depth 4 | Set-Content "$Out\qa-results.json"
+$by = $results | Group-Object Result | ForEach-Object { "$($_.Name)=$($_.Count)" }; Write-Host "QA TOTALS $($by -join ' ')"
+if ($env:GITHUB_STEP_SUMMARY) {
+  "## ENFORIX independent QA ($((Get-CimInstance Win32_OperatingSystem).Caption))`n`n$($by -join ', ')`n`n| Check | Result | s | Detail |`n|---|---|---|---|" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+  $results | ForEach-Object { "| $($_.Check) | $($_.Result) | $($_.Seconds) | $(($_.Detail -replace '\|','/' -replace "`r?`n",' ').Substring(0,[math]::Min(400,$_.Detail.Length))) |" } | Out-File $env:GITHUB_STEP_SUMMARY -Append
+}
+Get-ChildItem "$Out\ui-*.png" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "EVIDENCE $($_.Name) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }
+if ($results.Result -contains 'FAIL') { exit 1 }
