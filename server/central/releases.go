@@ -19,8 +19,9 @@ import (
 
 // Browser upload of a new ENFORIX MSI (owner only). The file is staged in the
 // updates folder; "Use for portal downloads" copies it to the portal MSI.
-// Automatic updates still need the server command that signs the manifest,
-// so the update signing key never sits in this web app.
+// "Automatic update" drops a publish request that the root-only helper
+// (enfx-keytool publish, systemd path unit) signs, so the update signing key
+// never sits in this web app.
 
 const maxMSI = 300 << 20
 
@@ -122,7 +123,7 @@ func (c *Central) uploadMSI(w http.ResponseWriter, r *http.Request, s *sess) {
 	}
 	sum, _, _, _ := fileSHA(dst)
 	c.auditAs(r.Context(), s.Email, "release.uploaded", "release", name, map[string]any{"size": n, "sha256": sum, "original_name": hdr.Filename})
-	msg := name + " uploaded (" + fmt.Sprint(n>>10) + " KB, SHA-256 " + sum + ")."
+	msg := "ENFORIX " + ver + " uploaded."
 	if pv := c.portalVersion(); r.FormValue("portal") == "1" && pv != "" && !update.Newer(ver, pv) {
 		// ponytail: older/equal upload never silently replaces the portal file; the row button is the explicit override
 		c.releasesWith(w, r, s, flash(fmt.Errorf("%s It was NOT made the portal download, because the portal already offers %s, which is the same or newer. If you really want the older version, use its \"Use for portal downloads\" button below.", msg, pv), ""))
@@ -135,7 +136,66 @@ func (c *Central) uploadMSI(w http.ResponseWriter, r *http.Request, s *sess) {
 		}
 		msg += " New portal downloads now get this version."
 	}
-	c.releasesWith(w, r, s, flash(nil, msg+" To offer it to installed PCs as an automatic update, run the signing command shown below on the server."))
+	if r.FormValue("auto") == "1" {
+		if err := c.requestPublish(r, s, name, r.FormValue("notes"), r.FormValue("security") == "1"); err != nil {
+			c.releasesWith(w, r, s, flash(fmt.Errorf("%s It is NOT the automatic update yet: %v", msg, err), ""))
+			return
+		}
+		msg += " Installed PCs will now update to " + ver + "."
+	}
+	c.releasesWith(w, r, s, flash(nil, msg))
+}
+
+// publishWait is how long Central waits for the signing helper.
+var publishWait = 20 * time.Second
+
+// requestPublish asks the root-only helper to sign manifest.json for name and
+// waits for its answer.
+func (c *Central) requestPublish(r *http.Request, s *sess, name, notes string, security bool) error {
+	if update.VersionOf(name) == "" {
+		return fmt.Errorf("unknown file")
+	}
+	notes = strings.TrimSpace(strings.ReplaceAll(notes, "\r", ""))
+	if notes == "" {
+		notes = "ENFORIX " + update.VersionOf(name)
+	}
+	if len([]rune(notes)) > update.MaxNotes {
+		return fmt.Errorf("the notes are longer than %d characters", update.MaxNotes)
+	}
+	dir := c.updatesDir()
+	req, _ := json.Marshal(update.PublishRequest{File: name, Notes: notes, Security: security, By: s.Email})
+	reqPath := filepath.Join(dir, update.RequestName)
+	os.Remove(filepath.Join(dir, update.ResultName))
+	if err := update.WriteFileAtomic(reqPath, req); err != nil {
+		return fmt.Errorf("%s", writeHint(err))
+	}
+	for end := time.Now().Add(publishWait); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		if _, err := os.Stat(reqPath); err == nil {
+			continue
+		}
+		var res update.PublishResult
+		raw, err := os.ReadFile(filepath.Join(dir, update.ResultName))
+		if err != nil || json.Unmarshal(raw, &res) != nil || res.File != name {
+			return fmt.Errorf("the server did not report a result")
+		}
+		if !res.OK {
+			return fmt.Errorf("%s", res.Message)
+		}
+		c.auditAs(r.Context(), s.Email, "release.published", "release", name, map[string]any{"version": res.Version, "security": security})
+		return nil
+	}
+	os.Remove(reqPath) // ponytail: helper missing; never leave a request that would publish later by surprise
+	return fmt.Errorf("the server's update signer did not answer. It needs the one-time setup in the server update steps")
+}
+
+func (c *Central) publishPost(w http.ResponseWriter, r *http.Request, s *sess) {
+	name := r.FormValue("file")
+	if !okMSIName(name) {
+		c.releasesWith(w, r, s, flash(fmt.Errorf("unknown file"), ""))
+		return
+	}
+	err := c.requestPublish(r, s, name, r.FormValue("notes"), false)
+	c.releasesWith(w, r, s, flash(err, "Installed PCs will now update to "+msiVersion(name)+"."))
 }
 
 func (c *Central) usePortal(r *http.Request, s *sess, name string) error {
@@ -251,42 +311,44 @@ func (c *Central) stagedMSIs() []staged {
 	return out
 }
 
-// uploadCard is the owner's upload form plus the staged MSIs and their
-// signing commands.
+// uploadCard is the owner's upload form plus the uploaded MSIs.
 func (c *Central) uploadCard(s *sess, portalSum string) string {
-	dir := c.updatesDir()
-	b := `<div class="card filters"><h2>Upload a new ENFORIX version</h2>`
-	if s.Role != Owner {
-		b += `<p class="muted">Only owners can upload installers.</p>`
-	} else {
+	b := `<div class="card filters"><h2>Upload a new version</h2>`
+	if s.Role == Owner {
 		b += `<form method="post" action="/releases/upload" enctype="multipart/form-data">` + csrf(s) + `<div class="row">
-<label>Version<input name="version" placeholder="0.1.3" required pattern="[0-9]+\.[0-9]+\.[0-9]+" style="width:110px"></label>
-<label style="flex:1">ENFORIX MSI (up to ` + fmt.Sprint(maxMSI>>20) + ` MB)<input type="file" name="msi" accept=".msi" required style="width:100%"></label>
-<label><input type="checkbox" name="portal" value="1" checked> Also use it for new portal downloads</label><button class="p">Upload</button></div></form>
-<p class="muted">The file is saved as ENFORIX-&lt;version&gt;-x64.msi in ` + e(dir) + `. Installed PCs only update after the manifest is signed on the server (command below), so a wrong upload never reaches them.</p>`
+<label>Version<input name="version" placeholder="0.1.10" required pattern="[0-9]+\.[0-9]+\.[0-9]+" style="width:110px"></label>
+<label style="flex:1">MSI file<input type="file" name="msi" accept=".msi" required style="width:100%"></label></div>
+<label>What's new (shown on PCs)<textarea name="notes" rows="2" maxlength="2000" style="width:100%"></textarea></label>
+<div class="row"><label><input type="checkbox" name="portal" value="1" checked> New portal downloads</label>
+<label><input type="checkbox" name="auto" value="1" checked> Automatic update for installed PCs</label>
+<label><input type="checkbox" name="security" value="1"> Security fix</label><button class="p">Upload</button></div></form>`
 	}
 	list := c.stagedMSIs()
 	pub := c.manifestFile()
 	if len(list) > 0 {
-		b += `<table><tr><th>Uploaded installer</th><th>Size</th><th>Uploaded</th><th>SHA-256</th><th></th></tr>`
+		b += `<table><tr><th>Installer</th><th>Size</th><th>Uploaded</th><th></th></tr>`
 		for _, x := range list {
 			act := ""
 			if x.Sum == portalSum {
-				act = `<span class="tag ok">portal download</span>`
-			} else if s.Role == Owner {
-				act = `<form class="i" method="post" action="/releases/portal">` + csrf(s) + `<input type="hidden" name="file" value="` + e(x.Name) + `"><button>Use for portal downloads</button></form>`
-				if x.Name == pub {
-					act += ` <span class="tag info">automatic update</span>`
-				} else {
-					act += ` <form class="i" method="post" action="/releases/delete">` + csrf(s) + `<input type="hidden" name="file" value="` + e(x.Name) + `"><button class="d">Delete</button></form>`
+				act += `<span class="tag ok">portal download</span> `
+			}
+			if x.Name == pub {
+				act += `<span class="tag info">automatic update</span> `
+			}
+			if s.Role == Owner {
+				if x.Sum != portalSum {
+					act += `<form class="i" method="post" action="/releases/portal">` + csrf(s) + `<input type="hidden" name="file" value="` + e(x.Name) + `"><button>Use for portal</button></form> `
+				}
+				if x.Name != pub {
+					act += `<form class="i" method="post" action="/releases/publish">` + csrf(s) + `<input type="hidden" name="file" value="` + e(x.Name) + `"><button>Make automatic update</button></form> `
+				}
+				if x.Sum != portalSum && x.Name != pub {
+					act += `<form class="i" method="post" action="/releases/delete">` + csrf(s) + `<input type="hidden" name="file" value="` + e(x.Name) + `"><button class="d">Delete</button></form>`
 				}
 			}
-			b += `<tr><td><b>` + e(x.Name) + `</b></td><td>` + e(x.Size>>10) + ` KB</td><td>` + when(&x.At) + `</td><td><small class="mono" style="word-break:break-all">` + e(x.Sum) + `</small></td><td>` + act + `</td></tr>`
+			b += `<tr><td title="SHA-256 ` + e(x.Sum) + `"><b>` + e(x.Name) + `</b></td><td>` + e(x.Size>>20) + ` MB</td><td>` + when(&x.At) + `</td><td>` + act + `</td></tr>`
 		}
 		b += `</table>`
-		v := msiVersion(list[0].Name)
-		b += `<h2 style="margin-top:16px">Offer ` + e(v) + ` to installed PCs (automatic update)</h2><p class="muted">Run on the server as an administrator. It signs with the update key in /root/enforix-keys, which this web console never reads. Edit the notes text first.</p>
-<pre class="mono" style="white-space:pre-wrap;background:#102A43;color:#e6fffa;padding:12px;border-radius:8px">sudo /opt/enforix/bin/enfx-keytool manifest -key /root/enforix-keys/update.key -msi ` + e(dir) + `/` + e(list[0].Name) + ` -version ` + e(v) + ` -url https://updates.enforix.in/v1/stable/` + e(list[0].Name) + ` -notes "What changed in ` + e(v) + `" -out /tmp/manifest.json &amp;&amp; sudo install -m 0644 /tmp/manifest.json ` + e(dir) + `/manifest.json</pre><p class="muted">Then reload this page: the Automatic update box checks the signature and the file.</p>`
 	}
 	return b + `</div>`
 }
