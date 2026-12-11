@@ -26,7 +26,11 @@ $script:rid = 0
 function Apply($p) {
   $f = "$Out\policy-$((Get-Date).Ticks).json"; $p | ConvertTo-Json -Depth 30 | Set-Content $f -Encoding UTF8
   $sw = [Diagnostics.Stopwatch]::StartNew(); $r = Ctl @('apply', '-file', $f) $creds | ConvertFrom-Json
-  if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error) $(($r | ConvertTo-Json -Depth 6 -Compress).Substring(0, [math]::Min(600, ($r | ConvertTo-Json -Depth 6 -Compress).Length)))" }; $sw.Elapsed.TotalSeconds
+  if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error) $(($r | ConvertTo-Json -Depth 6 -Compress).Substring(0, [math]::Min(600, ($r | ConvertTo-Json -Depth 6 -Compress).Length)))" }; $el = $sw.Elapsed.TotalSeconds
+  # 0.1.12 restarts open Chrome ~3 s after a website change: let that pass so it does not hit the next headless check,
+  # and close any Chrome the service brought back.
+  if (-not $script:keepChrome) { Start-Sleep 6; Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--restore-last-session*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+  $el
 }
 function Rule($cat, $target, $action, $title = 'QA') { $script:rid++; [pscustomobject]@{ id = "QA-$($cat.ToUpper())-$script:rid"; category = $cat; title = $title; target = $target; action = $action; priority = 100; audit = $false } }
 function Events($kind) { @(Ctl @('events', '-kind', $kind, '-days', '1') | ConvertFrom-Json) }
@@ -39,7 +43,36 @@ function Expect($ch, [string[]]$block, [string[]]$open) {
   if ($bad) { throw ($bad -join '; ') }; "$(@($block).Count) blocked, $(@($open).Count) open as expected"
 }
 # Starts a real browser kept open on $url, runs $change, returns seconds from the change until the open browser shows $want.
+# Chrome (0.1.12, user decision): after a website-rule save the service closes the user's open Chrome
+# and starts it again with --restore-last-session. Real Chrome with the normal profile (not Playwright),
+# tab on $url; pass = old Chrome closed, Chrome back with --restore-last-session, and the restored tab shows
+# $want (window title = bare host name means Chrome's error page = blocked). Screenshot kept in $Out.
+function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 30) {
+  $exe = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; $hostname = ([uri]$url).Host
+  Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+  Start-Process $exe -ArgumentList '--no-first-run', '--no-default-browser-check', $url | Out-Null
+  $title = { (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle -replace ' - Google Chrome$', '' }
+  $t = (Get-Date).AddSeconds(30); do { Start-Sleep 1; $before = & $title } while ((-not $before -or $before -eq 'New Tab') -and (Get-Date) -lt $t)
+  Start-Sleep 3; $before = & $title
+  $old = @(Get-Process chrome | ForEach-Object Id); $sess = (Get-Process -Id $old[0]).SessionId
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $script:keepChrome = $true; try { & $change | Out-Null } finally { $script:keepChrome = $false }
+  $closed = $null; $back = $null; $shown = $null; $now = $null
+  while ($sw.Elapsed.TotalSeconds -lt $limit -and -not $shown) {
+    Start-Sleep -Milliseconds 500
+    if (-not $closed -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue)) { $closed = $sw.Elapsed.TotalSeconds }
+    if ($closed -and -not $back -and (Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--restore-last-session*' })) { $back = $sw.Elapsed.TotalSeconds }
+    if ($back) { $now = & $title; if ($now -and $now -ne 'New Tab' -and (($now -eq $hostname) -eq ($want -eq 'BLOCKED'))) { $shown = $sw.Elapsed.TotalSeconds } }
+  }
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $bd = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap $bd.Width, $bd.Height; [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bd.Location, [System.Drawing.Point]::Empty, $bd.Size)
+  $bmp.Save("$Out\chrome-restart-$hostname-$want.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored tab '$now' (session $sess)"
+  Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+  if (-not $shown) { throw "Chrome did not come back showing $want within $limit s: $d" }
+  "$([math]::Round($shown,1)) s from save to restored tab showing $want ($d)"
+}
 function LiveEffect($ch, $url, [scriptblock]$change, [string]$want, [int]$limit = 45) {
+  if ($ch -eq 'chrome') { return ChromeRestart $url $change $want }
   $log = "$Out\live-$ch-$((Get-Date).Ticks).log"
   $p = Start-Process node.exe -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'live', $ch, $url, "`"$log`"", ($limit + 200) -PassThru -WindowStyle Hidden
   $t = (Get-Date).AddSeconds(30); while (-not (Test-Path $log) -and (Get-Date) -lt $t) { Start-Sleep 1 }; Start-Sleep 4
@@ -102,6 +135,7 @@ Check 'Allowed website removed again' { $p = Policy; $p.rules = @($p.rules | Whe
 Check 'Temporary exception for chatgpt.com (2 minutes): opens now, blocked again after it ends' {
   $r = Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'chatgpt.com', '-reason', 'QA expiry', '-minutes', '2') $creds | ConvertFrom-Json
   if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
+  Start-Sleep 6 # 0.1.12 restarts open Chrome ~3 s after a website change
   $b = $browsers[0]; $now = Blocked $b[1] @('https://chatgpt.com/'); if ($now[0].blocked) { throw 'still blocked while the exception is active' }
   $t = (Get-Date).AddSeconds(240); do { Start-Sleep 10; $x = Blocked $b[1] @('https://chatgpt.com/') } while (-not $x[0].blocked -and (Get-Date) -lt $t)
   if (-not $x[0].blocked) { throw 'chatgpt.com still opens 4 minutes after a 2-minute exception' }; 'opened during the exception, blocked after it ended'
