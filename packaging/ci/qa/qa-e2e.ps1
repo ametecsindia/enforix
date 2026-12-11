@@ -20,7 +20,7 @@ function Ctl([string[]]$a, [string]$stdin = '') {
   if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a[0]) exit $LASTEXITCODE`: $((Get-Content "$Out\ctl-err.txt" -Raw) -replace '.*Password: ','')" }; ($o | Out-String)
 }
 # Browsers started by node inherit its stderr handle and keep the file open: one file per call.
-function QaUi([string[]]$a) { $e = "$Out\node-err-$((Get-Date).Ticks).txt"; $o = & node.exe "$PSScriptRoot\qa-ui.mjs" @a 2>$e; if ($LASTEXITCODE -ne 0) { throw "qa-ui $($a[0]): $((Get-Content $e -Raw -ErrorAction SilentlyContinue) -replace '\s+',' ')" }; ($o | Select-Object -Last 1) | ConvertFrom-Json }
+function QaUi([string[]]$a) { $e = "$Out\node-err-$((Get-Date).Ticks).txt"; $o = & node.exe "$PSScriptRoot\qa-ui.mjs" @a 2>$e; if ($LASTEXITCODE -ne 0) { throw "qa-ui $($a[0]): $(((Get-Content $e -Raw -ErrorAction SilentlyContinue) -replace '\s+',' ').Substring(0,[math]::Min(200,((Get-Content $e -Raw -ErrorAction SilentlyContinue) -replace '\s+',' ').Length))) $(if ($a[0] -in 'crawl','change','quick','events') { $script:appDiag })" }; ($o | Select-Object -Last 1) | ConvertFrom-Json }
 function Policy { (Ctl @('current') | ConvertFrom-Json).policy }
 $script:rid = 0
 function Apply($p) {
@@ -56,17 +56,24 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
   Start-Sleep 3; $before = & $title
   $old = @(Get-Process chrome | ForEach-Object Id); $sess = (Get-Process -Id $old[0]).SessionId
   $sw = [Diagnostics.Stopwatch]::StartNew(); $script:keepChrome = $true; try { & $change | Out-Null } finally { $script:keepChrome = $false }
-  $closed = $null; $back = $null; $shown = $null; $now = $null
+  $closed = $null; $back = $null; $shown = $null; $now = $null; $streak = 0
   while ($sw.Elapsed.TotalSeconds -lt $limit -and -not $shown) {
     Start-Sleep -Milliseconds 500
     if (-not $closed -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue)) { $closed = $sw.Elapsed.TotalSeconds }
     if ($closed -and -not $back -and (Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--restore-last-session*' })) { $back = $sw.Elapsed.TotalSeconds }
-    if ($back) { $now = & $title; if ($now -and $now -ne 'New Tab' -and (($now -eq $hostname) -eq ($want -eq 'BLOCKED'))) { $shown = $sw.Elapsed.TotalSeconds } }
+    if ($back) {
+      Start-Sleep 1; $now = "window '$(& $title)'; tabs '$(& powershell.exe -NoProfile -File "$PSScriptRoot\chrome-tabs.ps1")'"
+      $hit = $now -match "'$([regex]::Escape($hostname))\b|\|$([regex]::Escape($hostname))\b"
+      $real = @((($now -split "tabs '")[1].TrimEnd("'") -split '\|') + (& $title) | Where-Object { $_ -and $_ -notmatch "^(New Tab|What's New.*|Google Chrome)$" })
+      # a loading tab also shows the bare host for a moment: BLOCKED must hold on two polls in a row
+      $ok = (($want -eq 'BLOCKED') -and $hit) -or (($want -eq 'OPEN') -and -not $hit -and $real); $streak = if ($ok) { $streak + 1 } else { 0 }
+      if ($streak -ge 2) { $shown = $sw.Elapsed.TotalSeconds }
+    }
   }
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $bd = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $bd.Width, $bd.Height; [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bd.Location, [System.Drawing.Point]::Empty, $bd.Size)
   $bmp.Save("$Out\chrome-restart-$hostname-$want.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
-  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored tab '$now' (session $sess)"
+  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored: $now (session $sess)"
   Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
   if (-not $shown) { throw "Chrome did not come back showing $want within $limit s: $d" }
   "$([math]::Round($shown,1)) s from save to restored tab showing $want ($d)"
@@ -110,6 +117,8 @@ function LiveEffect($ch, $url, [scriptblock]$change, [string]$want, [int]$limit 
   "$([math]::Round(([int64]($hit -split ' ')[0] - $t0) / 1000, 1)) s (GP refresh events: $gp)"
 }
 
+function KeyDump($k) { if (-not (Test-Path $k)) { return 'absent' }; $o = @(); foreach ($i in @(Get-Item $k) + @(Get-ChildItem $k -Recurse -ErrorAction SilentlyContinue)) { foreach ($n in $i.Property) { $o += "$($i.Name -replace '^.*?\\Policies\\','')\$n=$($i.GetValue($n))" }; if (-not $i.Property) { $o += "$($i.Name -replace '^.*?\\Policies\\','') (empty key)" } }; $o -join '; ' }
+$preKeys = @{}; foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') { $preKeys[$k] = KeyDump $k; Write-Host "PRE-INSTALL $k : $($preKeys[$k])" }
 # ------------------------------------------------------------------ install
 Copy-Item $LicenceFile (Join-Path (Split-Path $Msi) 'enforix-licence.json') -Force
 Check 'Silent install with licence file' {
@@ -268,6 +277,10 @@ function StartApp { Get-Process enforix-desktop, msedgewebview2 -ErrorAction Sil
   $pf = "$env:LOCALAPPDATA\ENFORIX\WebView2\EBWebView\DevToolsActivePort"; Remove-Item $pf -ErrorAction SilentlyContinue
   $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''; $env:ENFX_DESKTOP_DEBUG = ''
   $t = (Get-Date).AddSeconds(40); do { Start-Sleep 2; if (Test-Path $pf) { $port = [int](Get-Content $pf -First 1) }; try { if (Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page') { break } } catch { } } while ((Get-Date) -lt $t)
+  $alive = -not $p.HasExited; $w = (Get-Process enforix-desktop -ErrorAction SilentlyContinue | Select-Object -First 1).MainWindowTitle
+  $f = @(Get-ChildItem $env:LOCALAPPDATA, $env:TEMP, "$env:ProgramData\ENFORIX" -Recurse -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)=$((Get-Content $_.FullName -First 1))@$($_.LastWriteTime.ToString('HH:mm:ss'))" }) -join ', '
+  $wv = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { ($_.CommandLine -replace '\s+', ' ').Substring(0, [math]::Min(400, $_.CommandLine.Length)) }) -join ' || '
+  $script:appDiag = "APPDIAG desktop alive=$alive window='$w' port=$port DevToolsActivePort: [$f] expected $pf exists=$(Test-Path $pf); webview2 browser procs: [$wv]"; Write-Host $script:appDiag
   Start-Sleep 8; @($p, $port) }
 function StopApp($p) { if (-not $p.HasExited) { Stop-Process $p -Force }; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
 Check 'Every page: no internal labels, raw errors or empty pages; no pop-ups while browsing' {
@@ -316,10 +329,10 @@ Check 'Uninstall with the administrator: no Chrome/Edge policy left (registry, L
   $c = (Start-Process msiexec.exe -ArgumentList '/x', "`"$Msi`"", '/qn', 'REMOVEDATA=1', '/l*v', "`"$Out\uninstall.log`"" -Wait -PassThru).ExitCode
   if ($c -notin 0, 3010) { throw "msiexec exit $c" }
   gpupdate /target:computer /force | Out-Null; Start-Sleep 5
-  $left = @(); foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') { if (Test-Path $k) { $v = @(Get-ChildItem $k -ErrorAction SilentlyContinue).Count + @((Get-Item $k).Property).Count; if ($v) { $left += "$k ($v entries)" } } }
+  $left = @(); foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') { $now = KeyDump $k; if ($now -ne $preKeys[$k]) { $left += "$k after uninstall: $now | before install: $($preKeys[$k])" } }
   $rp = "$env:SystemRoot\System32\GroupPolicy\Machine\Registry.pol"
   if (Test-Path $rp) { $t = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($rp)); if ($t -match 'Google\\Chrome|Microsoft\\Edge') { $left += 'Registry.pol still has Chrome/Edge records' } }
-  if ($left) { throw ($left -join '; ') }; 'nothing left'
+  if ($left) { throw ($left -join ' ;; ') }; "same as before install (Chrome: $($preKeys['HKLM:\SOFTWARE\Policies\Google\Chrome']); Edge: $($preKeys['HKLM:\SOFTWARE\Policies\Microsoft\Edge']))"
 }
 # ------------------------------------------------------------------ report
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 300 | Write-Host
