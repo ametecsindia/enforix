@@ -105,48 +105,6 @@ Check 'Apply Banking Recovery Agency template (enforce)' {
 Check 'Removable storage policy values written' {
   $w, $rd = (RegVal $rsa 'Deny_Write'), (RegVal $rsa 'Deny_Read'); if ($w -ne 1 -and $rd -ne 1) { throw "Deny_Write=$w Deny_Read=$rd" }; "Deny_Read=$rd Deny_Write=$w"
 }
-Check 'Approved read-only pen drive stays readable (USB storage blocked)' {
-  $r = Ctl @('exception', 'add', '-category', 'usb_storage', '-vid', '0781', '-pid', '5581', '-readonly', '-reason', 'CI read-only pen drive', '-minutes', '15') $creds | ConvertFrom-Json
-  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
-  $di = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
-  $allow = (Get-ItemProperty "$di\AllowDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties.Value
-  $deny = (Get-ItemProperty "$di\DenyDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties.Value
-  if ($allow -notcontains 'USB\VID_0781&PID_5581') { throw "approved drive not in AllowDeviceIDs: $allow" }
-  if ($deny -notcontains 'USBSTOR\Disk') { throw "other USB disks not denied: $deny" }
-  $w, $rd = (RegVal $rsa 'Deny_Write'), (RegVal $rsa 'Deny_Read'); if ($rd -eq 1 -or $w -ne 1) { throw "Deny_Read=$rd Deny_Write=$w (approved drive must be readable, not writable)" }
-  'approved by ID, other USB disks denied, read allowed, write denied'
-}
-Check 'Saving a policy refreshes Windows Group Policy at once (Chrome/Edge re-read URL lists)' {
-  $t0 = Get-Date; Start-Sleep 1
-  $r = Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'example.org', '-reason', 'CI refresh test', '-minutes', '15') $creds | ConvertFrom-Json
-  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
-  $deadline = (Get-Date).AddSeconds(60)
-  do { Start-Sleep 2; $ev = Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-GroupPolicy/Operational'; Id = 4004, 4006, 8004, 8006; StartTime = $t0 } -ErrorAction SilentlyContinue | Select-Object -First 1 } while (-not $ev -and (Get-Date) -lt $deadline)
-  if (-not $ev) { throw 'no Group Policy refresh within 60 s of saving' }
-  "Group Policy refresh event $($ev.Id) $([int]($ev.TimeCreated - $t0).TotalSeconds) s after saving"
-}
-Check 'Blocked program: running copy is stopped within seconds and cannot start again' {
-  $d = 'C:\enfxci'; New-Item -ItemType Directory $d -Force | Out-Null; Copy-Item "$env:SystemRoot\System32\waitfor.exe" "$d\waitfor.exe" -Force
-  $p = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '300', 'enfxcisignal' -PassThru -WindowStyle Hidden
-  Start-Sleep 1; if ($p.HasExited) { throw 'test program did not start' }
-  $cur = (Ctl @('current') | ConvertFrom-Json).policy; $orig = "$Out\ci-before-app.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $orig -Encoding UTF8
-  $cur.rules += [pscustomobject]@{ id = 'CI-APP-001'; category = 'app_execution'; title = 'CI block'; target = @{ path = 'waitfor.exe' }; action = 'block'; priority = 100; audit = $false }
-  $f = "$Out\ci-app.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $f -Encoding UTF8
-  $sw = [Diagnostics.Stopwatch]::StartNew()
-  $r = Ctl @('apply', '-file', $f) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }
-  $saved = $sw.Elapsed.TotalSeconds
-  while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 250 }
-  if (-not $p.HasExited) { throw "running program still open $([int]$sw.Elapsed.TotalSeconds) s after saving" }
-  $stopped = $sw.Elapsed.TotalSeconds
-  $again = $null; try { $again = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisignal2' -PassThru -WindowStyle Hidden -ErrorAction Stop; Start-Sleep 4 } catch { $blockedMsg = $_.Exception.Message }
-  if ($again -and -not $again.HasExited) { Stop-Process $again -Force; throw 'program started again after being blocked' }
-  $ev = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'app.blocked' } | Select-Object -First 1
-  if (-not $ev) { throw 'no "Blocked program stopped" event' }
-  $r = Ctl @('apply', '-file', $orig) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "restore: $($r.status) $($r.error)" }
-  Start-Sleep 3; $ok = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisignal3' -PassThru -WindowStyle Hidden; Start-Sleep 3
-  if ($ok.HasExited) { throw 'program still blocked after the rule was removed' }; Stop-Process $ok -Force
-  "saved in $([math]::Round($saved,1)) s; running copy stopped $([math]::Round($stopped,1)) s after saving; new start refused ($(if ($blockedMsg) { 'App Control' } else { 'stopped at once' })); runs again after the rule is removed"
-}
 Check 'Chrome and Edge URLBlocklist + DNS-over-HTTPS off written' {
   $o = foreach ($r in $roots) { $n = @((Get-Item "$r\URLBlocklist" -ErrorAction Stop).Property).Count; $doh = RegVal $r 'DnsOverHttpsMode'; if ($n -lt 1 -or $doh -ne 'off') { throw "$r blocklist=$n doh=$doh" }; "$(Split-Path $r -Leaf): $n entries, DoH $doh" }; $o -join '; '
 }
@@ -233,6 +191,48 @@ Check 'Speed: status, templates and verification answer quickly (what every app 
   $slow = $t | Where-Object { [int](($_ -split '=')[1] -replace 'ms') -gt 3000 }; if ($slow) { throw "slow: $($t -join ', ')" }; $t -join ', '
 }
 Check 'Re-apply Banking template for the next checks' { $r = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; $r.status }
+Check 'Approved read-only pen drive stays readable (USB storage blocked)' {
+  $r = Ctl @('exception', 'add', '-category', 'usb_storage', '-vid', '0781', '-pid', '5581', '-readonly', '-reason', 'CI read-only pen drive', '-minutes', '15') $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
+  $di = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
+  $allow = (Get-ItemProperty "$di\AllowDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties.Value
+  $deny = (Get-ItemProperty "$di\DenyDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties.Value
+  if ($allow -notcontains 'USB\VID_0781&PID_5581') { throw "approved drive not in AllowDeviceIDs: $allow" }
+  if ($deny -notcontains 'USBSTOR\Disk') { throw "other USB disks not denied: $deny" }
+  $w, $rd = (RegVal $rsa 'Deny_Write'), (RegVal $rsa 'Deny_Read'); if ($rd -eq 1 -or $w -ne 1) { throw "Deny_Read=$rd Deny_Write=$w (approved drive must be readable, not writable)" }
+  'approved by ID, other USB disks denied, read allowed, write denied'
+}
+Check 'Saving a policy refreshes Windows Group Policy at once (Chrome/Edge re-read URL lists)' {
+  $t0 = Get-Date; Start-Sleep 1
+  $r = Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'example.org', '-reason', 'CI refresh test', '-minutes', '15') $creds | ConvertFrom-Json
+  if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
+  $deadline = (Get-Date).AddSeconds(60)
+  do { Start-Sleep 2; $ev = Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-GroupPolicy/Operational'; Id = 4004, 4006, 8004, 8006; StartTime = $t0 } -ErrorAction SilentlyContinue | Select-Object -First 1 } while (-not $ev -and (Get-Date) -lt $deadline)
+  if (-not $ev) { throw 'no Group Policy refresh within 60 s of saving' }
+  "Group Policy refresh event $($ev.Id) $([int]($ev.TimeCreated - $t0).TotalSeconds) s after saving"
+}
+Check 'Blocked program: running copy is stopped within seconds and cannot start again' {
+  $d = 'C:\enfxci'; New-Item -ItemType Directory $d -Force | Out-Null; Copy-Item "$env:SystemRoot\System32\waitfor.exe" "$d\waitfor.exe" -Force
+  $p = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '300', 'enfxcisignal' -PassThru -WindowStyle Hidden
+  Start-Sleep 1; if ($p.HasExited) { throw 'test program did not start' }
+  $cur = (Ctl @('current') | ConvertFrom-Json).policy; $orig = "$Out\ci-before-app.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $orig -Encoding UTF8
+  $cur.rules += [pscustomobject]@{ id = 'CI-APP-001'; category = 'app_execution'; title = 'CI block'; target = @{ path = 'waitfor.exe' }; action = 'block'; priority = 100; audit = $false }
+  $f = "$Out\ci-app.json"; $cur | ConvertTo-Json -Depth 30 | Set-Content $f -Encoding UTF8
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $r = Ctl @('apply', '-file', $f) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }
+  $saved = $sw.Elapsed.TotalSeconds
+  while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 250 }
+  if (-not $p.HasExited) { throw "running program still open $([int]$sw.Elapsed.TotalSeconds) s after saving" }
+  $stopped = $sw.Elapsed.TotalSeconds
+  $again = $null; try { $again = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisignal2' -PassThru -WindowStyle Hidden -ErrorAction Stop; Start-Sleep 4 } catch { $blockedMsg = $_.Exception.Message }
+  if ($again -and -not $again.HasExited) { Stop-Process $again -Force; throw 'program started again after being blocked' }
+  $ev = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'app.blocked' } | Select-Object -First 1
+  if (-not $ev) { throw 'no "Blocked program stopped" event' }
+  $r = Ctl @('apply', '-file', $orig) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "restore: $($r.status) $($r.error)" }
+  Start-Sleep 3; $ok = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisignal3' -PassThru -WindowStyle Hidden; Start-Sleep 3
+  if ($ok.HasExited) { throw 'program still blocked after the rule was removed' }; Stop-Process $ok -Force
+  "saved in $([math]::Round($saved,1)) s; running copy stopped $([math]::Round($stopped,1)) s after saving; new start refused ($(if ($blockedMsg) { 'App Control' } else { 'stopped at once' })); runs again after the rule is removed"
+}
 
 # ------------------------------------------------- office network reports (0.1.8)
 $lanRule = 'ENFORIX office network reports'
