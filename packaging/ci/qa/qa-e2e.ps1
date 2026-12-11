@@ -67,6 +67,10 @@ function LiveEffect($ch, $url, [scriptblock]$change, [string]$want, [int]$limit 
     schtasks /delete /tn EnfxQaGp /f 2>$null | Out-Null
     $rl = (Get-Content $log | Select-String 'RELOAD' | ForEach-Object { $_.Line }) -join ' '
     Stop-Process $p -Force -ErrorAction SilentlyContinue
+    $gi = (Get-Content "$env:SystemRoot\System32\GroupPolicy\gpt.ini" -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' '
+    $rp = Get-Item "$env:SystemRoot\System32\GroupPolicy\Machine\Registry.pol" -ErrorAction SilentlyContinue
+    $gpev = @(Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-GroupPolicy/Operational'; StartTime = $tStart.AddSeconds(-1) } -MaxEvents 15 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id)@+$([int]($_.TimeCreated - $tStart).TotalSeconds)s" }) -join ','
+    Write-Host "GPDIAG gpt.ini=[$gi] Registry.pol=$(if ($rp) { "$($rp.Length) bytes $($rp.LastWriteTime.ToString('HH:mm:ss'))" } else { 'missing' }) events=$gpev"
     throw "still not $want in the open browser $limit s after saving (GP refresh events after save: $(if ($gp) { $gp } else { 'none' })); then: $($diag -join '; ') $rl"
   }
   Stop-Process $p -Force -ErrorAction SilentlyContinue
