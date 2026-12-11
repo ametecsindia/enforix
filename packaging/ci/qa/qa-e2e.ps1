@@ -275,6 +275,17 @@ if ($haveAD) {
   }
 }
 
+# ------------------------------------------------------------------ uninstall leaves no browser policy behind
+Check 'Uninstall with the administrator: no Chrome/Edge policy left (registry, Local Group Policy) after a Group Policy refresh' {
+  Ctl @('uninstall-authorize') $creds | Out-Null
+  $c = (Start-Process msiexec.exe -ArgumentList '/x', "`"$Msi`"", '/qn', 'REMOVEDATA=1', '/l*v', "`"$Out\uninstall.log`"" -Wait -PassThru).ExitCode
+  if ($c -notin 0, 3010) { throw "msiexec exit $c" }
+  gpupdate /target:computer /force | Out-Null; Start-Sleep 5
+  $left = @(); foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') { if (Test-Path $k) { $v = @(Get-ChildItem $k -ErrorAction SilentlyContinue).Count + @((Get-Item $k).Property).Count; if ($v) { $left += "$k ($v entries)" } } }
+  $rp = "$env:SystemRoot\System32\GroupPolicy\Machine\Registry.pol"
+  if (Test-Path $rp) { $t = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($rp)); if ($t -match 'Google\\Chrome|Microsoft\\Edge') { $left += 'Registry.pol still has Chrome/Edge records' } }
+  if ($left) { throw ($left -join '; ') }; 'nothing left'
+}
 # ------------------------------------------------------------------ report
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 300 | Write-Host
 $results | ConvertTo-Json -Depth 4 | Set-Content "$Out\qa-results.json"
