@@ -113,3 +113,31 @@ func TestCameraBlockOverWindowsDefault(t *testing.T) {
 		t.Fatalf("foreign value overwritten: %v", v)
 	}
 }
+
+// Reported 2026-12-11: pen drive approved as Read-only while USB storage (and
+// SD cards) are blocked gave "Access is denied". Approved drives must stay
+// readable: install allowed by instance ID, class write-protected, never Deny_Read.
+func TestApprovedReadOnlyPenDriveIsReadable(t *testing.T) {
+	id := `USBSTOR\DISK&VEN_SANDISK&PROD_ULTRA&REV_1.00\03022024082220042158&0`
+	for _, ro := range []bool{true, false} {
+		u := &policy.CategoryState{Action: policy.Block}
+		if ro {
+			u.ReadOnly = []policy.Target{{InstanceID: id}}
+		} else {
+			u.Allowed = []policy.Target{{InstanceID: id}}
+		}
+		st := map[string]*policy.CategoryState{"usb_storage": u, "sd_card": {Action: policy.Block}}
+		d, _ := DeviceInstall{}.Desired(st)
+		if d[diRoot+`\AllowInstanceIDs`]["1"] != winreg.SZ(id) || d[diRoot+`\DenyDeviceIDs`]["1"] != winreg.SZ(`USBSTOR\Disk`) {
+			t.Fatalf("ro=%v device install: %v", ro, d)
+		}
+		r, _ := RemovableStorage{}.Desired(st)
+		k := r[rsaRoot+`\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}`]
+		if _, ok := k["Deny_Read"]; ok {
+			t.Fatalf("ro=%v approved drive unreadable: %v", ro, k)
+		}
+		if _, w := k["Deny_Write"]; w != ro {
+			t.Fatalf("ro=%v Deny_Write present=%v", ro, w)
+		}
+	}
+}
