@@ -164,8 +164,8 @@ func watchAppControl(ctx context.Context, h agent.WatchHooks) {
 				continue // another organisation's App Control policy
 			}
 			file := friendlyPath(e.get("File Name"), paths)
-			if time.Since(seen[file]) < time.Minute {
-				continue // one record per program per minute
+			if time.Since(seen[file]) < 10*time.Second {
+				continue // one record per program per 10 s (Windows logs several lines per start)
 			}
 			seen[file] = time.Now()
 			typ, outcome := "app.launch_blocked", "blocked"
@@ -305,7 +305,9 @@ func watchPolicyKeys(ctx context.Context, h agent.WatchHooks) {
 			time.Sleep(time.Minute)
 			continue
 		}
-		time.Sleep(5 * time.Second) // let the other program finish writing
+		// Check almost at once: Group Policy may put a Chrome/Edge value back by itself within
+		// about 2 s, and the change must still be recorded (QA 2026-12-11).
+		time.Sleep(300 * time.Millisecond)
 		h.Reconcile()
 	}
 }
