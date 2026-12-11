@@ -932,8 +932,7 @@ function bind(page) {
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
     const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); toast('Saved'); route(); });
-  on('uninst', async () => { if (!confirm('Allow ENFORIX to be uninstalled from this PC for the next 15 minutes?')) return; await api('uninstall.authorize');
-    toast('Uninstall allowed for 15 minutes: open Windows Settings > Apps > ENFORIX > Uninstall'); });
+  on('uninst', async () => { alert('To remove ENFORIX, open Windows Settings > Apps (or Control Panel > Programs) > ENFORIX > Uninstall.\n\nWindows will ask for this ENFORIX administrator password, or the recovery key, and then removes ENFORIX.'); });
   on('logodel', async () => { await api('org.set_logo', { logo: '' }); toast('Logo removed'); route(); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('signin2', async () => signIn());
