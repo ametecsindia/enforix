@@ -33,7 +33,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
   exception remove -id ID -reason R
   events   [-kind security|admin] [-days N]
   verify                                   re-verify enforcement and log integrity
-  report   [-out DIR]                      endpoint assessment: PDF, CSV and signed .enfxevidence
+  report   [-out DIR] [-type T|all]          endpoint assessment: PDF, CSV and signed .enfxevidence
   org      -name N [-branch B] [-asset A]
   asset    [-assigned_user U] [-employee_id E] [-designation D] [-department D] [-location L]
            [-email E] [-phone P] [-manager M] [-manager_email E] [-remarks R]   PC assignment details
@@ -129,17 +129,28 @@ func main() {
 	case "report":
 		fs := flag.NewFlagSet("report", flag.ExitOnError)
 		out := fs.String("out", ".", "output directory")
-		kind := fs.String("type", "endpoint-assessment", "report type: "+kindList())
+		kind := fs.String("type", "endpoint-assessment", "report type: all, "+kindList())
 		fs.Parse(args)
-		var r agent.ReportFiles
-		if err := json.Unmarshal(do("report.generate", map[string]string{"kind": *kind}), &r); err != nil || r.ReportID == "" {
-			fail("unexpected report response from the ENFORIX service")
+		var rs []agent.ReportFiles
+		if *kind == "all" {
+			json.Unmarshal(do("report.generate_all", nil), &rs)
+		} else {
+			var r agent.ReportFiles
+			json.Unmarshal(do("report.generate", map[string]string{"kind": *kind}), &r)
+			rs = append(rs, r)
 		}
-		base := r.ReportID + "-" + *kind
-		write(filepath.Join(*out, base+".pdf"), r.PDF)
-		write(filepath.Join(*out, base+".csv"), r.CSV)
-		write(filepath.Join(*out, base+".enfxevidence"), r.Evidence)
-		fmt.Println("evidence SHA-256:", r.SHA256)
+		for _, r := range rs {
+			if r.ReportID == "" {
+				fail("unexpected report response from the ENFORIX service")
+			}
+			base := r.ReportID + "-" + r.Kind
+			write(filepath.Join(*out, base+".pdf"), r.PDF)
+			write(filepath.Join(*out, base+".csv"), r.CSV)
+			if r.Evidence != nil {
+				write(filepath.Join(*out, base+".enfxevidence"), r.Evidence)
+			}
+			fmt.Println("evidence SHA-256:", r.SHA256)
+		}
 	case "org":
 		fs := flag.NewFlagSet("org", flag.ExitOnError)
 		n, b, a := fs.String("name", "", ""), fs.String("branch", "", ""), fs.String("asset", "", "")

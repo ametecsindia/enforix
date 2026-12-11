@@ -351,6 +351,20 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		}
 		return r, err
 	})
+	// "All reports": one assessment, every report type.
+	d.Register("report.generate_all", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		var kinds []string
+		for _, k := range evidence.Kinds {
+			kinds = append(kinds, k.ID)
+		}
+		rs, err := a.GenerateReports(context.Background(), c.User, kinds)
+		if err == nil && !a.LicenceStatus().PlanAllows(licence.FeatConsolidator) {
+			for _, r := range rs {
+				r.Evidence = nil
+			}
+		}
+		return rs, err
+	})
 	d.Register("diagnostics", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.Diagnostics(), nil })
 	d.Register("report.kinds", E, func(ipc.Caller, json.RawMessage) (any, error) { return evidence.Kinds, nil })
 	d.Register("posture.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {

@@ -415,14 +415,44 @@ func (a *Agent) GenerateReport(ctx context.Context, actor, kind string) (*Report
 	if kind == "" {
 		kind = "endpoint-assessment"
 	}
-	if !validKind(kind) {
-		return nil, fmt.Errorf("unknown report type %q", kind)
-	}
-	r, err := a.BuildReport(ctx)
+	rs, err := a.GenerateReports(ctx, actor, []string{kind})
 	if err != nil {
 		return nil, err
 	}
-	a.focus(r, kind)
+	return rs[0], nil
+}
+
+// GenerateReports assesses the PC once and renders each requested report
+// type from that one signed snapshot ("All reports" in the app).
+func (a *Agent) GenerateReports(ctx context.Context, actor string, kinds []string) ([]*ReportFiles, error) {
+	for _, k := range kinds {
+		if !validKind(k) {
+			return nil, fmt.Errorf("unknown report type %q", k)
+		}
+	}
+	base, err := a.BuildReport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	snap, _ := json.Marshal(base)
+	var out []*ReportFiles
+	for i, kind := range kinds {
+		r := &evidence.Report{}
+		json.Unmarshal(snap, r)
+		if i > 0 { // distinct IDs for files saved side by side
+			r.ReportID = fmt.Sprintf("%s-%02d", base.ReportID, i)
+		}
+		a.focus(r, kind)
+		f, err := a.renderReport(r, actor, kind)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func (a *Agent) renderReport(r *evidence.Report, actor, kind string) (*ReportFiles, error) {
 	pkg, err := evidence.SignReport(r, a.key, a.licenceEnv())
 	if err != nil {
 		return nil, err
