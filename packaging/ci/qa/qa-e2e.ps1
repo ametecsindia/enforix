@@ -19,15 +19,16 @@ function Ctl([string[]]$a, [string]$stdin = '') {
   $o = if ($stdin) { $stdin | & $ctl @a 2>"$Out\ctl-err.txt" } else { & $ctl @a 2>"$Out\ctl-err.txt" }
   if ($LASTEXITCODE -ne 0) { throw "enforixctl $($a[0]) exit $LASTEXITCODE`: $((Get-Content "$Out\ctl-err.txt" -Raw) -replace '.*Password: ','')" }; ($o | Out-String)
 }
-function Node([string[]]$a) { $o = & node "$PSScriptRoot\qa-ui.mjs" @a 2>"$Out\node-err.txt"; if ($LASTEXITCODE -ne 0) { throw "qa-ui $($a[0]): $(Get-Content "$Out\node-err.txt" -Raw)" }; ($o | Select-Object -Last 1) | ConvertFrom-Json }
+# Browsers started by node inherit its stderr handle and keep the file open: one file per call.
+function Node([string[]]$a) { $e = "$Out\node-err-$((Get-Date).Ticks).txt"; $o = & node "$PSScriptRoot\qa-ui.mjs" @a 2>$e; if ($LASTEXITCODE -ne 0) { throw "qa-ui $($a[0]): $((Get-Content $e -Raw -ErrorAction SilentlyContinue) -replace '\s+',' ')" }; ($o | Select-Object -Last 1) | ConvertFrom-Json }
 function Policy { (Ctl @('current') | ConvertFrom-Json).policy }
 $script:rid = 0
 function Apply($p) {
   $f = "$Out\policy-$((Get-Date).Ticks).json"; $p | ConvertTo-Json -Depth 30 | Set-Content $f -Encoding UTF8
   $sw = [Diagnostics.Stopwatch]::StartNew(); $r = Ctl @('apply', '-file', $f) $creds | ConvertFrom-Json
-  if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error)" }; $sw.Elapsed.TotalSeconds
+  if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error) $(($r | ConvertTo-Json -Depth 6 -Compress).Substring(0, [math]::Min(600, ($r | ConvertTo-Json -Depth 6 -Compress).Length)))" }; $sw.Elapsed.TotalSeconds
 }
-function Rule($cat, $target, $action, $title = 'QA') { $script:rid++; [pscustomobject]@{ id = "QA-$cat-$script:rid"; category = $cat; title = $title; target = $target; action = $action; priority = 100; audit = $false } }
+function Rule($cat, $target, $action, $title = 'QA') { $script:rid++; [pscustomobject]@{ id = "QA-$($cat.ToUpper())-$script:rid"; category = $cat; title = $title; target = $target; action = $action; priority = 100; audit = $false } }
 function Events($kind) { @(Ctl @('events', '-kind', $kind, '-days', '1') | ConvertFrom-Json) }
 function NewEvents($kind, [datetime]$since) { @(Events $kind | Where-Object { ([datetime]$_.ts).ToUniversalTime() -ge $since.ToUniversalTime().AddSeconds(-1) }) }
 $browsers = @(@('Chrome', 'chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"), @('Edge', 'msedge', "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe")) | Where-Object { Test-Path $_[2] }
@@ -96,8 +97,10 @@ Check 'Audit mode: blocked categories open in the browser (recorded only)' {
 }
 foreach ($b in $browsers) {
   Check "$($b[0]) left open: switching Audit -> Enforce blocks netflix.com in the open browser - seconds from save" {
-    $s = LiveEffect $b[1] 'https://www.netflix.com/' { $p = Policy; $p.mode = 'enforce'; Apply $p } 'BLOCKED'
-    if ($s -gt 30) { throw "took $s s (over 30 s)" }; $p = Policy; $p.mode = 'audit'; Apply $p | Out-Null; "$s s"
+    $key = if (Test-Path "HKLM:\SOFTWARE\Policies\$(if ($b[1] -eq 'chrome') { 'Google\Chrome' } else { 'Microsoft\Edge' })\URLBlocklist") { 'block list present while in Audit' } else { 'no block list while in Audit' }
+    $s = try { LiveEffect $b[1] 'https://www.netflix.com/' { $p = Policy; $p.mode = 'enforce'; Apply $p } 'BLOCKED' } catch { $err = "$_" }
+    $p = Policy; $p.mode = 'audit'; Apply $p | Out-Null; Start-Sleep 3
+    if ($err) { throw "$key; $err" }; if ($s -gt 30) { throw "$key; took $s s (over 30 s)" }; "$key; $s s"
   }
 }
 Check 'Back to Enforce' { $p = Policy; $p.mode = 'enforce'; "saved in $([math]::Round((Apply $p),1)) s" }
@@ -145,7 +148,7 @@ if ($haveAD) {
 # ------------------------------------------------------------------ installer block for a standard user
 Check 'Unauthorised software installation = Block: a standard Windows user cannot run an MSI (exit 1625)' {
   $p = Policy; $p.rules = @($p.rules | ForEach-Object { if ($_.category -eq 'app_installers') { $_.action = 'block' }; $_ }); Apply $p | Out-Null
-  $pwU = 'Qa-Std-User-2026!'; $null = net user qastd $pwU /add 2>&1
+  $pwU = 'Qa-Std-User-2026!'; New-LocalUser qastd -Password (ConvertTo-SecureString $pwU -AsPlainText -Force) -PasswordNeverExpires -ErrorAction SilentlyContinue | Out-Null
   $msiCopy = 'C:\Users\Public\qa-test.msi'; Copy-Item $Msi $msiCopy -Force
   $cred = [pscredential]::new("$env:COMPUTERNAME\qastd", (ConvertTo-SecureString $pwU -AsPlainText -Force))
   $pr = Start-Process msiexec.exe -ArgumentList '/i', $msiCopy, '/qn' -Credential $cred -Wait -PassThru -LoadUserProfile -WorkingDirectory 'C:\Users\Public'
@@ -208,11 +211,13 @@ Check 'Quick check (Help & Support): Enforce PC shows no problem; Audit mode is 
 if ($haveAD) {
   Check 'Security Events page open: a blocked AnyDesk appears without reloading (live)' {
     $p, $port = StartApp; $ready = "$Out\events-ready.txt"; Remove-Item $ready -ErrorAction SilentlyContinue
-    $j = Start-Job { param($s, $port, $ready) & node $s events $port $ready 'AnyDesk' 45 } -ArgumentList "$PSScriptRoot\qa-ui.mjs", $port, $ready
+    $jo = "$Out\events-out.txt"; $je = "$Out\events-err.txt"
+    $j = Start-Process node -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'events', $port, "`"$ready`"", 'AnyDesk', 45 -PassThru -WindowStyle Hidden -RedirectStandardOutput $jo -RedirectStandardError $je
     $t = (Get-Date).AddSeconds(40); while (-not (Test-Path $ready) -and (Get-Date) -lt $t) { Start-Sleep 1 }
     try { Start-Process $ad -ErrorAction Stop | Out-Null } catch { }; WaitGone 10 | Out-Null
-    $r = ($j | Wait-Job -Timeout 90 | Receive-Job | Select-Object -Last 1) | ConvertFrom-Json; StopApp $p
-    if (-not $r) { throw 'no result from the page' }
+    $j.WaitForExit(120000) | Out-Null; StopApp $p
+    $r = (Get-Content $jo -ErrorAction SilentlyContinue | Select-Object -Last 1) | ConvertFrom-Json
+    if (-not $r) { throw "no result from the page: $((Get-Content $je -Raw -ErrorAction SilentlyContinue) -replace '\s+',' ')" }
     if ($null -eq $r.seenAfterMs) { throw "not shown within 45 s without reloading (after reload: $($r.afterReload))" }
     if ($r.seenAfterMs -gt 5000) { throw "shown after $([math]::Round($r.seenAfterMs/1000,1)) s (over 5 s)" }; "shown after $([math]::Round($r.seenAfterMs/1000,1)) s"
   }
