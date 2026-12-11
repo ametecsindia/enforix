@@ -647,15 +647,29 @@ async function eventsFiltered(kind) {
   const words = (q.q || '').toLowerCase().split(/\s+/).filter(Boolean);
   return evs.filter((e) => { const t = new Date(e.ts); return (!from || t >= from) && (!to || t <= to) && words.every((w) => evText(e).includes(w)); });
 }
+// Live (tester 2026-12-11: "Security events tab is not refreshing"): while the page is open, new entries
+// appear within ~3 s, highlighted; nothing is re-drawn while the administrator is typing in the search.
+S.evSeen = {}; S.evTop = {};
+setInterval(async () => {
+  const kind = { events: 'security', auditlog: 'admin' }[location.hash.slice(1)];
+  if (!kind || document.hidden || (document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) || document.querySelector('.modal')) return;
+  try {
+    const top = ((await api('events.list', { kind, days: 1, limit: 1 })) || [])[0];
+    if (!top || top.seq === S.evTop[kind]) return;
+    const m = $('main'), y = m.scrollTop; S.evSeen[kind] = S.evTop[kind] || 0;
+    m.innerHTML = await PAGES[location.hash.slice(1)](); bind(location.hash.slice(1)); m.scrollTop = y;
+  } catch { /* service busy: try again next tick */ }
+}, 3000);
 async function eventsPage(kind, title, sub) {
   const q = S.evq[kind], evs = await eventsFiltered(kind);
+  if (evs.length && !(q.q || q.from || q.to)) S.evTop[kind] = Math.max(...evs.map((e) => e.seq || 0));
   const filtered = q.q || q.from || q.to;
   return head(title, sub, (kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + (isAuditor() ? '<button id="evcsv">Export CSV</button>' : '') + exportBtn(kind === 'admin' ? 'administrator-audit' : 'security-violations')) + `<div class="wrap">
   <div class="card"><h3>Search the log</h3><div class="row"><input id="evq" data-kind="${kind}" value="${esc(q.q || '')}" placeholder="Contains… e.g. USB, policy, blocked, a user name" style="flex:1;min-width:240px">
     <label style="margin:0">From <input type="datetime-local" id="evfrom" value="${esc(q.from || '')}"></label><label style="margin:0">To <input type="datetime-local" id="evto" value="${esc(q.to || '')}"></label>
     <button class="p" id="evgo">Search</button>${filtered ? '<button id="evclear">Clear</button>' : ''}<span class="muted">${evs.length} ${evs.length === 1 ? 'entry' : 'entries'}${filtered ? '' : ' in the last 90 days'}</span></div></div>
-  <div class="card" style="margin-top:16px">${evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(e.title || EVENT_TEXT[e.type] || e.type)}</b><div>${esc(e.summary || '')}</div>${(e.refs || []).length ? `<details><summary class="muted"><small>Reference details</small></summary><table class="refs">${e.refs.map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>` : ''}</td><td>${esc(e.by || e.actor || '')}</td></tr>`).join('')}</table>` : `<div class="empty">${filtered ? 'No entries match the search.' : 'No events in the last 90 days.'}</div>`}</div>
-  <p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
+  <div class="card" style="margin-top:16px">${evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr${e.seq > (S.evSeen[kind] || Infinity) ? ' class="newrow"' : ''}><td>${IST(e.ts)}</td><td><b>${esc(e.title || EVENT_TEXT[e.type] || e.type)}</b><div>${esc(e.summary || '')}</div>${(e.refs || []).length ? `<details><summary class="muted"><small>Reference details</small></summary><table class="refs">${e.refs.map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>` : ''}</td><td>${esc(e.by || e.actor || '')}</td></tr>`).join('')}</table>` : `<div class="empty">${filtered ? 'No entries match the search.' : 'No events in the last 90 days.'}</div>`}</div>
+  ${kind === 'security' ? '<p class="muted">This page updates by itself: new entries appear within a few seconds, highlighted. Blocked website visits are not listed: Chrome and Edge block those sites themselves and do not report each visit to Windows.</p>' : ''}<p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
 }
 PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, conflict, drift and service health events');
 PAGES.auditlog = () => eventsPage('admin', 'Audit Logs', 'Every administrator action with Windows identity');
@@ -859,7 +873,14 @@ function bind(page) {
   document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
   document.querySelectorAll('[data-tmpledit]').forEach((b) => b.onclick = () => editTemplate(b.dataset.tmpledit).catch((e) => toast(e.message, true)));
   document.querySelectorAll('[data-tmpl]').forEach((b) => b.onclick = () => previewAndApply({ template: b.dataset.tmpl, mode: b.dataset.mode, keep_exceptions: true }, `${b.dataset.tmpl} (${b.dataset.mode})`).catch((e) => toast(e.message, true)));
-  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason }), 'exception revoked'); } catch (e) { flash('Not saved: ' + e.message, false); } });
+  // Revoke asks for the reason on the row itself (QA 2026-12-11: no pop-ups).
+  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = () => {
+    const td = b.parentElement; td.innerHTML = `<div class="row" style="gap:6px"><input placeholder="Reason for revoking" style="min-width:180px"><button class="d">Revoke</button><button>Cancel</button></div>`;
+    const [inp] = td.getElementsByTagName('input'); const [go, cancel] = td.getElementsByTagName('button'); inp.focus();
+    cancel.onclick = () => route();
+    go.onclick = async () => { const reason = inp.value.trim(); if (!reason) { inp.placeholder = 'Type a reason first'; inp.focus(); return; }
+      try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason }), 'Exception revoked'); } catch (e) { flash('Not saved: ' + e.message, false); } };
+  });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
   on('reverify', () => route());
   document.querySelectorAll('[data-toblock]').forEach((b) => b.onclick = () => { const id = b.dataset.toblock; const r = S.current.policy.rules.find((x) => x.id === id);
@@ -986,7 +1007,7 @@ function bind(page) {
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
     const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); flash('Changes saved.', true); });
-  on('uninst', async () => { alert('To remove ENFORIX, open Windows Settings > Apps (or Control Panel > Programs) > ENFORIX > Uninstall.\n\nWindows will ask for this ENFORIX administrator password, or the recovery key, and then removes ENFORIX.'); });
+  on('uninst', async (el) => { if (document.getElementById('uninstHelp')) return; el.insertAdjacentHTML('afterend', '<div class="note" id="uninstHelp" style="margin-top:8px">To remove ENFORIX, open Windows <b>Settings &gt; Apps</b> (or Control Panel &gt; Programs) &gt; ENFORIX &gt; <b>Uninstall</b>. Windows asks for this ENFORIX administrator user name and password (or <b>recovery</b> and the recovery key), then removes ENFORIX.</div>'); });
   on('logodel', async () => { await api('org.set_logo', { logo: '' }); flash('Changes saved: logo removed.', true); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('signin2', async () => signIn());

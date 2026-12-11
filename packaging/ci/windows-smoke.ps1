@@ -143,15 +143,14 @@ Check 'Value changed by someone else is reported (REVIEW conflict, not overwritt
   if (-not $rv) { throw "not reported: $(($v.controls | Group-Object status | ForEach-Object { $_.Name + '=' + $_.Count }) -join ' ')" }
   "$($rv[0].status): $($rv[0].detail)"
 }
-Check 'Deleted value is reported (FAIL) and restored after a service restart' {
-  Remove-ItemProperty -Path $rsa -Name 'Deny_Write'
-  $v = Ctl @('verify') | ConvertFrom-Json; $f = @(Fails $v.controls)
-  Restart-Service ENFORIXService -Force
-  $deadline = (Get-Date).AddSeconds(90); while ((RegVal $rsa 'Deny_Write') -ne 1 -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
-  $healed = (RegVal $rsa 'Deny_Write') -eq 1
-  if (-not $f) { throw "deletion not reported by verify (restored after restart: $healed)" }
-  if (-not $healed) { throw "reported ($($f[0].detail)) but not restored after restart" }
-  "FAIL reported: $($f[0].detail); restored at service start"
+Check 'Deleted value is put back within seconds and recorded in Security Events' {
+  $sw = [Diagnostics.Stopwatch]::StartNew(); Remove-ItemProperty -Path $rsa -Name 'Deny_Write'
+  while ((RegVal $rsa 'Deny_Write') -ne 1 -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 500 }
+  if ((RegVal $rsa 'Deny_Write') -ne 1) { throw 'not put back within 60 s' }
+  $t = $sw.Elapsed.TotalSeconds
+  $ev = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'policy.reconciled' } | Select-Object -First 1
+  if (-not $ev) { throw "put back after $([int]$t) s but no Security Events entry" }
+  "put back after $([math]::Round($t,1)) s; Security Events: $($ev.title): $($ev.summary)"
 }
 $soft['App Control (WDAC) audit policy deployed'] = $true
 Check 'App Control (WDAC) audit policy deployed' {
@@ -232,10 +231,16 @@ Check 'Blocked program: running copy is stopped within seconds and cannot start 
   if ($again -and -not $again.HasExited) { Stop-Process $again -Force; throw 'program started again after being blocked' }
   $ev = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'app.blocked' } | Select-Object -First 1
   if (-not $ev) { throw 'no "Blocked program stopped" event' }
+  if ($blockedMsg) {
+    $lb = $null; $w = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $lb -and $w.Elapsed.TotalSeconds -lt 15) { Start-Sleep 1; $lb = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'app.launch_blocked' -and $_.summary -match 'waitfor' } | Select-Object -First 1 }
+    if (-not $lb) { throw 'App Control stopped the program but Security Events has no "Program blocked from starting" entry' }
+    $launchEv = "; Security Events: $($lb.title) ($([math]::Round($w.Elapsed.TotalSeconds,1)) s)"
+  }
   $r = Ctl @('apply', '-file', $orig) $creds | ConvertFrom-Json; if ($r.status -notin 'applied', 'verified') { throw "restore: $($r.status) $($r.error)" }
   Start-Sleep 3; $ok = Start-Process "$d\waitfor.exe" -ArgumentList '/t', '30', 'enfxcisignal3' -PassThru -WindowStyle Hidden; Start-Sleep 3
   if ($ok.HasExited) { throw 'program still blocked after the rule was removed' }; Stop-Process $ok -Force
-  "saved in $([math]::Round($saved,1)) s; running copy stopped $([math]::Round($stopped,1)) s after saving; new start refused ($(if ($blockedMsg) { 'App Control' } else { 'stopped at once' })); runs again after the rule is removed"
+  "saved in $([math]::Round($saved,1)) s; running copy stopped $([math]::Round($stopped,1)) s after saving; new start refused ($(if ($blockedMsg) { 'App Control' } else { 'stopped at once' }))$launchEv; runs again after the rule is removed"
 }
 
 Check 'Windows without the ConfigCI module: program blocking still applies (no roll back), running copy stopped' {

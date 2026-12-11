@@ -57,6 +57,17 @@ type Config struct {
 	RunInstaller  func(msiPath string) error // starts msiexec detached (Windows)
 	LANListen     string                     // office network reports listener; default ":47820"
 	Firewall      func(open bool) error      // adds/removes the Windows Firewall rule for LANPort (Windows)
+	// Watchers are further sources of security events (Windows: App Control log, removable drives,
+	// policy registry changes). Each runs until ctx ends.
+	Watchers []func(ctx context.Context, h WatchHooks)
+}
+
+// WatchHooks is what a watcher may do: record an event, read the current setting of a category,
+// and ask for the applied settings to be checked (and put back) now.
+type WatchHooks struct {
+	Emit      func(store.Event)
+	State     func(cat string) (st *policy.CategoryState, enforced bool)
+	Reconcile func()
 }
 
 type Agent struct {
@@ -569,6 +580,17 @@ func (a *Agent) Run(ctx context.Context) {
 			a.Store.Append(store.Event{Kind: "security", Type: "app.blocked", Actor: "service", Outcome: "blocked", Detail: map[string]any{"program": p.Exe, "path": path, "rule": rule}})
 		}
 	})
+	kick := make(chan struct{}, 1)
+	hooks := WatchHooks{Emit: func(e store.Event) { a.Store.Append(e) }, State: a.categoryState,
+		Reconcile: func() {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}}
+	for _, w := range a.cfg.Watchers {
+		go w(ctx, hooks)
+	}
 	nextReconcile := time.Now()
 	nextCheckpoint := time.Now().Add(time.Hour)
 	nextPrune := time.Now().Add(10 * time.Minute)
@@ -618,8 +640,20 @@ func (a *Agent) Run(ctx context.Context) {
 			a.Store.Append(store.Event{Kind: "security", Type: "service.stopping", Actor: "service", Outcome: "ok"})
 			return
 		case <-time.After(time.Until(wake)):
+		case <-kick:
+			nextReconcile = time.Now()
 		}
 	}
+}
+
+// categoryState: the applied policy's setting for cat, and whether it is enforced (Enforce mode,
+// not in emergency recovery).
+func (a *Agent) categoryState(cat string) (*policy.CategoryState, bool) {
+	p, _, err := a.Engine.Current()
+	if err != nil || p == nil {
+		return nil, false
+	}
+	return p.Compile(a.now())[cat], p.Mode == policy.ModeEnforce && !a.Engine.InRecovery()
 }
 
 func minTime(ts ...time.Time) time.Time {

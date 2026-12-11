@@ -29,7 +29,7 @@ type EventView struct {
 }
 
 var eventTitles = map[string]string{
-	"app.blocked": "Blocked program stopped",
+	"app.blocked":   "Blocked program stopped",
 	"admin.created": "ENFORIX administrator created", "admin.email_changed": "Administrator recovery e-mail changed", "admin.login": "Administrator signed in",
 	"admin.password_changed": "Administrator password changed", "admin.password_reset": "Administrator password reset", "admin.recovery_key_created": "New recovery key created",
 	"admin.reset_code_requested": "Password reset code requested", "asset.updated": "PC details updated", "certificate.documents_copy": "Installation certificate copied to Documents",
@@ -44,7 +44,9 @@ var eventTitles = map[string]string{
 	"setup.terms_accepted": "Licence terms accepted", "uninstall.authorised": "Uninstall allowed by the administrator", "uninstall.refused": "Uninstall refused",
 	"uninstall.started": "ENFORIX is being uninstalled", "update.install_started": "ENFORIX update started", "report.generated": "Report generated",
 	"service.started": "ENFORIX protection started", "service.stopping": "ENFORIX protection stopping", "clock.rollback_detected": "PC clock was set back",
-	"log.integrity_failure": "Log records were changed or deleted", "usb.blocked": "USB device blocked",
+	"log.integrity_failure": "Log records were changed or deleted", "usb.blocked": "USB storage blocked", "usb.readonly": "USB storage connected read-only",
+	"usb.allowed": "USB storage connected (allowed)", "usb.audit": "USB storage connected (would be blocked)", "usb.connected": "USB storage connected",
+	"app.launch_blocked": "Program blocked from starting", "app.audit": "Program would have been blocked (audit)",
 	"lan.settings_changed": "Office network sharing settings changed", "lan.report_shared": "This PC's report sent to the collecting PC", "lan.request_refused": "Report request refused",
 	"lan.collected": "Combined office report built", "lan.listen_failed": "Office network sharing could not start", "lan.firewall_failed": "Windows Firewall rule could not be changed",
 }
@@ -220,6 +222,19 @@ func Describe(e store.Event) EventView {
 		v.Summary = "The PC's clock was set back by " + get("behind") + ". Exceptions and the licence still use the correct time."
 	case "app.blocked":
 		v.Summary = get("program") + " was running and was stopped, because the program rule \"" + get("rule") + "\" blocks it."
+	case "usb.blocked", "usb.readonly", "usb.allowed", "usb.audit", "usb.connected":
+		dev := strings.TrimSpace(get("label") + " (" + get("drive") + ")")
+		v.Summary = map[string]string{
+			"usb.blocked":   "A USB storage device " + dev + " was connected. Opening it is blocked by the ENFORIX policy.",
+			"usb.readonly":  "A USB storage device " + dev + " was connected. Files can be read but not copied to it.",
+			"usb.allowed":   "A USB storage device " + dev + " was connected and can be used (approved device or exception).",
+			"usb.audit":     "A USB storage device " + dev + " was connected. The policy only records this (Audit), so it was not blocked.",
+			"usb.connected": "A USB storage device " + dev + " was connected. USB storage is allowed on this PC.",
+		}[e.Type]
+	case "app.launch_blocked":
+		v.Summary = get("program") + " tried to start and Windows App Control stopped it (ENFORIX program rule)."
+	case "app.audit":
+		v.Summary = get("program") + " started. An ENFORIX program rule in Audit would have blocked it."
 	case "service.started":
 		v.Summary = "ENFORIX started protecting this PC (version " + get("version") + ")."
 	}

@@ -66,3 +66,4 @@ h1 .info{width:20px;height:20px;font-size:13px}
 .savebar{margin:0 28px 12px;padding:10px 14px;border-radius:8px;font-weight:600}
 .savebar.ok{background:#e7f7ee;color:#11703f;border:1px solid #9fdcb8}
 .savebar.e{background:#fdecec;color:#a11b1b;border:1px solid #f1b1b1}
+tr.newrow td{background:#fff7d6;transition:background 2s}
