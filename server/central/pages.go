@@ -182,14 +182,14 @@ func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess,
 	body := flash + c.sumBar(r.Context(), status, `SELECT status, count(*) FROM customers GROUP BY 1`,
 		sumItem{"ok", "active", "Active customers", "/customers?status=active"}, sumItem{"bad", "suspended", "Suspended", "/customers?status=suspended"}, sumItem{"info", "closed", "Closed", "/customers?status=closed"}) +
 		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Search name, GSTIN or ID" style="flex:1"><select name="status">` + opts + `</select><button>Search</button></form></div>
-<div class="card"><table><tr><th>Customer</th><th>GSTIN</th><th>Status</th><th>Paid PCs</th><th>Active PCs</th><th>Since</th></tr>`
+<div class="card"><table><tr><th>Customer</th><th>GSTIN</th><th>Status</th><th>PCs in use of paid</th><th>Customer since</th><th></th></tr>`
 	if err == nil {
 		for rows.Next() {
 			var id, name, gstin, st string
 			var created time.Time
 			var active, seats int
 			rows.Scan(&id, &name, &gstin, &st, &created, &active, &seats)
-			body += `<tr><td><a href="/customers/` + e(id) + `">` + e(name) + `</a><br><small class="mono muted">` + e(id) + `</small></td><td class="mono">` + e(gstin) + `</td><td>` + badge(st) + `</td><td>` + e(seats) + `</td><td>` + e(active) + `</td><td>` + when(&created) + `</td></tr>`
+			body += `<tr><td><a href="/customers/` + e(id) + `"><b>` + e(name) + `</b></a></td><td class="mono">` + gstOr(gstin) + `</td><td>` + badge(st) + `</td><td>` + meter(active, seats) + `</td><td>` + day(created) + `</td><td class="ra"><a class="btn" href="/customers/` + e(id) + `">Open</a></td></tr>`
 		}
 		rows.Close()
 	}
@@ -239,51 +239,76 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 		return e(*p)
 	}
 	admin := rank[s.Role] >= rank[Admin]
-	body := flash + `<div class="card"><h2>` + e(name) + `</h2><div class="g"><div><label>Customer ID</label><span class="mono">` + e(id) + `</span></div><div><label>GSTIN</label><span class="mono">` + d(gstin) + `</span></div><div><label>State code</label>` + d(state) + `</div><div><label>Billing e-mail</label>` + d(email) + `</div><div><label>Status</label>` + badge(status) + `</div></div></div>`
+	stateName := d(state)
+	if state != nil {
+		for _, x := range licensing.States {
+			if x.Code == *state {
+				stateName = e(x.Name) + ` <small class="muted">(` + e(x.Code) + `)</small>`
+			}
+		}
+	}
+	gst := `<span class="muted">not given</span>`
+	if gstin != nil && *gstin != "" {
+		gst = `<span class="mono">` + e(*gstin) + `</span>`
+	}
+	var paidPCs, usedPCs, openT int
+	c.DB.QueryRow(ctx, `SELECT coalesce(sum(seats) FILTER (WHERE state='paid' AND NOT trial AND term_end>now()),0) FROM subscriptions WHERE customer_id=$1`, id).Scan(&paidPCs)
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=$1 AND a.state='active'`, id).Scan(&usedPCs)
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM tickets WHERE customer_id=$1 AND status='open'`, id).Scan(&openT)
+	body := flash + `<div class="card hero"><div class="hero-h"><div><h2>` + e(name) + ` ` + badge(status) + `</h2><div class="facts">
+<div><label>Customer ID</label>` + idCopy(id) + `</div><div><label>GSTIN</label>` + gst + `</div><div><label>State</label>` + stateName + `</div><div><label>Billing e-mail</label>` + d(email) + `</div></div></div>
+<div class="hero-k"><div><b>` + e(paidPCs) + `</b><span>paid PC licences</span></div><div><b>` + e(usedPCs) + `</b><span>PCs in use</span></div><div><b>` + e(openT) + `</b><span>open tickets</span></div></div></div></div>`
 
-	body += `<div class="card"><h2>Subscriptions</h2><table><tr><th>Subscription</th><th>Type</th><th>Plan</th><th>State</th><th>PCs used / bought</th><th>Term (IST)</th><th></th></tr>`
-	rows, _ := c.DB.Query(ctx, `SELECT s.id, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, s.plan, (SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') FROM subscriptions s WHERE s.customer_id=$1 ORDER BY s.created_at DESC`, id)
+	now := c.now()
+	body += `<div class="card"><h2>Licences` + info("Each row is one purchase or grant. Use Manage to renew, extend, change the number of PCs, get a new activation code or change its status.") + `</h2><table><tr><th>Licence</th><th>Status</th><th>PCs in use</th><th>Valid (IST)</th><th></th></tr>`
+	rows, _ := c.DB.Query(ctx, `SELECT s.id, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, s.grace_days, (SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active') FROM subscriptions s WHERE s.customer_id=$1 ORDER BY s.created_at DESC`, id)
 	for rows != nil && rows.Next() {
-		var sid, st, plan string
-		var seats, used int
+		var sid, st string
+		var seats, used, grace int
 		var trial, comp bool
 		var ts, te time.Time
-		rows.Scan(&sid, &seats, &st, &trial, &comp, &ts, &te, &plan, &used)
-		typ := "Annual"
+		rows.Scan(&sid, &seats, &st, &trial, &comp, &ts, &te, &grace, &used)
+		typ := "Standard · annual"
 		if trial {
 			typ = "Free trial"
 		} else if comp {
-			typ = "Complimentary"
+			typ = "Standard · complimentary"
 		}
-		act := ""
+		m := ""
 		if admin {
+			h := csrf(s) + back(id)
 			if st == "paid" && !trial {
-				act += `<form class="i" method="post" action="/subscriptions/` + e(sid) + `/renew">` + csrf(s) + `<input type="hidden" name="back" value="` + e(id) + `"><input name="reference" placeholder="Order / payment ref" required style="width:150px"> <button>Renew 1 year</button></form> `
-			}
-			if next := subNext[st]; len(next) > 0 {
-				o := ""
-				for _, n := range next {
-					o += `<option>` + n + `</option>`
-				}
-				act += `<form class="i" method="post" action="/subscriptions/` + e(sid) + `/state">` + csrf(s) + back(id) + `<select name="state">` + o + `</select> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Set</button></form>`
+				m += actBox("Renew for 1 year", `<form method="post" action="/subscriptions/`+e(sid)+`/renew">`+h+`<input name="reference" placeholder="Order or payment reference" required><button class="p">Renew 1 year</button></form>`)
+				m += actBox("Extend the end date", `<form method="post" action="/subscriptions/`+e(sid)+`/extend">`+h+`<div class="two"><input name="days" type="number" min="1" max="366" placeholder="Days" required><input name="reason" placeholder="Reason" required></div><button>Extend end date</button></form>`)
 			}
 			if st == "paid" {
-				act += `<details><summary>More</summary>`
-				if !trial {
-					act += `<form method="post" action="/subscriptions/` + e(sid) + `/extend">` + csrf(s) + back(id) + `<input name="days" type="number" min="1" max="366" placeholder="Days" required style="width:70px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Extend end date</button></form>`
+				m += actBox("Change the number of PCs", `<form method="post" action="/subscriptions/`+e(sid)+`/seats">`+h+`<div class="two"><input name="seats" type="number" min="1" value="`+e(seats)+`" required aria-label="Number of PCs"><input name="reason" placeholder="Reason" required></div><button>Save number of PCs</button></form>`)
+				m += actBox("Activation code", `<form method="post" action="/subscriptions/`+e(sid)+`/code">`+h+`<input type="hidden" name="sub" value="`+e(sid)+`"><label class="ck"><input type="checkbox" name="revoke_old" value="1"> Stop earlier codes from working</label><button>Create new activation code</button></form>`)
+			}
+			for _, n := range subNext[st] {
+				lbl, danger := map[string]string{"paid": "Mark as paid", "payment_pending": "Mark as awaiting payment", "cancelled": "Cancel this licence", "revoked": "Revoke this licence"}[n], n == "cancelled" || n == "revoked"
+				f := `<form method="post" action="/subscriptions/` + e(sid) + `/state"`
+				cls := ""
+				if danger {
+					f += ` data-confirm="` + e(lbl) + `? PCs on it stop being protected. This cannot be undone."`
+					cls = ` class="d"`
 				}
-				act += `<form method="post" action="/subscriptions/` + e(sid) + `/seats">` + csrf(s) + back(id) + `<input name="seats" type="number" min="1" value="` + e(seats) + `" required style="width:80px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Change PCs</button></form>`
-				act += `<form method="post" action="/subscriptions/` + e(sid) + `/code">` + csrf(s) + back(id) + `<input type="hidden" name="sub" value="` + e(sid) + `"><label style="display:inline"><input type="checkbox" name="revoke_old" value="1"> disable earlier codes</label> <button>New activation code</button></form></details>`
+				f += `>` + h + `<input type="hidden" name="state" value="` + n + `"><input name="reason" placeholder="Reason (kept in the audit log)" required><button` + cls + `>` + e(lbl) + `</button></form>`
+				if danger {
+					m += `<div class="act danger"><h4>Danger zone</h4>` + f + `</div>`
+				} else {
+					m += actBox(lbl, f)
+				}
 			}
 		}
-		body += `<tr><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + planLabel(plan, trial) + `</td><td>` + badge(st) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&ts) + `<br>to ` + when(&te) + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td><b>` + typ + `</b><br>` + idCopy(sid) + `</td><td>` + badge(derived(st, trial, te, grace, now)) + `</td><td>` + meter(used, seats) + `</td><td>` + term(ts, te, now) + `</td><td class="ra">` + menu("Manage", m) + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
 	}
 	body += `</table></div>`
 
-	body += `<div class="card"><h2>PCs (activations)</h2><p class="muted">Only machine details are held here: PC name, versions, device key and a hash of the hardware ID. Employee and asset details stay on the PC.</p><table><tr><th>PC</th><th>ENFORIX / Windows</th><th>State</th><th>Activated</th><th>Last check-in</th><th>Trial ends</th><th></th></tr>`
+	body += `<div class="card"><h2>PCs` + info("Only machine details are held here: PC name, versions, device key and a hash of the hardware ID. Employee and asset details stay on the PC.") + `</h2><table><tr><th>PC</th><th>ENFORIX / Windows</th><th>Status</th><th>Activated</th><th>Last check-in</th><th>Trial ends</th><th></th></tr>`
 	rows, _ = c.DB.Query(ctx, `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, a.activated_at, a.last_refresh_at, a.valid_until FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=$1 ORDER BY a.activated_at DESC LIMIT 500`, id)
 	for rows != nil && rows.Next() {
 		var aid, dn, av, ov, st string
@@ -291,18 +316,19 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 		var at time.Time
 		var lr, vu *time.Time
 		rows.Scan(&aid, &dn, &av, &ov, &st, &off, &at, &lr, &vu)
-		act := ""
+		m := ""
 		if admin && st == "active" {
-			act = `<form class="i" method="post" action="/activations/` + e(aid) + `/revoke">` + csrf(s) + back(id) + `<input name="reason" placeholder="Reason" required style="width:140px"> <label style="display:inline"><input type="checkbox" name="transfer" value="1"> replacement PC</label> <button class="d">Revoke</button></form>`
+			h := csrf(s) + back(id)
 			if vu != nil {
-				act += `<form method="post" action="/activations/` + e(aid) + `/extend">` + csrf(s) + back(id) + `<input name="days" type="number" min="1" max="90" placeholder="Days" required style="width:70px"> <input name="reason" placeholder="Reason" required style="width:120px"> <button>Extend trial</button></form>`
+				m += actBox("Extend the free trial", `<form method="post" action="/activations/`+e(aid)+`/extend">`+h+`<div class="two"><input name="days" type="number" min="1" max="90" placeholder="Days" required><input name="reason" placeholder="Reason" required></div><button>Extend trial</button></form>`)
 			}
+			m += `<div class="act danger"><h4>Danger zone</h4><form method="post" action="/activations/` + e(aid) + `/revoke" data-confirm="Revoke the licence of ` + e(dn) + `? ENFORIX on that PC stops being licensed.">` + h + `<input name="reason" placeholder="Reason (kept in the audit log)" required><label class="ck"><input type="checkbox" name="transfer" value="1"> Moving to a replacement PC (frees the licence)</label><button class="d">Revoke this PC</button></form></div>`
 		}
 		mode := ""
 		if off {
 			mode = ` <span class="tag info">offline</span>`
 		}
-		body += `<tr><td>` + e(dn) + mode + `<br><small class="mono muted">` + e(aid) + `</small></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td>` + badge(st) + `</td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(vu) + `</td><td>` + act + `</td></tr>`
+		body += `<tr><td><b>` + e(dn) + `</b>` + mode + `<br>` + idCopy(aid) + `</td><td>` + e(av) + `<br><small class="muted">` + e(ov) + `</small></td><td>` + badge(st) + `</td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(vu) + `</td><td class="ra">` + menu("Manage", m) + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
@@ -594,4 +620,11 @@ func (c *Central) setAllMFA(w http.ResponseWriter, r *http.Request, s *sess) {
 		msg = "MFA turned on for every account. Each person, you included, sets up an authenticator app at their next sign-in."
 	}
 	c.staffWith(w, r, s, `<div class="note">`+msg+`</div>`)
+}
+
+func gstOr(g string) string {
+	if g == "" {
+		return `<span class="muted">—</span>`
+	}
+	return e(g)
 }

@@ -86,6 +86,9 @@ var q=document.getElementById('calc-qty');if(q){var f=function(v){return '\u20b9
  document.getElementById('calc-sub').textContent=f(s);document.getElementById('calc-gst').textContent=f(g);document.getElementById('calc-tot').textContent=f(s+g);};q.addEventListener('input',c);c();}
 document.querySelectorAll('main table').forEach(function(t){if(t.querySelector('td'))return;var n=t.querySelectorAll('th').length;if(!n)return;
  var c=t.insertRow(-1).insertCell(0);c.colSpan=n;c.className='empty';c.innerHTML='<b>Nothing here yet</b>Entries appear here as soon as there are any.';});
+document.querySelectorAll('form[data-confirm]').forEach(function(f){f.addEventListener('submit',function(ev){if(!confirm(f.getAttribute('data-confirm')))ev.preventDefault();});});
+document.querySelectorAll('details.menu').forEach(function(d){d.addEventListener('toggle',function(){if(d.open)document.querySelectorAll('details.menu[open]').forEach(function(o){if(o!==d)o.open=false;});});});
+document.addEventListener('click',function(ev){document.querySelectorAll('details.menu[open]').forEach(function(o){if(!o.contains(ev.target))o.open=false;});});
 document.querySelectorAll('button[data-copy]').forEach(function(b){b.addEventListener('click',function(){
  var t=b.getAttribute('data-copy'),l=b.textContent;
  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied';},function(){b.textContent='Select and copy';}).then(function(){setTimeout(function(){b.textContent=l;},1500);});
