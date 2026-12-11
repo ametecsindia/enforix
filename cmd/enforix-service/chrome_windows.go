@@ -3,7 +3,10 @@
 package main
 
 import (
+	"bytes"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -41,11 +44,38 @@ func restartChrome() {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+	markChromeClean(session) // otherwise Chrome sees a crash and opens a New Tab instead of the tabs (QA 2026-12-11)
 	if err := startAsUser(session, `"`+path+`" --restore-last-session`); err != nil {
 		log.Printf("WARNING Chrome was closed to apply the new website rules but could not be started again: %v", err)
 		return
 	}
 	log.Printf("Chrome restarted with its tabs so the new website rules apply now")
+}
+
+// markChromeClean sets "exit_type" to "Normal" in each Chrome profile of the session's user, because
+// Chrome skips --restore-last-session after an unclean exit.
+func markChromeClean(session uint32) {
+	var tok windows.Token
+	if windows.WTSQueryUserToken(session, &tok) != nil {
+		return
+	}
+	home, err := tok.GetUserProfileDirectory()
+	tok.Close()
+	if err != nil {
+		return
+	}
+	prefs, _ := filepath.Glob(filepath.Join(home, `AppData\Local\Google\Chrome\User Data\*\Preferences`))
+	for _, f := range prefs {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		n := bytes.ReplaceAll(b, []byte(`"exit_type":"Crashed"`), []byte(`"exit_type":"Normal"`))
+		n = bytes.ReplaceAll(n, []byte(`"exited_cleanly":false`), []byte(`"exited_cleanly":true`))
+		if !bytes.Equal(b, n) {
+			os.WriteFile(f, n, 0) // existing file: keeps its owner and permissions
+		}
+	}
 }
 
 // chromeProcesses: chrome.exe processes in the user's session, and the browser's path.
