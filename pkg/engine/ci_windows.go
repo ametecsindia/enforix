@@ -114,7 +114,8 @@ func (winCI) Remove(id string) error {
 	defer clearActiveCache()
 	if hasCiTool() {
 		out, err := run(time.Minute, sys32("CiTool.exe"), "--remove-policy", id, "-json")
-		if err != nil && !strings.Contains(strings.ToLower(out), "not found") {
+		// -2147024894 = 0x80070002: no such policy (for example after the service-blocking fallback).
+		if err != nil && !strings.Contains(strings.ToLower(out), "not found") && !strings.Contains(out, "-2147024894") {
 			return fmt.Errorf("Windows did not remove the application blocking policy (%s)", short(out, err))
 		}
 		return nil

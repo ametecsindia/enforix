@@ -305,7 +305,7 @@ func (a AppControl) Deploy(states map[string]*policy.CategoryState) error {
 			}
 		case docs[id] == "" && cur != "":
 			if a.Runner != nil {
-				if err := a.Runner.Remove(id); err != nil {
+				if err := a.Runner.Remove(id); err != nil && !strings.HasPrefix(cur, watchMode) {
 					return fmt.Errorf("application blocking: %w", err)
 				}
 			}
