@@ -69,8 +69,10 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
   $sessBefore = "now $((Get-Date).ToString('HH:mm:ss')): " + (& $sessList)
   $sw = [Diagnostics.Stopwatch]::StartNew(); $script:keepChrome = $true; try { & $change | Out-Null } finally { $script:keepChrome = $false }
   $closed = $null; $back = $null; $shown = $null; $now = $null; $streak = 0
+  $trace = @(); $lastN = -1
   while ($sw.Elapsed.TotalSeconds -lt $limit -and -not $shown) {
     Start-Sleep -Milliseconds 500
+    if (-not $back) { $cp = @(Get-Process chrome -ErrorAction SilentlyContinue); $n = $cp.Count; $nw = @($cp | Where-Object MainWindowHandle -ne 0).Count; if ($n -ne $lastN) { $trace += "$([math]::Round($sw.Elapsed.TotalSeconds,1))s:$n procs/$nw win"; $lastN = $n } }
     if (-not $closed -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue)) { $closed = $sw.Elapsed.TotalSeconds }
     if ($closed -and -not $back -and (Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--restore-last-session*' })) { $back = $sw.Elapsed.TotalSeconds }
     if ($back) {
@@ -88,7 +90,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $bd = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $bd.Width, $bd.Height; [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bd.Location, [System.Drawing.Point]::Empty, $bd.Size)
   $bmp.Save("$Out\chrome-restart-$hostname-$want.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
-  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored: $now (session $sess); Sessions before save [$sessBefore]"
+  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored: $now (session $sess); Sessions before save [$sessBefore]; after restore [$(& $sessList)]; chrome.exe count after save: $($trace -join ' ')"
   & $closeChrome
   if (-not $shown) { throw "Chrome did not come back showing $want within $limit s: $d" }
   "$([math]::Round($shown,1)) s from save to restored tab showing $want ($d)"
@@ -274,11 +276,14 @@ Check 'Audit Logs: exception approval recorded' {
   $e = NewEvents 'admin' $t0 | Where-Object type -eq 'exception.created'; if (-not $e) { throw 'not recorded' }; 'recorded'
 }
 Check 'Drift: a Windows setting removed behind ENFORIX is restored and recorded within 60 s (no restart)' {
-  $k = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; $t0 = Get-Date; Remove-Item "$k\URLBlocklist" -Recurse -Force
+  # wait for the last save's forced Group Policy refresh to finish (it rewrites every value), then make sure the delete sticks
+  Start-Sleep 15; $k = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; $t0 = Get-Date; $tries = 0
+  do { $tries++; Remove-Item "$k\URLBlocklist" -Recurse -Force -ErrorAction SilentlyContinue } while ((Test-Path "$k\URLBlocklist") -and $tries -lt 5)
+  if (Test-Path "$k\URLBlocklist") { throw 'could not delete URLBlocklist (rewritten at once 5 times)' }
   $sw = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path "$k\URLBlocklist") -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep 2 }
   $back = Test-Path "$k\URLBlocklist"; $e = @(NewEvents 'security' $t0) + @(NewEvents 'admin' $t0) | Where-Object type -match 'reconcil|drift'
   if (-not $back) { Restart-Service ENFORIXService -Force; Start-Sleep 15; throw 'Chrome block list not restored within 60 s' }
-  if (-not $e) { throw "restored after $([int]$sw.Elapsed.TotalSeconds) s but not recorded" }; "restored after $([int]$sw.Elapsed.TotalSeconds) s; $($e[0].type)"
+  if (-not $e) { throw "restored after $([int]$sw.Elapsed.TotalSeconds) s but not recorded (delete tries: $tries)" }; "restored after $([int]$sw.Elapsed.TotalSeconds) s; $($e[0].type) (delete tries: $tries)"
 }
 
 # ------------------------------------------------------------------ Quick check + Application log
