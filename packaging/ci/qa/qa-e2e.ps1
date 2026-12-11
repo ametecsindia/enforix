@@ -41,7 +41,7 @@ function Expect($ch, [string[]]$block, [string[]]$open) {
 # Starts a real browser kept open on $url, runs $change, returns seconds from the change until the open browser shows $want.
 function LiveEffect($ch, $url, [scriptblock]$change, [string]$want, [int]$limit = 45) {
   $log = "$Out\live-$ch-$((Get-Date).Ticks).log"
-  $p = Start-Process node.exe -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'live', $ch, $url, "`"$log`"", ($limit + 40) -PassThru -WindowStyle Hidden
+  $p = Start-Process node.exe -ArgumentList "`"$PSScriptRoot\qa-ui.mjs`"", 'live', $ch, $url, "`"$log`"", ($limit + 200) -PassThru -WindowStyle Hidden
   $t = (Get-Date).AddSeconds(30); while (-not (Test-Path $log) -and (Get-Date) -lt $t) { Start-Sleep 1 }; Start-Sleep 4
   $first = (Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 1)
   $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); & $change | Out-Null
@@ -197,6 +197,10 @@ Check 'Drift: a Windows setting removed behind ENFORIX is restored and recorded 
 # ------------------------------------------------------------------ Quick check + Application log
 Check 'Application log: no ERROR lines after normal use' { $l = Ctl @('logs', '-level', 'ERROR', '-lines', '50'); $n = @($l -split "`n" | Where-Object { $_ -match 'ERROR' }).Count; if ($n) { throw "$n ERROR lines: $((($l -split "`n") | Select-Object -Last 3) -join ' | ')" }; 'none' }
 
+Check 'Chrome left open: does a newly blocked website take effect by itself later (Chrome periodic re-read, up to 17 min)?' {
+  $s = LiveEffect 'chrome' 'https://www.wikipedia.org/' { $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'wikipedia.org' } 'block' 'Blocked website: wikipedia.org'; Apply $p } 'BLOCKED' 1020
+  $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.target.domain -eq 'wikipedia.org') }); Apply $p | Out-Null; $s
+}
 # ------------------------------------------------------------------ desktop app (real WebView2 window)
 & "$PSScriptRoot\..\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out | Out-Null
 function StartApp { $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = '1'
