@@ -575,7 +575,7 @@ func (a *Agent) Run(ctx context.Context) {
 	go a.ServeLAN(ctx)
 	seen := map[string]time.Time{} // one event per program per minute
 	go engine.WatchPrograms(ctx.Done(), func(p engine.RunningProgram, path, rule string) {
-		if time.Since(seen[path]) > time.Minute {
+		if time.Since(seen[path]) > 10*time.Second {
 			seen[path] = time.Now()
 			a.Store.Append(store.Event{Kind: "security", Type: "app.blocked", Actor: "service", Outcome: "blocked", Detail: map[string]any{"program": p.Exe, "path": path, "rule": rule}})
 		}

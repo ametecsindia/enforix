@@ -191,6 +191,9 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 	}
 	if e.syncBrowserGPO() {
 		changed = true
+		if BrowserChanged != nil {
+			go BrowserChanged()
+		}
 	}
 	for _, d := range e.Deployers {
 		if err := d.Deploy(compiled); err != nil {
@@ -199,6 +202,10 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 	}
 	return nil
 }
+
+// BrowserChanged runs after the Chrome/Edge website rules changed (Windows: restarts an open
+// Chrome with its tabs, which ignores Group Policy notices on PCs without a domain).
+var BrowserChanged func()
 
 // syncBrowserGPO copies the Chrome/Edge values now in the registry into the Local Group Policy
 // object (regpol.go), on every path that changes them (apply, check, rollback, recovery), so

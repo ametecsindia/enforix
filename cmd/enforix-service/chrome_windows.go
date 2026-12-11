@@ -1,0 +1,108 @@
+//go:build windows
+
+package main
+
+import (
+	"log"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// Google Chrome on a PC without a domain re-reads its policies only at start, every 15 minutes
+// or on its own "Reload policies" button (QA 2026-12-11: Edge switches in 1-3 s after a save,
+// Chrome never). So after a website rule changes, an open Chrome is restarted with its tabs:
+// ended, then started again as the signed-in user with --restore-last-session.
+var chromeRestart sync.Mutex
+
+func restartChrome() {
+	if !chromeRestart.TryLock() {
+		return
+	}
+	defer chromeRestart.Unlock()
+	session := windows.WTSGetActiveConsoleSessionId()
+	path, pids := chromeProcesses(session)
+	if len(pids) == 0 {
+		return
+	}
+	time.Sleep(3 * time.Second) // Chrome saves its open tabs every few seconds
+	for _, pid := range pids {
+		if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid); err == nil {
+			windows.TerminateProcess(h, 0)
+			windows.CloseHandle(h)
+		}
+	}
+	for i := 0; i < 20; i++ { // wait until every Chrome process has ended
+		if _, left := chromeProcesses(session); len(left) == 0 {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if err := startAsUser(session, `"`+path+`" --restore-last-session`); err != nil {
+		log.Printf("WARNING Chrome was closed to apply the new website rules but could not be started again: %v", err)
+		return
+	}
+	log.Printf("Chrome restarted with its tabs so the new website rules apply now")
+}
+
+// chromeProcesses: chrome.exe processes in the user's session, and the browser's path.
+func chromeProcesses(session uint32) (string, []uint32) {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return "", nil
+	}
+	defer windows.CloseHandle(snap)
+	var path string
+	var pids []uint32
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if !strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), "chrome.exe") {
+			continue
+		}
+		var s uint32
+		if windows.ProcessIdToSessionId(e.ProcessID, &s) != nil || s != session {
+			continue
+		}
+		pids = append(pids, e.ProcessID)
+		if path == "" {
+			if h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, e.ProcessID); err == nil {
+				buf := make([]uint16, windows.MAX_LONG_PATH)
+				n := uint32(len(buf))
+				if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil {
+					path = windows.UTF16ToString(buf[:n])
+				}
+				windows.CloseHandle(h)
+			}
+		}
+	}
+	return path, pids
+}
+
+// startAsUser starts a program on the desktop of the user signed in to session.
+func startAsUser(session uint32, cmdline string) error {
+	var tok windows.Token
+	if err := windows.WTSQueryUserToken(session, &tok); err != nil {
+		return err
+	}
+	defer tok.Close()
+	var env *uint16
+	if err := windows.CreateEnvironmentBlock(&env, tok, false); err != nil {
+		return err
+	}
+	defer windows.DestroyEnvironmentBlock(env)
+	cl, _ := windows.UTF16PtrFromString(cmdline)
+	desk, _ := windows.UTF16PtrFromString(`winsta0\default`)
+	si := windows.StartupInfo{Desktop: desk}
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi windows.ProcessInformation
+	if err := windows.CreateProcessAsUser(tok, nil, cl, nil, nil, false, windows.CREATE_UNICODE_ENVIRONMENT, env, nil, &si, &pi); err != nil {
+		return err
+	}
+	windows.CloseHandle(pi.Thread)
+	windows.CloseHandle(pi.Process)
+	return nil
+}
