@@ -1,24 +1,24 @@
-# Update the Licence Manager (build 68eaa5e: Application log and tamper-evident audit log)
+# Update the Licence Manager (build c538ec9: Application log with 30 days of history)
 
-Build 68eaa5e = 4a33259 (free trial for every e-mail type) plus:
+Build c538ec9 = 4a33259 (free trial for every e-mail type) plus:
 
-- **Central → Application log** (admin and owner): the server's latest messages (start-up, warnings, e-mails that failed, payment and database errors), last 100/200/500/1000 lines, **Copy for developer**. Same idea as SmartEPT's Help & Troubleshooting → Application log. It shows messages since the service last started; older ones stay in `journalctl -u enforix-licence`.
-- **Central → Audit log → Verify audit trail**: every new audit entry is chained to the one before it by the database, so a changed, removed or inserted entry is reported. Entries written before this update are listed as "not covered".
+- **Central → Application log** (admin and owner): what the server did, kept 30 days in the database, so it survives restarts. Every request to the licence API, Central and the portal (path, result, time taken, address), sign-ins and failed sign-ins, PC activations and check-ins, refused requests with the reason, audit actions, e-mails sent or failed (address masked), warnings and errors. Filter by Everything / Warnings and errors / Errors only, or by text. No passwords, codes or tokens are written.
+- **Central → Audit log → Verify audit trail**: every new audit entry is chained to the one before it, so a changed, removed or inserted entry is reported. Entries from before this update are listed as "not covered".
 - The server's messages in the system journal are now plain text (`level=INFO msg=...`) instead of JSON.
 
-Database change (automatic at start, takes under a second): two new columns on `audit_log` (`prev_hash`, `hash`), one trigger, one `settings` row. The old binary still starts on the changed database if you roll back. Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds. No other service on the server is touched.
+Database change (automatic at start, under a second): new table `app_log`; two new columns on `audit_log` (`prev_hash`, `hash`), one trigger and one `settings` row. The old binary still starts on the changed database if you roll back. Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds.
 
-Run as `gulab`:
+Run as `gulab` (the "could not change directory to /home/gulab" line from the backup step is harmless):
 
 ```bash
 # 1. Download the new binary (paste your GitHub token when asked) and check it
 cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=claude/project-thread-5iktv3"; unset T
-echo "771f0f698cab836dc7bd54f99ef07fa3a54a292053094ba1dbfdbcf766cfcef9  licence-manager" | sha256sum -c -
+echo "c6500552e41e5b9db9f378b201981933a9b8ac5ef0e33c7e3fb8e9d6453b5842  licence-manager" | sha256sum -c -
 # must print: licence-manager: OK
 
 # 2. Back up the database and keep the current binary
 sudo install -d -m 0700 /var/backups/enforix
-sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-68eaa5e.dump > /dev/null
+cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-c538ec9.dump > /dev/null; cd ~
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
 
 # 3. Install and restart only ENFORIX
@@ -30,7 +30,7 @@ curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
 ```
 
-Expected: `active`, `version=68eaa5e`, `Central 200`, `Portal 200`. Then in Central open **Application log** (you see the start-up lines) and **Audit log → Verify audit trail** (green "Intact").
+Expected: `active`, `version=c538ec9`, `Central 200`, `Portal 200`. Then in Central open **Application log**: you see the start-up lines and, as people use Central, the portal and PCs check in, one line per request. **Audit log → Verify audit trail** shows a green "Intact".
 
 ## Roll back (only if something is wrong)
 
