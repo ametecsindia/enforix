@@ -16,6 +16,7 @@ func TestTailAndRotate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer w.Close() // Windows: an open file cannot be removed
 	line := strings.Repeat("x", 1000)
 	for i := 0; i < 2500; i++ { // > MaxSize, forces one rotation
 		fmt.Fprintf(w, "%d %s\n", i, line)

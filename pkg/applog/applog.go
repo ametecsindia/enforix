@@ -25,7 +25,7 @@ type file struct {
 }
 
 // Open returns a writer that appends to path and rotates at MaxSize.
-func Open(path string) (io.Writer, error) {
+func Open(path string) (io.WriteCloser, error) {
 	w := &file{path: path}
 	return w, w.open()
 }
@@ -41,6 +41,12 @@ func (w *file) open() error {
 		w.n = fi.Size()
 	}
 	return nil
+}
+
+func (w *file) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.f.Close()
 }
 
 func (w *file) Write(p []byte) (int, error) {
