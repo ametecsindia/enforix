@@ -59,7 +59,7 @@ jobs:
       - name: Real previous releases (built from their release commits) + lifecycle policy
         run: |
           go run ./packaging/ci/mkpolicy > dist/ci/lifecycle-policy.json
-          for rel in 0.1.8:00361ca 0.1.9:71700f4 0.1.10:f7d0a57; do
+          for rel in 0.1.8:00361ca5f121c0beee105a45fba2881c1bb78737 0.1.9:71700f4e793f12c9ac66cf8249c0e31741b0d518 0.1.10:f7d0a5704bd107482cb15632a7f33fb51b6df872; do
             v=${rel%%:*}; c=${rel##*:}
             git fetch -q --no-tags origin "$c" && git worktree add -q "$RUNNER_TEMP/r$v" FETCH_HEAD
             ( cd "$RUNNER_TEMP/r$v" && cat "$GITHUB_WORKSPACE/dist/ci/ci-issuer.pem" >> cmd/enforix-service/issuer_keys.pem && mkdir -p bin dist &&
