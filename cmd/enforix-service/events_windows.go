@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -24,11 +25,12 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/engine"
 	"enforix.in/enforix/pkg/policy"
 	"enforix.in/enforix/pkg/store"
 )
 
-var watchers = []func(context.Context, agent.WatchHooks){watchAppControl, watchRemovable, watchPolicyKeys}
+var watchers = []func(context.Context, agent.WatchHooks){watchAppControl, watchRemovable, watchPolicyKeys, watchUSBDisks}
 
 // ---- Windows event log (wevtapi) -------------------------------------------
 
@@ -305,5 +307,40 @@ func watchPolicyKeys(ctx context.Context, h agent.WatchHooks) {
 		}
 		time.Sleep(5 * time.Second) // let the other program finish writing
 		h.Reconcile()
+	}
+}
+
+// watchUSBDisks: when a pen drive is plugged in, check the applied settings at once so a drive
+// approved by its USB ID gets its USB disk part approved too (engine.USBDiskParts), then retry
+// the drive if Windows had refused it.
+func watchUSBDisks(ctx context.Context, h agent.WatchHooks) {
+	known := engine.USBStorageInstances()
+	t := time.NewTicker(2 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		now := engine.USBStorageInstances()
+		var fresh []string
+		for inst, problem := range now {
+			if _, old := known[inst]; !old && problem {
+				fresh = append(fresh, inst)
+			}
+		}
+		known = now
+		if len(fresh) == 0 {
+			continue
+		}
+		engine.InvalidateUSBDisks()
+		h.Reconcile()
+		time.Sleep(6 * time.Second)
+		for _, inst := range fresh {
+			if engine.USBStorageInstances()[inst] { // still refused: try again under the new settings
+				exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "pnputil.exe"), "/restart-device", inst).Run()
+			}
+		}
 	}
 }

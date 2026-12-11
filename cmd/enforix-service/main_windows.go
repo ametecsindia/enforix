@@ -73,6 +73,7 @@ func start(ctx context.Context, elog func(string)) error {
 		}
 	}
 	log.Printf("ENFORIX service %s starting", Version)
+	engine.USBDiskFile = filepath.Join(dir, "usb-disks.json")
 	warn := elog
 	elog = func(m string) { log.Print("WARNING ", m); warn(m) }
 	a, err := agent.New(agent.Config{DataDir: dir, Version: Version, IssuerKeysPEM: issuerKeys, LicenceURL: licenceURL, Reg: winreg.HKLM{},

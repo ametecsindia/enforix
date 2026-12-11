@@ -873,7 +873,14 @@ function bind(page) {
   document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
   document.querySelectorAll('[data-tmpledit]').forEach((b) => b.onclick = () => editTemplate(b.dataset.tmpledit).catch((e) => toast(e.message, true)));
   document.querySelectorAll('[data-tmpl]').forEach((b) => b.onclick = () => previewAndApply({ template: b.dataset.tmpl, mode: b.dataset.mode, keep_exceptions: true }, `${b.dataset.tmpl} (${b.dataset.mode})`).catch((e) => toast(e.message, true)));
-  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason }), 'exception revoked'); } catch (e) { flash('Not saved: ' + e.message, false); } });
+  // Revoke asks for the reason on the row itself (QA 2026-12-11: no pop-ups).
+  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = () => {
+    const td = b.parentElement; td.innerHTML = `<div class="row" style="gap:6px"><input placeholder="Reason for revoking" style="min-width:180px"><button class="d">Revoke</button><button>Cancel</button></div>`;
+    const [inp] = td.getElementsByTagName('input'); const [go, cancel] = td.getElementsByTagName('button'); inp.focus();
+    cancel.onclick = () => route();
+    go.onclick = async () => { const reason = inp.value.trim(); if (!reason) { inp.placeholder = 'Type a reason first'; inp.focus(); return; }
+      try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason }), 'Exception revoked'); } catch (e) { flash('Not saved: ' + e.message, false); } };
+  });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
   on('reverify', () => route());
   document.querySelectorAll('[data-toblock]').forEach((b) => b.onclick = () => { const id = b.dataset.toblock; const r = S.current.policy.rules.find((x) => x.id === id);
@@ -1000,7 +1007,7 @@ function bind(page) {
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
     const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); flash('Changes saved.', true); });
-  on('uninst', async () => { alert('To remove ENFORIX, open Windows Settings > Apps (or Control Panel > Programs) > ENFORIX > Uninstall.\n\nWindows will ask for this ENFORIX administrator password, or the recovery key, and then removes ENFORIX.'); });
+  on('uninst', async (el) => { if (document.getElementById('uninstHelp')) return; el.insertAdjacentHTML('afterend', '<div class="note" id="uninstHelp" style="margin-top:8px">To remove ENFORIX, open Windows <b>Settings &gt; Apps</b> (or Control Panel &gt; Programs) &gt; ENFORIX &gt; <b>Uninstall</b>. Windows asks for this ENFORIX administrator user name and password (or <b>recovery</b> and the recovery key), then removes ENFORIX.</div>'); });
   on('logodel', async () => { await api('org.set_logo', { logo: '' }); flash('Changes saved: logo removed.', true); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('signin2', async () => signIn());

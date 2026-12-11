@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"enforix.in/enforix/pkg/policy"
@@ -138,6 +140,36 @@ func TestApprovedReadOnlyPenDriveIsReadable(t *testing.T) {
 		}
 		if _, w := k["Deny_Write"]; w != ro {
 			t.Fatalf("ro=%v Deny_Write present=%v", ro, w)
+		}
+	}
+}
+
+// QA 2026-12-11: a pen drive approved by USB ID must not leave its USB disk part denied.
+func TestApprovedUSBIDAllowsItsDiskPart(t *testing.T) {
+	disks := []usbDisk{
+		{Instance: `USBSTOR\DISK&VEN_SANDISK&PROD_CRUZER&REV_1.00\4C53000&0`, HardwareID: `USBSTOR\DISKSANDISK_CRUZER_BLADE____1.00`, Parent: `USB\VID_0781&PID_5581\4C53000`},
+		{Instance: `USBSTOR\DISK&VEN_OTHER\1&0`, HardwareID: `USBSTOR\DISKOTHER`, Parent: `USB\VID_1111&PID_2222\X`},
+	}
+	old := USBDiskParts
+	defer func() { USBDiskParts = old }()
+	USBDiskParts = func(id string, inst bool) []string { return diskPartsOf(disks, id, inst) }
+	for _, tc := range []struct {
+		t    policy.Target
+		list string
+		want string
+	}{
+		{policy.Target{VendorID: "0781", ProductID: "5581"}, "AllowDeviceIDs", `USBSTOR\DISKSANDISK_CRUZER_BLADE____1.00`},
+		{policy.Target{InstanceID: `USB\VID_0781&PID_5581\4C53000`}, "AllowInstanceIDs", `USBSTOR\DISK&VEN_SANDISK&PROD_CRUZER&REV_1.00\4C53000&0`},
+	} {
+		d, _ := DeviceInstall{}.Desired(map[string]*policy.CategoryState{"usb_storage": {Action: policy.Block, Allowed: []policy.Target{tc.t}}})
+		var vals []string
+		for k, v := range d[diRoot+`\`+tc.list] {
+			_ = k
+			vals = append(vals, fmt.Sprint(v))
+		}
+		got := strings.Join(vals, " | ")
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "OTHER") {
+			t.Fatalf("%v: %s = %s", tc.t, tc.list, got)
 		}
 	}
 }

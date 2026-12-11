@@ -29,6 +29,11 @@ func refreshPolicy(devices bool) {
 		refreshPolEx.Call(1, 1) // bMachine=TRUE, RP_FORCE
 		if devices {
 			run(time.Minute, sys32("pnputil.exe"), "/scan-devices")
+			for inst, problem := range USBStorageInstances() { // a pen drive refused before its approval: try it again
+				if problem {
+					run(time.Minute, sys32("pnputil.exe"), "/restart-device", inst)
+				}
+			}
 		}
 	}()
 }
