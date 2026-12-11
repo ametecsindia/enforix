@@ -38,15 +38,18 @@ func restartChrome() {
 	// ponytail: tabs of several windows come back in one window; per-window restore would need
 	// Chrome's DevTools protocol.
 	closing := time.Now()
-	if startAsUser(session, sys32exe("taskkill.exe")+" /IM chrome.exe", windows.CREATE_NO_WINDOW) == nil {
-		for i := 0; i < 32; i++ {
-			if _, left := chromeProcesses(session); len(left) == 0 {
-				break
-			}
-			time.Sleep(250 * time.Millisecond)
+	// taskkill closes one Chrome window at a time (QA: the 2nd of 2 windows stayed open), so ask
+	// again every second, up to 10 s.
+	for i := 0; i < 10; i++ {
+		if _, left := chromeProcesses(session); len(left) == 0 {
+			break
 		}
-		_, pids, browsers = chromeTree(session)
+		if startAsUser(session, sys32exe("taskkill.exe")+" /IM chrome.exe", windows.CREATE_NO_WINDOW) != nil {
+			break
+		}
+		time.Sleep(time.Second)
 	}
+	_, pids, browsers = chromeTree(session)
 	// End the browser process (parent not chrome.exe) first so it never sees its tabs' processes
 	// die one by one; then anything left.
 	kill := func(list []uint32) {
