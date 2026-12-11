@@ -203,7 +203,7 @@ async function route() {
     const b = $('#denysignin'); if (b) b.onclick = () => signIn();
   }
 }
-const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + recoveryBanner();
+const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + flashBar() + recoveryBanner();
 // Shown on every page while emergency recovery is on, so nobody wonders why rules do not apply.
 const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON.</b> ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '';
 
@@ -347,20 +347,24 @@ async function previewAndApply(src, title) {
     m.querySelector('#go').onclick = async () => {
       m.querySelector('#go').disabled = true; m.querySelector('#go').innerHTML = '<span class="spin"></span> Applying…';
       try {
-        const r = await api('policy.apply', src); m.remove(); showApplyResult(r); resolve(r);
+        const r = await api('policy.apply', src); m.remove(); showApplyResult(r, title); resolve(r);
       } catch (e) { m.remove(); toast(e.message, true); resolve(null); }
     };
   });
 }
-function showApplyResult(r) {
+// No pop-ups for routine changes (tester 2026-12-11): the result is one line at the top of the page,
+// green when saved, red with the reason when Windows did not accept it (the change is then undone).
+function showApplyResult(r, title) {
   S.verify = null; // settings changed: the next page checks them again
-  const cs = r.controls || [];
-  modal(`<h3>Result: ${esc(r.status)}</h3>${r.error ? `<div class="note e">${esc(r.error)}</div>` : ''}
-    ${r.status === 'applied' ? '<div class="note">Policy applied. "Working" appears where ENFORIX saw blocking happen; settings that are in place but have not been tried yet show "Set, not tested yet".</div>' : ''}
-    ${cs.length ? `<table><tr><th>Setting</th><th>Result</th><th>What it means</th></tr>${cs.map((c) => `<tr><td><b>${esc(String(c.title).replace(/_/g, " "))}</b><small class="muted">${esc(c.id)}</small></td><td>${badge(c.status)}</td><td><small>${esc(plainDetail(c))}</small>${plainDetail(c) !== c.detail ? `<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(c.detail)}</small></details>` : ''}</td></tr>`).join('')}</table>` : ''}
-    <div class="row" style="margin-top:12px"><button class="p" data-close>Close</button></div>`);
+  if (r && r.status === 'applied') S.flash = { ok: true, text: 'Changes saved' + (title ? ': ' + title : '') + '.' };
+  else {
+    const bad = ((r && r.controls) || []).filter((c) => c.status === 'FAIL').map((c) => String(c.title).replace(/_/g, ' '));
+    S.flash = { ok: false, text: 'Not saved' + (title ? ': ' + title : '') + '. ' + ((r && r.error) || (bad.length ? 'Windows did not accept: ' + bad.join(', ') + '. The change was undone.' : 'The change was undone.')) };
+  }
   refreshStatus().then(route);
 }
+function flash(text, ok) { S.flash = { ok, text }; route(); }
+const flashBar = () => { const f = S.flash; S.flash = null; return f ? `<div class="savebar ${f.ok ? 'ok' : 'e'}" role="status">${f.ok ? '✓ ' : ''}${esc(f.text)}</div>` : ''; };
 
 async function refreshStatus() {
   S.status = await api('status'); S.role = S.status.role;
@@ -784,8 +788,12 @@ async function editTemplate(id) {
 
 // ---------------------------------------------------------------- actions
 async function applyPolicyEdit(mut, title) {
-  try { const p = await basePolicy(); mut(p); await previewAndApply({ policy: p }, title); }
-  catch (e) { toast(e.message, true); }
+  try {
+    const p = await basePolicy(); mut(p); const src = { policy: p };
+    const pv = await api('policy.preview', src); const errs = (pv.issues || []).filter((i) => i.severity === 'error');
+    if (errs.length) return flash('Not saved: ' + errs.map((x) => x.message).join('; '), false);
+    showApplyResult(await api('policy.apply', src), title);
+  } catch (e) { flash('Not saved: ' + e.message, false); }
 }
 async function saveFiles(files) {
   const saved = []; for (const [name, b64] of files) if (b64) saved.push(await window.saveFile(name, b64)); return saved;
@@ -808,7 +816,7 @@ function bind(page) {
   document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
   document.querySelectorAll('[data-tmpledit]').forEach((b) => b.onclick = () => editTemplate(b.dataset.tmpledit).catch((e) => toast(e.message, true)));
   document.querySelectorAll('[data-tmpl]').forEach((b) => b.onclick = () => previewAndApply({ template: b.dataset.tmpl, mode: b.dataset.mode, keep_exceptions: true }, `${b.dataset.tmpl} (${b.dataset.mode})`).catch((e) => toast(e.message, true)));
-  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason })); } catch (e) { toast(e.message, true); } });
+  document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason }), 'exception revoked'); } catch (e) { flash('Not saved: ' + e.message, false); } });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
   on('reverify', () => route());
   on('addapp', () => { const f = $('#newapp').value.trim().replace(/^.*[\\/]/, '');
@@ -844,7 +852,7 @@ function bind(page) {
   on('adddom', () => { const d = normDomain($('#dom').value); if (!validDomain(d)) throw new Error('Enter a domain like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
   on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
   on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });
-  on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback')); });
+  on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback'), 'previous policy restored'); });
   const ef = $('#excform');
   if (ef) {
     const fillDevs = () => { const c = $('#edcat').value; const ds = (S.excDevs || []).filter((d) => deviceCategory(d) === c);
@@ -867,7 +875,7 @@ function bind(page) {
     if (!reason) throw new Error('Enter the reason for this exception');
     const args = { category, target, action, reason };
         if (el.dataset.temp) { const v = $('#emin').value; if (v === 'custom') { const t = $('#eexp').value; if (!t) throw new Error('Choose the date and time the exception ends'); args.expires_at = new Date(t).toISOString(); } else args.minutes = +v; }
-    showApplyResult(await api('exception.add', args));
+    showApplyResult(await api('exception.add', args), 'exception approved');
   });
   on('diaghelp', saveDiagnostics);
   on('lgload', async () => {
@@ -893,8 +901,8 @@ function bind(page) {
   });
   const lanPCs = () => ($('#lanpcs').value || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
   const lanSave = async (patch) => { const g = await api('lan.get'); return api('lan.set', { ...g.settings, ...patch }); };
-  on('lanon', async () => { await lanSave({ share: true, collector: $('#lancol').value.trim() }); toast('Sharing is on'); setTimeout(route, 800); });
-  on('lanoff', async () => { await lanSave({ share: false }); toast('Sharing is off'); setTimeout(route, 800); });
+  on('lanon', async () => { await lanSave({ share: true, collector: $('#lancol').value.trim() }); setTimeout(() => flash('Changes saved: sharing is on.', true), 800); });
+  on('lanoff', async () => { await lanSave({ share: false }); setTimeout(() => flash('Changes saved: sharing is off.', true), 800); });
   on('lansave', async () => { const s = await lanSave({ pcs: lanPCs() }); $('#lanpcs').value = (s.pcs || []).join('\n'); toast('Saved ' + (s.pcs || []).length + ' PCs'); });
   on('landisc', async (el) => { el.innerHTML = '<span class="spin"></span> Looking…'; try { const f = await api('lan.discover') || [];
     const have = new Set(lanPCs().map((x) => x.toLowerCase())); const add = f.filter((x) => !have.has(x.host.toLowerCase()));
@@ -931,18 +939,18 @@ function bind(page) {
   on('licrel', async () => { if (!confirm('Release this licence? Protection continues, but this PC will be unlicensed.')) return; const r = await api('licence.release'); await saveFiles([['enforix-release-receipt.json', btoa(JSON.stringify(r.receipt))]]); toast(r.submitted_online ? 'Released' : 'Receipt saved — upload it in the portal'); route(); });
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
-    const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); toast('Saved'); route(); });
+    const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); flash('Changes saved.', true); });
   on('uninst', async () => { alert('To remove ENFORIX, open Windows Settings > Apps (or Control Panel > Programs) > ENFORIX > Uninstall.\n\nWindows will ask for this ENFORIX administrator password, or the recovery key, and then removes ENFORIX.'); });
-  on('logodel', async () => { await api('org.set_logo', { logo: '' }); toast('Logo removed'); route(); });
+  on('logodel', async () => { await api('org.set_logo', { logo: '' }); flash('Changes saved: logo removed.', true); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('signin2', async () => signIn());
   on('updcheck', async () => { const r = await api('update.check'); toast(r.available ? 'ENFORIX ' + r.available.version + ' is available' : 'ENFORIX is up to date'); route(); });
   on('updinstall', async () => { if (!confirm('Install the update now? ENFORIX restarts during installation; protection stays in place.')) return; const r = await api('update.install'); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('updoffline', async () => { const r = await api('update.install_offline', { dir: $('#upddir').value.trim() }); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('chpw', async () => { const m = modal(`<h3>Change password</h3><label>Current password</label><input type="password" id="cpold" style="width:100%">${pwFields('p')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cpgo">Change</button></div>`);
-    guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); toast('Password changed'); }); });
+    guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); flash('Changes saved: password changed.', true); }); });
   on('chmail', async () => { const m = modal(`<h3>Recovery e-mail</h3><p class="muted">Reset codes are sent here. Use an address the administrator can reach from another device.</p><input id="cmail" type="email" style="width:100%" value=""><div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cmgo">Save</button></div>`);
-    guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); route(); toast('Recovery e-mail updated'); }); });
+    guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); flash('Changes saved: recovery e-mail updated.', true); }); });
   on('newkey', async () => { if (!confirm('Create a new recovery key? The old key stops working.')) return; const k = await api('admin.recovery_key'); showRecoveryKey(k.recovery_key, () => refreshStatus().then(route)); });
   on('cert', async () => { await certificate(); });
   on('recexit', async () => { await api('recovery.exit'); await refreshStatus(); route(); });
