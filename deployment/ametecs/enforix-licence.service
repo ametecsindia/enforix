@@ -1,0 +1,28 @@
+# /etc/systemd/system/enforix-licence.service
+# ENFORIX Licence Manager + Central (localhost only) + Customer Portal.
+[Unit]
+Description=ENFORIX Licence Manager, Central and Customer Portal
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=enforix
+Group=enforix
+EnvironmentFile=/etc/enforix/enforix.env
+ExecStart=/opt/enforix/bin/licence-manager
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

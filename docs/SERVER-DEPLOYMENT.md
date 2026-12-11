@@ -69,6 +69,8 @@ central.internal.example { @out not remote_ip <office/VPN ranges>
 
 Database schema is created and migrated automatically at start (additive `CREATE … IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`).
 
+Ametecs server (nginx, step by step): deployment/ametecs/DEPLOY-GUIDE.md.
+
 Docker alternative (compose, Caddy, backups, upgrade and rollback commands): deploy/docker/README.md.
 
 ## Releasing a new server version
