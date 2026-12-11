@@ -47,7 +47,7 @@ function Expect($ch, [string[]]$block, [string[]]$open) {
 # and starts it again with --restore-last-session. Real Chrome with the normal profile (not Playwright),
 # tab on $url; pass = old Chrome closed, Chrome back with --restore-last-session, and the restored tab shows
 # $want (window title = bare host name means Chrome's error page = blocked). Screenshot kept in $Out.
-function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 30) {
+function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 30, [string]$second = '') {
   $exe = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; $hostname = ([uri]$url).Host
   $closeChrome = { Get-Process chrome -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { $_.CloseMainWindow() | Out-Null }; $t = (Get-Date).AddSeconds(15); while ((Get-Process chrome -ErrorAction SilentlyContinue) -and (Get-Date) -lt $t) { Start-Sleep 1 }; Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force }
   & $closeChrome; Start-Sleep 2
@@ -62,6 +62,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
   $title = { (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle -replace ' - Google Chrome$', '' }
   $t = (Get-Date).AddSeconds(30); do { Start-Sleep 1; $before = & $title } while ((-not $before -or $before -eq 'New Tab') -and (Get-Date) -lt $t)
   Start-Sleep 3; $before = & $title
+  if ($second) { Start-Process $exe -ArgumentList '--new-window', $second | Out-Null; Start-Sleep 8; $before += " + second window $second" }
   $old = @(Get-Process chrome | ForEach-Object Id); $sess = (Get-Process -Id $old[0]).SessionId
   $sw = [Diagnostics.Stopwatch]::StartNew(); $script:keepChrome = $true; try { & $change | Out-Null } finally { $script:keepChrome = $false }
   $closed = $null; $back = $null; $shown = $null; $now = $null; $streak = 0
@@ -77,6 +78,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
       $sld = ($hostname -split '\.')[-2]
       $real = @((($now -split "tabs '")[1].TrimEnd("'") -split '\|') | Where-Object { $_ -match [regex]::Escape($sld) -and $_ -notmatch "^$([regex]::Escape($hostname))" })
       $ok = (($want -eq 'BLOCKED') -and $hit) -or (($want -eq 'OPEN') -and -not $hit -and $real); $streak = if ($ok) { $streak + 1 } else { 0 }
+      if ($second -and $now -notmatch [regex]::Escape(([uri]$second).Host.Split('.')[-2])) { $streak = 0 }
       if ($streak -ge 2) { $shown = $sw.Elapsed.TotalSeconds }
     }
   }
@@ -182,6 +184,12 @@ foreach ($b in $browsers) {
     $s = LiveEffect $b[1] 'https://www.wikipedia.org/' { $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.target.domain -eq 'wikipedia.org') }); Apply $p } 'OPEN'
     if ([double]($s -split ' ')[0] -gt 30) { throw "took $s (over 30 s)" }; $s
   }
+}
+if ($browsers | Where-Object { $_[1] -eq 'chrome' }) {
+  Check 'Chrome left open with TWO windows (wikipedia.org + example.com): after blocking wikipedia.org both windows come back, wikipedia shows the block page' {
+    $s = ChromeRestart 'https://www.wikipedia.org/' { $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'wikipedia.org' } 'block' 'Blocked website: wikipedia.org'; Apply $p } 'BLOCKED' 30 'https://example.com/'
+    $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.target.domain -eq 'wikipedia.org') }); Apply $p | Out-Null; $s
+  } 'GAP'
 }
 Check 'Audit mode: blocked categories open in the browser (recorded only)' {
   $p = Policy; $p.mode = 'audit'; Apply $p | Out-Null
