@@ -49,7 +49,13 @@ function Expect($ch, [string[]]$block, [string[]]$open) {
 # $want (window title = bare host name means Chrome's error page = blocked). Screenshot kept in $Out.
 function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 30) {
   $exe = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; $hostname = ([uri]$url).Host
-  Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+  $closeChrome = { Get-Process chrome -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { $_.CloseMainWindow() | Out-Null }; $t = (Get-Date).AddSeconds(15); while ((Get-Process chrome -ErrorAction SilentlyContinue) -and (Get-Date) -lt $t) { Start-Sleep 1 }; Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force }
+  & $closeChrome; Start-Sleep 2
+  if (-not $script:chromeWarm) {
+    # warm-up: a real user's Chrome is past first run and What's New; open once, let it settle, close gracefully
+    Start-Process $exe -ArgumentList '--no-first-run', '--no-default-browser-check' | Out-Null; Start-Sleep 12; & $closeChrome; Start-Sleep 2
+    Start-Process $exe | Out-Null; Start-Sleep 10; & $closeChrome; Start-Sleep 2; $script:chromeWarm = $true
+  }
   # a real user's Chrome has finished first run; the service relaunch has no --no-first-run, so mark it done
   $ud = "$env:LOCALAPPDATA\Google\Chrome\User Data"; New-Item -ItemType Directory -Force $ud | Out-Null; if (-not (Test-Path "$ud\First Run")) { New-Item -ItemType File "$ud\First Run" | Out-Null }
   Start-Process $exe -ArgumentList '--no-first-run', '--no-default-browser-check', $url | Out-Null
@@ -78,7 +84,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
   $bmp = New-Object System.Drawing.Bitmap $bd.Width, $bd.Height; [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bd.Location, [System.Drawing.Point]::Empty, $bd.Size)
   $bmp.Save("$Out\chrome-restart-$hostname-$want.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
   $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored: $now (session $sess)"
-  Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+  & $closeChrome
   if (-not $shown) { throw "Chrome did not come back showing $want within $limit s: $d" }
   "$([math]::Round($shown,1)) s from save to restored tab showing $want ($d)"
 }
