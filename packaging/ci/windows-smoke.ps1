@@ -63,6 +63,11 @@ Check 'Endpoint assessment report (PDF, CSV, evidence)' {
   $pdf = Get-ChildItem $Out -Filter '*-endpoint-assessment.pdf' | Select-Object -First 1; if (-not $pdf -or $pdf.Length -lt 10KB) { throw 'no PDF' }
   "$($pdf.Name) $([math]::Round($pdf.Length/1KB)) KB"
 }
+Check 'All reports: every report type from one assessment' {
+  $d = "$Out\all-reports"; New-Item -ItemType Directory $d -Force | Out-Null
+  Ctl @('report', '-type', 'all', '-out', $d) | Out-Null
+  $n = (Get-ChildItem $d -Filter *.pdf).Count; if ($n -ne 14) { throw "$n PDFs" }; "$n PDFs"
+}
 Check 'Software inventory report' { Ctl @('report', '-type', 'software-inventory', '-out', $Out) | Out-Null; if (-not (Get-ChildItem $Out -Filter '*-software-inventory.pdf')) { throw 'no PDF' }; 'ok' }
 # ---------------------------------------------------------------- enforcement
 $rsa = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}'
@@ -336,6 +341,7 @@ Check 'Desktop app draws its menu inside WebView2 (DOM check + screenshot)' {
   if ($s.log -match 'page jserr|CSP violation') { throw "page errors. desktop.log: $($s.log)" }
   if ($s.log -notmatch 'page rendered: [1-9]|page wizard: step') { throw "scripts ran but nothing drawn. desktop.log: $($s.log)" }
   if ($s.cdp -and $s.nav -lt 1 -and "$($s.main)" -notmatch 'Setup|Step') { throw "DevTools view: no menu or wizard. main='$($s.main)'" }
+  if ($s.cdp -and ($s.help -ne 'object' -or $s.info -lt 1)) { throw "help icons missing: help=$($s.help) info=$($s.info)" }
   "WebView2 $wv; $(($s.log -split ' \| ' | Select-String 'page rendered|page wizard' | Select-Object -First 2) -join '; '); devtools nav=$($s.nav) ($($s.navText)); main starts '$(($s.main -replace '\s+',' ').Substring(0, [math]::Min(80, "$($s.main)".Length)))'"
 }
 Check 'First run in the desktop app: sign-in, recovery key, all setup wizard steps, Finish' {

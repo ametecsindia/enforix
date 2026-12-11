@@ -51,7 +51,7 @@ function Cdp($method, $params) {
     $j = $sb.ToString() | ConvertFrom-Json; if ($j.id -eq $script:id) { return $j }
   }
 }
-$expr = "JSON.stringify({url:location.href.replace(/k=[0-9a-f]+/,'k=***'),nav:document.querySelectorAll('nav a').length,navText:[...document.querySelectorAll('nav a')].map(a=>a.textContent).join('|'),main:(document.querySelector('main')||document.body).innerText.slice(0,400),errors:window.__booterr||null,scriptsRan:typeof window.ENFX})"
+$expr = "JSON.stringify({url:location.href.replace(/k=[0-9a-f]+/,'k=***'),nav:document.querySelectorAll('nav a').length,navText:[...document.querySelectorAll('nav a')].map(a=>a.textContent).join('|'),main:(document.querySelector('main')||document.body).innerText.slice(0,400),errors:window.__booterr||null,scriptsRan:typeof window.ENFX,help:typeof window.ENFX_HELP,info:document.querySelectorAll('.info').length})"
 $r = Cdp 'Runtime.evaluate' @{ expression = $expr; returnByValue = $true }
 $state = if ($r.result.result.value) { $r.result.result.value | ConvertFrom-Json } else { [pscustomobject]@{ error = ($r | ConvertTo-Json -Depth 6 -Compress) } }
 $shot = Cdp 'Page.captureScreenshot' @{ format = 'jpeg'; quality = 45 }
