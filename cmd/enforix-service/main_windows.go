@@ -156,6 +156,7 @@ func main() {
 	checkUninstall := flag.Bool("check-uninstall", false, "installer action: refuse uninstall unless the ENFORIX administrator authorised it")
 	uninstallKey := flag.String("recovery-key", "", "with -check-uninstall: the PC's ENFORIX recovery key")
 	msi := flag.String("msi", "", "with -setup: path of the MSI; a licence file next to it is used at first start")
+	installerSID := flag.String("installer-sid", "", "with -setup: Windows SID of the person running the installer (signed in to the first-run wizard once)")
 	flag.Parse()
 	if *checkUninstall {
 		if err := agent.UninstallAllowed(dataDir(), *uninstallKey, time.Now()); err != nil {
@@ -177,7 +178,7 @@ func main() {
 					el.Close()
 				}
 			}
-			err = setup(*code, *licFile, *msi, [3]string{*admUser, *admEmail, *admPass})
+			err = setup(*code, *licFile, *msi, [3]string{*admUser, *admEmail, *admPass}, *installerSID)
 		} else {
 			err = teardown(*removeData == "1")
 		}

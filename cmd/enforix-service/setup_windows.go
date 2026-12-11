@@ -24,7 +24,7 @@ import (
 // registered and before it starts. Everything here is idempotent so repair
 // and upgrade re-run it safely. The MSI itself installs files, the service,
 // shortcuts and the Add/Remove Programs entry.
-func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
+func setup(activationCode, licenceFile, msiPath string, adm [3]string, installerSID string) error {
 	// A portal download ships enforix-trial.json or enforix-licence.json next to the MSI.
 	if activationCode == "" && licenceFile == "" && msiPath != "" {
 		for _, n := range []string{"enforix-licence.json", "enforix-activation.json", "enforix-trial.json"} {
@@ -82,7 +82,10 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 			// The app tells the person why at first start (never the password itself).
 			os.WriteFile(agent.AdminInitFile(dataDir())+".rejected", []byte(err.Error()), 0600)
 		} else {
-			b, _ := json.Marshal(acc)
+			b, _ := json.Marshal(struct {
+				*agent.AdminAccount
+				InstallerSID string `json:"installer_sid,omitempty"`
+			}{acc, installerSID})
 			if err := os.WriteFile(agent.AdminInitFile(dataDir()), b, 0600); err != nil {
 				return err
 			}

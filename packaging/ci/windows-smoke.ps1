@@ -390,10 +390,11 @@ Check 'Desktop app draws its menu inside WebView2 (DOM check + screenshot)' {
   if ($s.cdp -and ($s.help -ne 'object' -or $s.info -lt 1)) { throw "help icons missing: help=$($s.help) info=$($s.info)" }
   "WebView2 $wv; $(($s.log -split ' \| ' | Select-String 'page rendered|page wizard' | Select-Object -First 2) -join '; '); devtools nav=$($s.nav) ($($s.navText)); main starts '$(($s.main -replace '\s+',' ').Substring(0, [math]::Min(80, "$($s.main)".Length)))'"
 }
-Check 'First run in the desktop app: sign-in, recovery key, all setup wizard steps, Finish' {
+Check 'First run in the desktop app: no second sign-in after the installer, recovery key, all setup wizard steps, Finish' {
   $f = & "$PSScriptRoot\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out
   if ($f.result -notmatch 'selftest: PASS:') { throw "$($f.result). Steps: $(($f.lines | Select-Object -Last 4) -join ' | ')" }
   if ($f.lines -match 'page jserr|CSP violation') { throw "page errors: $($f.lines -match 'jserr|CSP')" }
+  if (-not ($f.lines -match 'no second sign-in')) { throw 'asked for the ENFORIX administrator password again after the installer' }
   $steps = @($f.lines | Select-String 'Step \d+ of \d+').Count
   "$steps wizard steps shown; $(($f.result -split 'selftest: ')[1])"
 }

@@ -132,9 +132,17 @@ func (a *Agent) importAdminInit() {
 		return
 	}
 	var acc AdminAccount
+	var by struct {
+		InstallerSID string `json:"installer_sid"`
+	}
+	json.Unmarshal(b, &by)
 	if a.admin() == nil && json.Unmarshal(b, &acc) == nil && acc.User != "" && strings.HasPrefix(acc.Hash, "pbkdf2-sha256$") {
 		if a.saveAdmin(&acc) == nil {
 			a.logAdmin(ipc.Caller{User: "installer"}, "admin.created", "ok", map[string]any{"user": acc.User, "via": "installer"})
+			if by.InstallerSID != "" { // the person who just typed the password in the installer is not asked again
+				fr, _ := json.Marshal(firstRun{SID: by.InstallerSID, Until: a.now().Add(firstRunWindow)})
+				a.Store.Set("admin.firstrun", string(fr))
+			}
 		}
 	}
 	os.Remove(f)
@@ -166,6 +174,29 @@ func (a *Agent) sessionOK(token, sid string) bool {
 	}
 	s.seen = time.Now()
 	return true
+}
+
+// The administrator typed in the installer signs the same Windows user in to
+// the first-run wizard without a second password prompt (tester 2026-12-11:
+// "ask only once"). Only that Windows user, only until setup is finished,
+// and for at most firstRunWindow after the install.
+type firstRun struct {
+	SID   string    `json:"sid"`
+	Until time.Time `json:"until"`
+}
+
+const firstRunWindow = 2 * time.Hour
+
+func (a *Agent) firstRunSession(c ipc.Caller) (map[string]any, error) {
+	var fr firstRun
+	s, _ := a.Store.Get("admin.firstrun")
+	done, _ := a.Store.Get("setup.completed_at")
+	acc := a.admin()
+	if s == "" || done != "" || acc == nil || json.Unmarshal([]byte(s), &fr) != nil || fr.SID == "" || !strings.EqualFold(fr.SID, c.SID) || !a.now().Before(fr.Until) {
+		return nil, ipc.Quiet("sign in as the ENFORIX administrator")
+	}
+	a.logAdmin(c, "admin.login", "ok", map[string]any{"user": acc.User, "via": "installer"})
+	return map[string]any{"token": a.newSession(c.SID), "needs_recovery_key": acc.RecoveryKey == ""}, nil
 }
 
 func (a *Agent) newSession(sid string) string {
@@ -360,6 +391,7 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		a.logAdmin(c, "admin.login", "ok", map[string]any{"user": acc.User})
 		return map[string]any{"token": a.newSession(c.SID), "needs_recovery_key": acc.RecoveryKey == ""}, nil
 	})
+	d.Register("admin.firstrun_session", E, func(c ipc.Caller, _ json.RawMessage) (any, error) { return a.firstRunSession(c) })
 	d.Register("admin.logout", E, func(c ipc.Caller, raw json.RawMessage) (any, error) {
 		var x struct {
 			Token string `json:"token"`

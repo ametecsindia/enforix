@@ -19,9 +19,11 @@
   };
   const text = (el) => (el ? el.innerText : '').replace(/\s+/g, ' ').trim();
   try {
-    await until(() => $('#sigo'), 'the sign-in dialog');
-    L('sign-in dialog: ' + text($('.modal')).slice(0, 120));
-    $('#siu').value = window.ENFX_SELFTEST.user; $('#sip').value = window.ENFX_SELFTEST.password; $('#sigo').click();
+    await until(() => $('#sigo') || $('#rkdone') || $('#wnext'), 'the sign-in dialog or the wizard');
+    if ($('#sigo')) {
+      L('sign-in dialog: ' + text($('.modal')).slice(0, 120));
+      $('#siu').value = window.ENFX_SELFTEST.user; $('#sip').value = window.ENFX_SELFTEST.password; $('#sigo').click();
+    } else L('no second sign-in: signed in as the administrator typed in the installer');
     await until(() => $('#rkdone') || $('#wnext'), 'recovery key or wizard after sign-in');
     if ($('#rkdone')) {
       const key = text($('.printkey .mono[style*="26px"]'));

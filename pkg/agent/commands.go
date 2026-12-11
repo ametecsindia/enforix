@@ -427,6 +427,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	})
 	d.Register("setup.complete", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		a.Store.Set("setup.completed_at", a.now().Format(time.RFC3339))
+		a.Store.Set("admin.firstrun", "")
 		a.logAdmin(c, "setup.completed", "ok", nil)
 		pdf, saved, err := a.InstallationCertificate(context.Background(), c)
 		if err != nil {

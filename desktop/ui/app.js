@@ -1055,7 +1055,13 @@ async function start() {
   const wizard = !s.completed_at && !sessionStorage.getItem('skipwiz');
   if (wizard && isAdmin() && window.ENFX_WIZARD) return window.ENFX_WIZARD(s);
   main();
-  if (wizard && S.admin.configured) { window.__afterSignIn = async () => window.ENFX_WIZARD(await api('setup.state')); signIn('Setup is not finished on this PC. Sign in to continue the setup wizard.'); }
+  if (wizard && S.admin.configured) {
+    window.__afterSignIn = async () => window.ENFX_WIZARD(await api('setup.state'));
+    // Right after installing: the administrator typed in the installer is not asked again.
+    const r = await api('admin.firstrun_session').catch(() => null);
+    if (r && r.token) return afterSignIn(r);
+    signIn('Setup is not finished on this PC. Sign in to continue the setup wizard.');
+  }
 }
 async function saveDiagnostics() {
   try {

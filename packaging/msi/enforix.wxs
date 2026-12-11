@@ -95,7 +95,7 @@
 
     <!-- Data folder, event source, auditors group, service recovery + permissions, first-start licence. -->
     <CustomAction Id="EnfxSetup" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="check"
-                  ExeCommand="-setup -activation-code &quot;[ACTIVATIONCODE]&quot; -licence-file &quot;[LICENCEFILE]&quot; -msi &quot;[OriginalDatabase]&quot; -admin-user &quot;[ADMINUSER]&quot; -admin-email &quot;[ADMINEMAIL]&quot; -admin-password &quot;[ADMINPASSWORD]&quot;" />
+                  ExeCommand="-setup -activation-code &quot;[ACTIVATIONCODE]&quot; -licence-file &quot;[LICENCEFILE]&quot; -msi &quot;[OriginalDatabase]&quot; -admin-user &quot;[ADMINUSER]&quot; -admin-email &quot;[ADMINEMAIL]&quot; -admin-password &quot;[ADMINPASSWORD]&quot; -installer-sid &quot;[UserSID]&quot;" />
     <!-- Leave enforcement before the service goes away, so uninstalling never leaves a PC locked down. -->
     <!-- Only the ENFORIX administrator may uninstall: authorised in the app, or UNINSTALLKEY=<recovery key>. -->
     <CustomAction Id="EnfxAuthUninstall" FileKey="ServiceExe" Execute="deferred" Impersonate="no" Return="check"
