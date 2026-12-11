@@ -263,7 +263,8 @@ Check 'Performance: desktop app open (memory incl. WebView2)' {
 }
 # ------------------------------------------------------------------ desktop app (real WebView2 window)
 & "$PSScriptRoot\..\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out | Out-Null
-function StartApp { $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = '1'
+function StartApp { Get-Process enforix-desktop, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+  $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = '1'
   $pf = "$env:LOCALAPPDATA\ENFORIX\WebView2\EBWebView\DevToolsActivePort"; Remove-Item $pf -ErrorAction SilentlyContinue
   $p = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''; $env:ENFX_DESKTOP_DEBUG = ''
   $t = (Get-Date).AddSeconds(40); do { Start-Sleep 2; if (Test-Path $pf) { $port = [int](Get-Content $pf -First 1) }; try { if (Invoke-RestMethod "http://127.0.0.1:$port/json/list" | Where-Object type -eq 'page') { break } } catch { } } while ((Get-Date) -lt $t)
