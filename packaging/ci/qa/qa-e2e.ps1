@@ -64,6 +64,9 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
   Start-Sleep 3; $before = & $title
   if ($second) { Start-Process $exe -ArgumentList '--new-window', $second | Out-Null; Start-Sleep 8; $before += " + second window $second" }
   $old = @(Get-Process chrome | ForEach-Object Id); $sess = (Get-Process -Id $old[0]).SessionId
+  $sessDir = "$env:LOCALAPPDATA\Google\Chrome\User Data\Default\Sessions"
+  $sessList = { @(Get-ChildItem $sessDir -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | ForEach-Object { "$($_.Name) $($_.Length)B $($_.LastWriteTime.ToString('HH:mm:ss'))" }) -join ', ' }
+  $sessBefore = "now $((Get-Date).ToString('HH:mm:ss')): " + (& $sessList)
   $sw = [Diagnostics.Stopwatch]::StartNew(); $script:keepChrome = $true; try { & $change | Out-Null } finally { $script:keepChrome = $false }
   $closed = $null; $back = $null; $shown = $null; $now = $null; $streak = 0
   while ($sw.Elapsed.TotalSeconds -lt $limit -and -not $shown) {
@@ -76,7 +79,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
       # OPEN = a tab whose title names the site (e.g. 'Wikipedia', 'ChatGPT ...') and is not the host error page.
       # The What's New page's own section tabs and 'New Tab' do not count: they mean the user's tab was lost.
       $sld = ($hostname -split '\.')[-2]
-      $real = @((($now -split "tabs '")[1].TrimEnd("'") -split '\|') | Where-Object { $_ -match [regex]::Escape($sld) -and $_ -notmatch "^$([regex]::Escape($hostname))" })
+      $real = @((($now -split "tabs '")[1].TrimEnd("'") -split '\|') | Where-Object { ($_ -match [regex]::Escape($sld) -or $_ -match '^Just a moment') -and $_ -notmatch "^$([regex]::Escape($hostname))" }) # 'Just a moment...' = the site's own Cloudflare check, i.e. it opened
       $ok = (($want -eq 'BLOCKED') -and $hit) -or (($want -eq 'OPEN') -and -not $hit -and $real); $streak = if ($ok) { $streak + 1 } else { 0 }
       if ($second -and $now -notmatch [regex]::Escape(([uri]$second).Host.Split('.')[-2])) { $streak = 0 }
       if ($streak -ge 2) { $shown = $sw.Elapsed.TotalSeconds }
@@ -85,7 +88,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $bd = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $bd.Width, $bd.Height; [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bd.Location, [System.Drawing.Point]::Empty, $bd.Size)
   $bmp.Save("$Out\chrome-restart-$hostname-$want.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
-  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored: $now (session $sess)"
+  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored: $now (session $sess); Sessions before save [$sessBefore]"
   & $closeChrome
   if (-not $shown) { throw "Chrome did not come back showing $want within $limit s: $d" }
   "$([math]::Round($shown,1)) s from save to restored tab showing $want ($d)"
