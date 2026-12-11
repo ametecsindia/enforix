@@ -579,6 +579,11 @@ func (a *Agent) Run(ctx context.Context) {
 			seen[path] = time.Now()
 			a.Store.Append(store.Event{Kind: "security", Type: "app.blocked", Actor: "service", Outcome: "blocked", Detail: map[string]any{"program": p.Exe, "path": path, "rule": rule}})
 		}
+	}, func(p engine.RunningProgram, path, rule string) {
+		if time.Since(seen["audit:"+path]) > time.Hour { // a running program is recorded once an hour
+			seen["audit:"+path] = time.Now()
+			a.Store.Append(store.Event{Kind: "security", Type: "app.audit", Actor: "service", Outcome: "recorded", Detail: map[string]any{"program": p.Exe, "path": path, "rule": rule, "running": true}})
+		}
 	})
 	kick := make(chan struct{}, 1)
 	hooks := WatchHooks{Emit: func(e store.Event) { a.Store.Append(e) }, State: a.categoryState,

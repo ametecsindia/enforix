@@ -38,6 +38,8 @@ func refreshPolicy(devices bool) {
 	}()
 }
 
+func hit2(rules []ciRule, p RunningProgram) bool { _, hit := blockedBy(rules, p); return hit }
+
 type verInfo struct{ orig, product string }
 
 func versionStrings(path string) verInfo {
@@ -68,7 +70,7 @@ func versionStrings(path string) verInfo {
 // WatchPrograms ends running programs that match an enforced App Control
 // deny rule, every 2 seconds, until stop is closed. Programs in the Windows
 // folder are never ended (a mistyped rule must not stop Windows).
-func WatchPrograms(stop <-chan struct{}, ended func(p RunningProgram, path, rule string)) {
+func WatchPrograms(stop <-chan struct{}, ended, audited func(p RunningProgram, path, rule string)) {
 	winDir := strings.ToLower(os.Getenv("SystemRoot")) + `\`
 	cache := map[string]verInfo{}
 	self := uint32(os.Getpid())
@@ -80,8 +82,8 @@ func WatchPrograms(stop <-chan struct{}, ended func(p RunningProgram, path, rule
 			return
 		case <-t.C:
 		}
-		rules := watchedRules()
-		if len(rules) == 0 {
+		rules, audit := watchedRules(), auditRules()
+		if len(rules)+len(audit) == 0 {
 			continue
 		}
 		snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -119,6 +121,8 @@ func WatchPrograms(stop <-chan struct{}, ended func(p RunningProgram, path, rule
 			p := RunningProgram{Exe: filepath.Base(path), OriginalName: vi.orig, Product: vi.product}
 			if rule, hit := blockedBy(rules, p); hit && windows.TerminateProcess(h, 1) == nil {
 				ended(p, path, rule)
+			} else if rule, hit := blockedBy(audit, p); hit && !hit2(rules, p) {
+				audited(p, path, rule)
 			}
 			windows.CloseHandle(h)
 		}

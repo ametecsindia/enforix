@@ -18,7 +18,7 @@ type RunningProgram struct {
 
 var watched struct {
 	sync.RWMutex
-	rules []ciRule
+	rules, audit []ciRule
 }
 
 // blockedBy returns the enforced deny rule that matches p, if any.
@@ -45,4 +45,12 @@ func watchedRules() []ciRule {
 	watched.RLock()
 	defer watched.RUnlock()
 	return watched.rules
+}
+
+// auditRules: rules in Audit; matching programs are recorded, never ended (QA 2026-12-11: AnyDesk
+// running under an audit rule left no record).
+func auditRules() []ciRule {
+	watched.RLock()
+	defer watched.RUnlock()
+	return watched.audit
 }
