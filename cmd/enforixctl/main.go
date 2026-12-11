@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/diag"
 	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
@@ -40,6 +41,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
   assess                                   run the Windows security assessment now
   licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
   recovery enter -reason R | exit
+  logs [-lines N]                          Application log: newest service messages (default 200)
   diagnostics [-out DIR]                   support zip (no personal data); default: current folder
   uninstall-authorize         allow uninstalling ENFORIX for 15 minutes (ENFORIX administrator)
   lan      status | share COLLECTOR-ID | stop | collect [-out DIR] PC...   office network reports
@@ -124,6 +126,16 @@ func main() {
 		days := fs.Int("days", 7, "days")
 		fs.Parse(args)
 		show(do("events.list", map[string]any{"kind": *kind, "days": *days}))
+	case "logs":
+		fs := flag.NewFlagSet("logs", flag.ExitOnError)
+		n := fs.Int("lines", 200, "lines")
+		fs.Parse(args)
+		var r applog.Result
+		json.Unmarshal(do("logs.tail", map[string]int{"lines": *n}), &r)
+		if !r.Exists {
+			fmt.Println(r.Note)
+		}
+		fmt.Println(r.Text)
 	case "verify":
 		show(do("verify.run", nil))
 	case "report":

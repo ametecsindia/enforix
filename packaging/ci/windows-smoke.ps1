@@ -57,6 +57,10 @@ Check 'Diagnostics zip without PC or user name' {
   foreach ($p in @($env:COMPUTERNAME, $env:USERNAME)) { if ($p -and $all -match [regex]::Escape($p)) { throw "contains '$p'" } }
   "$($z.Name) $([math]::Round($z.Length/1KB)) KB"
 }
+Check 'Application log (Help & Support) shows the service messages' {
+  $r = Ctl @('logs', '-lines', '100'); if ($r -notmatch 'ENFORIX service \S+ starting') { throw "no start-up line: $r" }
+  if (-not (Test-Path 'C:\ProgramData\ENFORIX\logs\enforix.log')) { throw 'log file missing' }; ($r -split "`n" | Select-Object -Last 1)
+}
 Check 'Windows security assessment (PowerShell collector)' { $r = Ctl @('assess'); if ($r -notmatch 'OSCaption|os_caption|results') { throw $r.Substring(0, [math]::Min(400, $r.Length)) }; 'collected' }
 Check 'Endpoint assessment report (PDF, CSV, evidence)' {
   Ctl @('report', '-out', $Out) | Out-Null
