@@ -31,20 +31,51 @@ func when(t *time.Time) string {
 // CSS is shared with the Customer Portal.
 const CSS = portal.CSS
 
-var nav = [][2]string{{"/", "Dashboard"}, {"/customers", "Customers"}, {"/licences", "Licences"}, {"/pcs", "PCs"}, {"/trials", "Free trials"}, {"/orders", "Orders & invoices"}, {"/plans", "Plans & pricing"},
-	{"/tickets", "Support tickets"}, {"/offline", "Offline activation"}, {"/releases", "Releases & updates"}, {"/reports", "Reports & exports"}, {"/audit", "Audit log"}, {"/logs", "Application log"},
-	{"/settings", "Settings & system"}, {"/staff", "Staff accounts"}, {"/password", "Change password"}}
+var nav = [][2]string{{"/", "Dashboard"},
+	{"", "Sales"}, {"/customers", "Customers"}, {"/licences", "Licences"}, {"/pcs", "PCs"}, {"/trials", "Free trials"}, {"/orders", "Orders & invoices"}, {"/plans", "Plans & pricing"},
+	{"", "Service"}, {"/tickets", "Support tickets"}, {"/offline", "Offline activation"}, {"/releases", "Releases & updates"},
+	{"", "Insight"}, {"/reports", "Reports & exports"}, {"/audit", "Audit log"}, {"/logs", "Application log"},
+	{"", "Administration"}, {"/settings", "Settings & system"}, {"/staff", "Staff accounts"}, {"/password", "Change password"}}
+
+// pageHelp is the "i" text beside each page title.
+var pageHelp = map[string]string{
+	"/":          "Today's numbers and anything that needs a person: renewals, unpaid orders, open tickets and silent PCs.",
+	"/customers": "Every organisation that uses ENFORIX. Open one to see its licences, PCs, orders, portal users and tickets.",
+	"/licences":  "Every subscription: how many PCs were bought, how many are used and when each one ends.",
+	"/pcs":       "Every PC that holds a licence, with its last check-in. Only machine details are kept here.",
+	"/trials":    "PCs on a free trial. Each PC can get one trial; an owner can reset it.",
+	"/orders":    "Orders, payments, GST invoices, credit notes and autopay. Record a bank transfer here.",
+	"/plans":     "The Standard licence price per PC per year that the website and portal show.",
+	"/tickets":   "Questions from customers. Reply here; the customer gets an e-mail.",
+	"/offline":   "Make a licence file for a PC that has no internet, from its request file.",
+	"/releases":  "Upload a new ENFORIX installer. It becomes the portal download and the automatic update.",
+	"/reports":   "Totals by month and state, and downloads of every list as a spreadsheet.",
+	"/audit":     "Every change made by staff, customers and PCs, chained so that any edit can be detected.",
+	"/logs":      "Technical messages from the server for the last 30 days: requests, sign-ins and errors.",
+	"/settings":  "Free trial length, e-mail sending, payments and server health.",
+	"/staff":     "Who can sign in to Central and what each person may do.",
+	"/password":  "Change your own Central password.",
+}
 
 func (c *Central) page(w http.ResponseWriter, s *sess, title, body string) {
-	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + e(title) + ` · ENFORIX Central</title><style>` + CSS + `</style><aside><div class="b"><img src="` + shieldURI + `" alt=""><div><b>ENFORIX Central</b><small>Enforce. Protect. Comply.</small></div></div>`)
-	b.WriteString(portal.Nav(s.Path, nav, func(p string) bool {
+	navHTML := portal.Nav(s.Path, nav, func(p string) bool {
 		return (p == "/staff" && s.Role != Owner) || ((p == "/offline" || p == "/logs") && rank[s.Role] < rank[Admin])
-	}, map[string]string{"/subscriptions/": "/customers", "/activations/": "/customers", "/portal-users/": "/customers", "/invoices/": "/orders", "/export/": "/reports"}))
-	b.WriteString(`<div class="me">` + e(s.Name) + ` · ` + e(s.Role) + `<br>` + e(s.Email) + `<form method="post" action="/logout">` + csrf(s) + `<button style="margin-top:6px">Sign out</button></form></div></aside><main><h1>` + e(title) + `</h1>` + body + `</main><script src="/static/pw.js" defer></script></html>`)
+	}, map[string]string{"/subscriptions/": "/customers", "/activations/": "/customers", "/portal-users/": "/customers", "/invoices/": "/orders", "/export/": "/reports"})
+	foot := "Ametecs staff only"
+	if c.Version != "" {
+		foot += " · build " + c.Version
+	}
+	help := ""
+	for _, n := range nav {
+		if n[0] != "" && n[0] == s.Path {
+			help = pageHelp[n[0]]
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(b.String()))
+	w.Write([]byte(portal.Shell(title+" · ENFORIX Central", "ENFORIX Central", "Enforce. Protect. Comply.", navHTML, foot, title, help, s.Name, roleName[s.Role]+" · "+s.Email, "/logout", csrf(s), body)))
 }
+
+var roleName = map[Role]string{Owner: "Owner", Admin: "Admin", Support: "Support (read-only)"}
 
 func (c *Central) bare(w http.ResponseWriter, title, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

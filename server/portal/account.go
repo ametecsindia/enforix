@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"enforix.in/enforix/pkg/passwd"
+	"enforix.in/enforix/server/licensing"
 )
 
 // PublicURL is the portal address used in e-mailed links. It is fixed, never
@@ -49,6 +50,10 @@ func (p *Portal) sendSetPassword(ctx context.Context, userID, email, subject, in
 
 func (p *Portal) forgot(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
+	if !licensing.RateAllow(r.Context(), p.DB, "portal-forgot:"+licensing.ClientIP(r), 10, time.Hour) {
+		p.bare(w, "Reset password", forgotForm("Too many requests from this network. Wait an hour and try again."))
+		return
+	}
 	var id string
 	var recent bool
 	// ponytail: one link per account per 2 minutes; nginx rate-limits the address too

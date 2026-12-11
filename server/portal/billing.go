@@ -236,7 +236,7 @@ func (p *Portal) payRazorpay(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	url, err := p.startPayment(r.Context(), u, o, r.FormValue("autopay") == "1")
 	if err != nil {
-		p.page(w, u, "Checkout", note("The payment could not be started: "+err.Error()+" Please try again in a minute or open a support ticket.", true)+`<p><a href="/pay/`+e(o.ID)+`">Back to checkout</a></p>`)
+		p.page(w, u, "Checkout", note("The payment could not be started: "+ErrText(err)+" Please try again in a minute or open a support ticket.", true)+`<p><a href="/pay/`+e(o.ID)+`">Back to checkout</a></p>`)
 		return
 	}
 	// A link, not a redirect: CSP form-action 'self' must not block the jump to Razorpay.
@@ -246,7 +246,7 @@ func (p *Portal) payRazorpay(w http.ResponseWriter, r *http.Request, u *user) {
 func (p *Portal) cancelAutopay(w http.ResponseWriter, r *http.Request, u *user) {
 	msg := "Automatic renewal cancelled. Your licences stay active until the end of the period already paid."
 	if err := p.CancelAutopay(r.Context(), r.PathValue("id"), u.CustomerID); err != nil {
-		msg = "Could not cancel: " + err.Error()
+		msg = "Could not cancel: " + ErrText(err)
 	}
 	p.invoicesWith(w, r, u, note(msg, false))
 }
@@ -336,7 +336,7 @@ func (p *Portal) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if code, err := p.fulfil(ctx, ev.OrderID, ev.PaymentID, "payment:"+ev.PaymentID, "webhook", ""); err != nil {
-		http.Error(w, err.Error(), code) // gateway retries
+		http.Error(w, ErrText(err), code) // gateway retries
 		return
 	}
 	w.Write([]byte("ok"))

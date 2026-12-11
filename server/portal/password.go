@@ -3,6 +3,7 @@ package portal
 import (
 	"net/http"
 	"strings"
+	"unicode"
 )
 
 // Password rules shared by the portal and Central (user decision 2026-12-09:
@@ -25,14 +26,44 @@ func PasswordProblem(pw, again, email string) string {
 		return "Your password cannot be only spaces."
 	case local != "" && strings.EqualFold(pw, local) || strings.EqualFold(pw, email):
 		return "Do not use your e-mail address as your password."
+	case local != "" && len(local) >= 4 && strings.Contains(strings.ToLower(pw), local):
+		return "Do not include your e-mail name in your password."
+	case commonPassword(pw):
+		return "That password is too easy to guess. Choose one that is not a common word or number pattern."
+	case kinds(pw) < 2:
+		return "Mix at least two of: letters, numbers and symbols (for example a word with a number)."
 	case pw != again:
 		return "The two passwords do not match. Type the same password in both boxes."
 	}
 	return ""
 }
 
+// kinds counts letters, digits and other characters used (0-3).
+func kinds(pw string) int {
+	var l, d, o int
+	for _, r := range pw {
+		switch {
+		case unicode.IsLetter(r):
+			l = 1
+		case unicode.IsDigit(r):
+			d = 1
+		default:
+			o = 1
+		}
+	}
+	return l + d + o
+}
+
+// ponytail: short list of the passwords tried first by attackers; a breach-list lookup would need a network call
+var common = map[string]bool{"password": true, "password1": true, "password12": true, "password123": true, "password@123": true, "passw0rd": true, "p@ssw0rd": true, "p@ssword": true,
+	"12345678": true, "123456789": true, "1234567890": true, "qwerty123": true, "qwertyuiop": true, "admin123": true, "admin@123": true, "welcome1": true, "welcome123": true, "welcome@123": true,
+	"india123": true, "india@123": true, "enforix1": true, "enforix123": true, "enforix@123": true, "ametecs123": true, "ametecs@123": true, "iloveyou1": true, "abc12345": true, "abcd1234": true, "test1234": true, "test@123": true}
+
+func commonPassword(pw string) bool { return common[strings.ToLower(pw)] }
+
 // PasswordJS adds a show/hide eye button to every password box and live
-// hints (minimum length, matching repeat box). Served from /static/pw.js so
+// hints (minimum length, matching repeat box), the price calculator, copy
+// buttons and the "Nothing here yet" row of empty tables. Served from /static/pw.js so
 // the strict CSP only needs script-src 'self'.
 const PasswordJS = `(function(){
 var eye='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -53,6 +84,8 @@ document.querySelectorAll('input[type=password]').forEach(function(i){
 var q=document.getElementById('calc-qty');if(q){var f=function(v){return '\u20b9'+(v/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});},c=function(){
  var n=Math.max(1,Math.floor(+q.value||1)),u=+q.getAttribute('data-unit'),s=n*u,g=Math.round(s*(+q.getAttribute('data-gst'))/10000);
  document.getElementById('calc-sub').textContent=f(s);document.getElementById('calc-gst').textContent=f(g);document.getElementById('calc-tot').textContent=f(s+g);};q.addEventListener('input',c);c();}
+document.querySelectorAll('main table').forEach(function(t){if(t.querySelector('td'))return;var n=t.querySelectorAll('th').length;if(!n)return;
+ var c=t.insertRow(-1).insertCell(0);c.colSpan=n;c.className='empty';c.innerHTML='<b>Nothing here yet</b>Entries appear here as soon as there are any.';});
 document.querySelectorAll('button[data-copy]').forEach(function(b){b.addEventListener('click',function(){
  var t=b.getAttribute('data-copy'),l=b.textContent;
  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied';},function(){b.textContent='Select and copy';}).then(function(){setTimeout(function(){b.textContent=l;},1500);});

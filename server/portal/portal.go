@@ -203,10 +203,12 @@ type user struct {
 	Path                                              string // for the sidebar
 }
 
-const cookieName = "enfx_portal"
+const cookieBase = "enfx_portal"
+
+func (p *Portal) cookieName() string { return CookieName(cookieBase, p.Secure) }
 
 func (p *Portal) session(r *http.Request) *user {
-	ck, err := r.Cookie(cookieName)
+	ck, err := r.Cookie(p.cookieName())
 	if err != nil {
 		return nil
 	}
@@ -228,7 +230,7 @@ func (p *Portal) startSession(w http.ResponseWriter, r *http.Request, userID str
 	tok := randToken(32)
 	now := p.now()
 	p.DB.Exec(r.Context(), `INSERT INTO portal_sessions(token_hash,user_id,csrf,created_at,seen_at) VALUES($1,$2,$3,$4,$4)`, hashToken(tok), userID, randToken(24), now)
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: p.Secure, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
+	http.SetCookie(w, &http.Cookie{Name: p.cookieName(), Value: tok, Path: "/", HttpOnly: true, Secure: p.Secure, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
 }
 
 // guard: signed in, e-mail verified, CSRF checked on POST. Tenant isolation:
@@ -333,15 +335,5 @@ func (p *Portal) Handler() http.Handler {
 	m.Handle("POST /support/{id}", Limit(p.guard(p.replyTicket)))
 	m.HandleFunc("GET /support/{id}/files/{fid}", p.guard(p.ticketFile))
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
-	return headers(m)
-}
-
-func headers(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Cache-Control", "no-store")
-		h.ServeHTTP(w, r)
-	})
+	return Harden(m, "ENFORIX Customer Portal", p.Secure)
 }
