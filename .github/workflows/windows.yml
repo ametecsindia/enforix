@@ -55,6 +55,20 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq wixl msitools python3-pil fonts-inter
           bash packaging/msi/build.sh 0.1.1 dist/windows-amd64
           bash packaging/msi/build.sh 0.1.0 dist/windows-amd64   # older package, to test in-place upgrade
+          bash packaging/msi/build.sh 0.1.99 dist/windows-amd64  # this build, newer than every release (lifecycle job)
+      - name: Real previous releases (built from their release commits) + lifecycle policy
+        run: |
+          go run ./packaging/ci/mkpolicy > dist/ci/lifecycle-policy.json
+          for rel in 0.1.8:00361ca 0.1.9:71700f4 0.1.10:f7d0a57; do
+            v=${rel%%:*}; c=${rel##*:}
+            git fetch -q --no-tags origin "$c" && git worktree add -q "$RUNNER_TEMP/r$v" FETCH_HEAD
+            ( cd "$RUNNER_TEMP/r$v" && cat "$GITHUB_WORKSPACE/dist/ci/ci-issuer.pem" >> cmd/enforix-service/issuer_keys.pem && mkdir -p bin dist &&
+              for x in enforix-service enforixctl enforix-consolidator; do GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$v" -o bin/ ./cmd/$x; done &&
+              GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.Version=$v" -o bin/ ./cmd/enforix-desktop &&
+              bash packaging/msi/build.sh "$v" "$PWD/bin" )
+            mkdir -p dist/old && cp "$RUNNER_TEMP/r$v/dist/ENFORIX-$v-x64.msi" dist/old/
+          done
+          ls -la dist/old
       - uses: actions/upload-artifact@v4
         with:
           name: enforix-windows
@@ -62,8 +76,11 @@ jobs:
             dist/windows-amd64/*.exe
             dist/ENFORIX-0.1.0-x64.msi
             dist/ENFORIX-0.1.1-x64.msi
+            dist/ENFORIX-0.1.99-x64.msi
             dist/ci/ci-licence.json
             dist/ci/ci-issuer.pem
+            dist/ci/lifecycle-policy.json
+            dist/old/*.msi
           retention-days: 7
 
   windows:
@@ -107,6 +124,35 @@ jobs:
         with:
           name: windows-smoke-logs
           path: smoke-out
+          retention-days: 7
+
+  # Installer lifecycle from each real previous release under enforcement:
+  # refused uninstall, upgrade, repair, same MSI again, allowed uninstall.
+  lifecycle:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ['0.1.8', '0.1.9', '0.1.10']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: enforix-windows, path: artifact }
+      - name: ${{ matrix.from }} -> this build
+        shell: pwsh
+        run: >
+          New-Item -ItemType Directory old, new | Out-Null;
+          Copy-Item "artifact\old\ENFORIX-${{ matrix.from }}-x64.msi" old\;
+          Copy-Item artifact\ENFORIX-0.1.99-x64.msi new;
+          ./packaging/ci/lifecycle.ps1 -OldMsi "$PWD\old\ENFORIX-${{ matrix.from }}-x64.msi" -NewMsi "$PWD\new\ENFORIX-0.1.99-x64.msi"
+          -Policy "$PWD\artifact\ci\lifecycle-policy.json" -LicenceFile "$PWD\artifact\ci\ci-licence.json" -Out "$PWD\lifecycle-out"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lifecycle-${{ matrix.from }}
+          path: lifecycle-out
           retention-days: 7
 
   # Next WebView2 versions (Edge Beta/Dev channels) used by the same desktop app through
