@@ -39,7 +39,7 @@ func (AppRestrictions) Desired(states map[string]*policy.CategoryState) (Desired
 		switch st.Action {
 		case policy.Block:
 			d.set(msiKey, "DisableMSI", winreg.DWORD(1))
-			notes = append(notes, "app_installers: MSI packages are blocked for everyone, including administrators; use emergency recovery to install approved software. EXE installers are covered by application blocking rules only.")
+			notes = append(notes, "app_installers: setup files (.msi) started by normal Windows users are blocked; installs run by a Windows administrator, and ENFORIX updates, still work. Setup programs (.exe) are blocked only when listed as application rules.")
 		case policy.Audit:
 			notes = append(notes, "app_installers: audit only; Windows Installer records installs in the Application event log (source MsiInstaller).")
 		}

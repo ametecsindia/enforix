@@ -329,7 +329,7 @@ func (e *Engine) verify(p *policy.Policy, compiled map[string]*policy.CategorySt
 			}
 		}
 		if c.Limitation != "" {
-			r.Detail += " Limitation: " + c.Limitation
+			r.Detail += " Note: " + c.Limitation
 		}
 		out = append(out, r)
 	}

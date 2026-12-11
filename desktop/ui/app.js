@@ -23,7 +23,7 @@ function plainDetail(c) {
     [/^no enforcement values required/, 'Nothing needs to change in Windows for this setting.'],
     [/^App Control policy is active/, 'Windows App Control rules are active on this PC.'],
     [/^App Control policy is not active/, 'Windows App Control rules are not active. Apply the policy again; if it stays like this, send the diagnostics file from Help & Support.'],
-    [/^audit only/, 'Recorded, not blocked (Audit). Change it to Block when you are ready.'],
+    [/^audit only/, 'Recorded, not blocked yet. The ENFORIX administrator can click Change to Block to start blocking it.'],
     [/not available in this build|cannot be enforced by the machine-wide/, 'Not available in this version of ENFORIX, so nothing is blocked.'],
     [/ approved by .* at /, 'Approved: ' + d.replace(/ at \S+ \((permanent|until (\S+))\)$/, (m, a, u) => u ? ', ends ' + IST(u) : '')],
     [/^no verification available/, 'Set; ENFORIX cannot test this one automatically.'],
@@ -293,6 +293,13 @@ const targetText = (t) => { t = t || {}; const out = [];
   if (t.device_class) out.push(t.device_class);
   return out.join(', ') || (t.any ? 'Everything in this control' : '-'); };
 
+// Overview (tester 2026-12-11: "It shows Audit... how to change it to Enforce?"): a rule recorded only, in an
+// enforced policy, gets a Change to Block button on its own row.
+function toBlockBtn(c, st) {
+  if (!isAdmin() || !st.policy || st.policy.mode !== 'enforce' || !/^audit only/.test(c.detail || '')) return '';
+  const r = ((S.current && S.current.policy.rules) || []).find((x) => x.id === c.id); const cat = r && S.catalog.find((x) => x.ID === r.category);
+  return r && cat && cat.Actions.includes('block') ? `<div style="margin-top:6px"><button class="p" data-toblock="${esc(c.id)}">Change to Block</button></div>` : '';
+}
 function categoryTable(module, locked) {
   const cats = S.catalog.filter((c) => c.Module === module);
   return `${actionLegend([...new Set(cats.filter((c) => c.Status !== 'planned' && !(c.Actions.length === 1 && c.Actions[0] === 'audit')).flatMap((c) => c.Actions))])}<table><tr><th>Control</th><th>Setting</th><th>How it works</th><th>Last check on this PC</th></tr>${cats.map((c) => {
@@ -392,7 +399,7 @@ PAGES.overview = async () => {
     <div class="card kpi"><div class="v">${lic && lic.state !== 'not_activated' ? esc(lic.days_remaining) : '—'}</div><div class="l">Licence days remaining · ${esc(lic ? lic.state.replace(/_/g, ' ') : 'unknown')}${lic && lic.licence && lic.licence.trial ? ' · free trial' : ''}</div></div>
   </div>
   ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Check of each setting <button id="reverify">Check now</button></h3>
-    ${cs.length ? `<table><tr><th>Setting</th><th>Result</th><th>What it means</th></tr>${cs.map((c) => `<tr><td><b>${esc(String(c.title).replace(/_/g, " "))}</b><small class="muted">${esc(c.id)}</small></td><td>${badge(c.status)}</td><td><small>${esc(plainDetail(c))}</small>${plainDetail(c) !== c.detail ? `<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(c.detail)}</small></details>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}${cs.length ? statusLegend() : ''}
+    ${cs.length ? `<table><tr><th>Setting</th><th>Result</th><th>What it means</th></tr>${cs.map((c) => `<tr><td><b>${esc(String(c.title).replace(/_/g, " "))}</b><small class="muted">${esc(c.id)}</small></td><td>${badge(c.status)}${toBlockBtn(c, st)}</td><td><small>${esc(plainDetail(c))}</small>${plainDetail(c) !== c.detail ? `<details><summary class="muted"><small>Technical detail</small></summary><small class="mono">${esc(c.detail)}</small></details>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No policy controls to verify yet.</div>'}${cs.length ? statusLegend() : ''}
     ${S.verify ? `<p class="muted">Audit log: ${S.verify.log_records} records, ${S.verify.log_broken_at ? `<b style="color:var(--fail)">integrity broken at record ${S.verify.log_broken_at}</b>` : 'hash chain intact'}.</p>` : ''}</div>`
       : `<div class="note" style="margin-top:16px">This computer is protected by your organisation's ENFORIX security policy. Contact your IT administrator for exceptions. ENFORIX does not take screenshots, record your screen, log keystrokes or track your browsing.</div>`}
   </div>`;
@@ -801,7 +808,7 @@ async function saveFiles(files) {
 
 function bind(page) {
   document.querySelectorAll('select + small.ah').forEach((n) => n.previousElementSibling.addEventListener('change', (e) => { n.textContent = ACTION_HELP[e.target.value] || ''; }));
-  document.querySelectorAll('select[data-cat]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => setCategory(p, s.dataset.cat, s.value), `${s.dataset.cat} → ${s.value}`));
+  document.querySelectorAll('select[data-cat]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => setCategory(p, s.dataset.cat, s.value), `${(S.catalog.find((c) => c.ID === s.dataset.cat) || {}).Title || s.dataset.cat}: ${actionLabel[s.value] || s.value}`));
   document.querySelectorAll('select[data-webcat]').forEach((s) => s.onchange = async () => {
     const t = await api('templates.get', { id: 'banking-recovery-agency' });
     applyPolicyEdit((p) => { p.web_categories = p.web_categories || {}; p.web_categories[s.dataset.webcat] = t.policy.web_categories[s.dataset.webcat];
@@ -819,6 +826,8 @@ function bind(page) {
   document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = async () => { const reason = prompt('Reason for revoking this exception'); if (!reason) return; try { showApplyResult(await api('exception.remove', { id: b.dataset.delexc, reason }), 'exception revoked'); } catch (e) { flash('Not saved: ' + e.message, false); } });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = async () => { el.disabled = true; try { await fn(el); } catch (e) { toast(e.message, true); } finally { el.disabled = false; } }; };
   on('reverify', () => route());
+  document.querySelectorAll('[data-toblock]').forEach((b) => b.onclick = () => { const id = b.dataset.toblock; const r = S.current.policy.rules.find((x) => x.id === id);
+    applyPolicyEdit((p) => { (p.rules || []).forEach((x) => { if (x.id === id) x.action = 'block'; }); }, `${r.title || id} is now blocked`); });
   on('addapp', () => { const f = $('#newapp').value.trim().replace(/^.*[\\/]/, '');
     if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) throw new Error('Enter the program file name, for example anydesk.exe');
     return applyPolicyEdit((p) => addItem(p, 'app_execution', { path: f }, $('#newappact').value, 'Application: ' + f), `${actionLabel[$('#newappact').value]} ${f}`); });
