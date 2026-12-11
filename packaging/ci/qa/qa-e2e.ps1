@@ -51,11 +51,23 @@ function LiveEffect($ch, $url, [scriptblock]$change, [string]$want, [int]$limit 
   while (-not $hit -and (Get-Date) -lt $deadline) { Start-Sleep 1; $hit = & $find $t0 }
   $gp = @(Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-GroupPolicy/Operational'; Id = 4004, 4006, 8004, 8006; StartTime = $tStart.AddSeconds(-1) } -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id)@+$([int]($_.TimeCreated - $tStart).TotalSeconds)s" }) -join ','
   if (-not $hit) {
-    # Diagnosis: does a manual Group Policy refresh make the open browser re-read its policy?
-    $t1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); gpupdate /target:computer /force | Out-Null
-    $d2 = (Get-Date).AddSeconds(45); $hit2 = $null; while (-not $hit2 -and (Get-Date) -lt $d2) { Start-Sleep 1; $hit2 = & $find $t1 }
+    # Diagnosis, in order, each 30 s: gpupdate as SYSTEM, gpupdate as admin, the browser's own Reload policies.
+    $diag = @(); $hit2 = $null
+    foreach ($how in 'gpupdate as SYSTEM', 'gpupdate as admin', 'chrome://policy Reload policies') {
+      $t1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+      switch ($how) {
+        'gpupdate as SYSTEM' { schtasks /create /tn EnfxQaGp /ru SYSTEM /sc once /st 23:59 /tr 'gpupdate.exe /target:computer /force' /f | Out-Null; schtasks /run /tn EnfxQaGp | Out-Null }
+        'gpupdate as admin' { gpupdate /target:computer /force | Out-Null }
+        default { Set-Content "$log.reload" 'x' }
+      }
+      $d2 = (Get-Date).AddSeconds(30); while (-not $hit2 -and (Get-Date) -lt $d2) { Start-Sleep 1; $hit2 = & $find $t1 }
+      $diag += "$how -> $(if ($hit2) { "$want after $([math]::Round(([int64]($hit2 -split ' ')[0] - $t1)/1000,1)) s" } else { 'no change' })"
+      if ($hit2) { break }
+    }
+    schtasks /delete /tn EnfxQaGp /f 2>$null | Out-Null
+    $rl = (Get-Content $log | Select-String 'RELOAD' | ForEach-Object { $_.Line }) -join ' '
     Stop-Process $p -Force -ErrorAction SilentlyContinue
-    throw "still not $want in the open browser $limit s after saving (GP refresh events after save: $(if ($gp) { $gp } else { 'none' })); after a manual 'gpupdate /force': $(if ($hit2) { "$want after $([math]::Round(([int64]($hit2 -split ' ')[0] - $t1)/1000,1)) s" } else { "still not $want after 45 s" })"
+    throw "still not $want in the open browser $limit s after saving (GP refresh events after save: $(if ($gp) { $gp } else { 'none' })); then: $($diag -join '; ') $rl"
   }
   Stop-Process $p -Force -ErrorAction SilentlyContinue
   "$([math]::Round(([int64]($hit -split ' ')[0] - $t0) / 1000, 1)) s (GP refresh events: $gp)"

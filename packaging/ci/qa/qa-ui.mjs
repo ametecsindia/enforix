@@ -51,7 +51,14 @@ if (mode === 'check') {
 } else if (mode === 'live') {
   const [ch, url, log, secs] = a; const br = await launch(ch, false); /* a real window, like a person's browser */ const page = await (await br.newContext()).newPage();
   const end = Date.now() + +secs * 1000;
-  while (Date.now() < end) { const r = await visit(page, url); fs.appendFileSync(log, `${Date.now()} ${r.blocked ? 'BLOCKED' : 'OPEN'} ${r.error || r.title || ''}\n`); await page.waitForTimeout(1000); }
+  while (Date.now() < end) {
+    if (fs.existsSync(log + '.reload')) { // diagnosis: the browser's own "Reload policies" button
+      fs.unlinkSync(log + '.reload'); const pp = await br.contexts()[0].newPage();
+      try { await pp.goto(`${ch === 'msedge' ? 'edge' : 'chrome'}://policy`); await pp.getByRole('button', { name: /reload policies/i }).first().click(); await pp.waitForTimeout(1500); fs.appendFileSync(log, `${Date.now()} RELOADCLICKED\n`); }
+      catch (e) { fs.appendFileSync(log, `${Date.now()} RELOADFAILED ${String(e.message).split('\n')[0]}\n`); }
+      await pp.close();
+    }
+    const r = await visit(page, url); fs.appendFileSync(log, `${Date.now()} ${r.blocked ? 'BLOCKED' : 'OPEN'} ${r.error || r.title || ''}\n`); await page.waitForTimeout(1000); }
   await br.close(); out({ done: true });
 } else if (mode === 'crawl') {
   const [port, dir] = a; const { b, page, dialogs } = await app(port);
