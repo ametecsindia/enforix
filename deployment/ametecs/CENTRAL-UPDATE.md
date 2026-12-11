@@ -1,6 +1,14 @@
-# Update the Licence Manager (build d83d157: publish updates from Central + Application log)
+# Update the Licence Manager (build 164554d: premium design + security, includes d83d157)
 
-Build d83d157 = 4a33259 (free trial for every e-mail type) plus:
+Build 164554d = d83d157 (publish updates from Central + Application log, below) plus:
+
+- **New look for Central and the customer portal**: grouped Central menu (Sales, Service, Insight, Administration), title bar with your name and Sign out, an "i" help icon beside every page title, cleaner tables, forms, buttons and status tags, "Nothing here yet" in empty tables, a Menu button on phones, redesigned sign-in pages.
+- **Security**: forms sent from another website are refused; HSTS, clickjacking and browser-permission headers on every page; session cookies locked to the exact site (`__Host-`); a plain error page instead of a crash; portal limits on sign-in, sign-up, forgot-password and verification e-mails per network/account; portal passwords must mix letters with numbers or symbols, cannot be a common password and cannot contain the e-mail name (existing passwords keep working); Central sign-outs are in the audit log.
+- **Once after the update everybody is signed out** (staff and customers) because the session cookie name changed. Just sign in again.
+
+If d83d157 is already installed, step 3's publish-service lines just rewrite the same files: safe to run again.
+
+Also in d83d157:
 
 - **Central → Releases & updates**: upload the MSI and it becomes the portal download and the automatic update for installed PCs. No server command. Optional "What's new" text (shown on PCs) and "Security fix". Older uploads have **Make automatic update**. The update key stays in /root/enforix-keys: a small root-only service (`enforix-publish`) signs when Central asks; the web service never reads the key.
 - **Central → Application log** (admin and owner): every request, sign-in, failed sign-in, PC activation and check-in, refused request with the reason, audit action, e-mail sent or failed, kept 30 days (survives restarts). Filters by level and text. No passwords, codes or tokens.
@@ -12,13 +20,13 @@ Run as `gulab` (the "could not change directory to /home/gulab" line from the ba
 
 ```bash
 # 1. Download the two files (paste your GitHub token when asked) and check them
-cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && for f in licence-manager enfx-keytool; do curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o $f "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/$f?ref=claude/project-thread-5iktv3"; done; unset T
-printf '%s\n' "cc430a3997cbfd07314e7318962770cfb41ff41d6cc3ef753d199880d42bb8e3  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && for f in licence-manager enfx-keytool; do curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o $f "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/$f?ref=claude/project-thread-cdlcjo"; done; unset T
+printf '%s\n' "0455b0cc2f2ca8b4ac42394e3dd4bfb28c97092255eb3a79c4e5cb7900288b01  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
 # must print: licence-manager: OK and enfx-keytool: OK
 
 # 2. Back up the database and keep the current files
 sudo install -d -m 0700 /var/backups/enforix
-cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-d83d157.dump > /dev/null; cd ~
+cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-164554d.dump > /dev/null; cd ~
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
 sudo cp -p /opt/enforix/bin/enfx-keytool /opt/enforix/bin/enfx-keytool.prev
 
@@ -57,7 +65,7 @@ curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
 ```
 
-Expected: `OK` twice, then `active` twice, `version=d83d157`, `Central 200`, `Portal 200`.
+Expected: `OK` twice, then `active` twice, `version=164554d`, `Central 200`, `Portal 200`.
 
 Then in Central → **Releases & updates**: for the next version (0.1.10) type the version, choose the MSI, add a line of "What's new" and click **Upload**: it becomes the portal download and the automatic update. The Automatic update box shows "✓ Ready". **Application log** shows the request lines; **Audit log → Verify audit trail** shows "Intact".
 
