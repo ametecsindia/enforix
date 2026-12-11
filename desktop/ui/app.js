@@ -647,15 +647,29 @@ async function eventsFiltered(kind) {
   const words = (q.q || '').toLowerCase().split(/\s+/).filter(Boolean);
   return evs.filter((e) => { const t = new Date(e.ts); return (!from || t >= from) && (!to || t <= to) && words.every((w) => evText(e).includes(w)); });
 }
+// Live (tester 2026-12-11: "Security events tab is not refreshing"): while the page is open, new entries
+// appear within ~3 s, highlighted; nothing is re-drawn while the administrator is typing in the search.
+S.evSeen = {}; S.evTop = {};
+setInterval(async () => {
+  const kind = { events: 'security', auditlog: 'admin' }[location.hash.slice(1)];
+  if (!kind || document.hidden || (document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) || document.querySelector('.modal')) return;
+  try {
+    const top = ((await api('events.list', { kind, days: 1, limit: 1 })) || [])[0];
+    if (!top || top.seq === S.evTop[kind]) return;
+    const m = $('main'), y = m.scrollTop; S.evSeen[kind] = S.evTop[kind] || 0;
+    m.innerHTML = await PAGES[location.hash.slice(1)](); bind(location.hash.slice(1)); m.scrollTop = y;
+  } catch { /* service busy: try again next tick */ }
+}, 3000);
 async function eventsPage(kind, title, sub) {
   const q = S.evq[kind], evs = await eventsFiltered(kind);
+  if (evs.length && !(q.q || q.from || q.to)) S.evTop[kind] = Math.max(...evs.map((e) => e.seq || 0));
   const filtered = q.q || q.from || q.to;
   return head(title, sub, (kind === 'admin' ? '<button id="chain">Verify log integrity</button>' : '') + (isAuditor() ? '<button id="evcsv">Export CSV</button>' : '') + exportBtn(kind === 'admin' ? 'administrator-audit' : 'security-violations')) + `<div class="wrap">
   <div class="card"><h3>Search the log</h3><div class="row"><input id="evq" data-kind="${kind}" value="${esc(q.q || '')}" placeholder="Contains… e.g. USB, policy, blocked, a user name" style="flex:1;min-width:240px">
     <label style="margin:0">From <input type="datetime-local" id="evfrom" value="${esc(q.from || '')}"></label><label style="margin:0">To <input type="datetime-local" id="evto" value="${esc(q.to || '')}"></label>
     <button class="p" id="evgo">Search</button>${filtered ? '<button id="evclear">Clear</button>' : ''}<span class="muted">${evs.length} ${evs.length === 1 ? 'entry' : 'entries'}${filtered ? '' : ' in the last 90 days'}</span></div></div>
-  <div class="card" style="margin-top:16px">${evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr><td>${IST(e.ts)}</td><td><b>${esc(e.title || EVENT_TEXT[e.type] || e.type)}</b><div>${esc(e.summary || '')}</div>${(e.refs || []).length ? `<details><summary class="muted"><small>Reference details</small></summary><table class="refs">${e.refs.map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>` : ''}</td><td>${esc(e.by || e.actor || '')}</td></tr>`).join('')}</table>` : `<div class="empty">${filtered ? 'No entries match the search.' : 'No events in the last 90 days.'}</div>`}</div>
-  <p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
+  <div class="card" style="margin-top:16px">${evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr${e.seq > (S.evSeen[kind] || Infinity) ? ' class="newrow"' : ''}><td>${IST(e.ts)}</td><td><b>${esc(e.title || EVENT_TEXT[e.type] || e.type)}</b><div>${esc(e.summary || '')}</div>${(e.refs || []).length ? `<details><summary class="muted"><small>Reference details</small></summary><table class="refs">${e.refs.map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>` : ''}</td><td>${esc(e.by || e.actor || '')}</td></tr>`).join('')}</table>` : `<div class="empty">${filtered ? 'No entries match the search.' : 'No events in the last 90 days.'}</div>`}</div>
+  ${kind === 'security' ? '<p class="muted">This page updates by itself: new entries appear within a few seconds, highlighted. Blocked website visits are not listed: Chrome and Edge block those sites themselves and do not report each visit to Windows.</p>' : ''}<p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
 }
 PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, conflict, drift and service health events');
 PAGES.auditlog = () => eventsPage('admin', 'Audit Logs', 'Every administrator action with Windows identity');
