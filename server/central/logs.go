@@ -3,6 +3,7 @@ package central
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"enforix.in/enforix/pkg/applog"
 )
@@ -13,28 +14,36 @@ import (
 func (c *Central) logsPage(w http.ResponseWriter, r *http.Request, s *sess) {
 	n, _ := strconv.Atoi(r.FormValue("lines"))
 	n = applog.ClampLines(n)
-	res := applog.Result{Note: "The application log is not available on this server."}
-	if c.Log != nil {
-		res = c.Log.Tail(n)
-	}
+	level, q := r.FormValue("level"), strings.TrimSpace(r.FormValue("q"))
+	res := c.Log.Tail(r.Context(), n, level, q)
 	opt := ""
 	for _, v := range []int{100, 200, 500, 1000} {
-		sel := ""
-		if v == n {
-			sel = " selected"
-		}
-		opt += `<option` + sel + `>` + strconv.Itoa(v) + `</option>`
+		opt += `<option` + sel(v == n) + `>` + strconv.Itoa(v) + `</option>`
+	}
+	lv := ""
+	for _, o := range [][2]string{{"", "Everything"}, {"WARN", "Warnings and errors"}, {"ERROR", "Errors only"}} {
+		lv += `<option value="` + o[0] + `"` + sel(o[0] == level) + `>` + o[1] + `</option>`
 	}
 	text, meta := res.Note, ""
 	if res.Exists {
-		text, meta = res.Text, res.Size+" written since the server started · last "+strconv.Itoa(res.Lines)+" lines"
+		text, meta = res.Text, res.Size
 	}
-	body := `<div class="card"><h3>Application log ` + info("What it is: the latest messages from the licence server, Central and the customer portal (start-up, warnings, e-mails that failed, payment and database errors). It holds no customer PC activity.\nWhy: when a screen fails, the newest lines say what went wrong.\nHow to use: choose how many lines, click Load log, then Copy for developer and send it to the developer.") + `</h3>
-<p class="muted">The most recent messages since the server last started. Copy them for the developer if you need help.</p>
-<form class="row" method="get" action="/logs"><label>Show last ` + info("How many of the newest lines to show.") + ` <select name="lines" style="width:auto">` + opt + `</select> lines</label><button>Load log</button><button type="button" class="p" id="lgcopy">Copy for developer</button><span class="muted" id="lgmeta">` + e(meta) + `</span></form>
-<pre id="lgout" style="background:#0b1220;color:#d6e2f0;border-radius:10px;padding:12px;font:11px/1.55 Consolas,Menlo,monospace;max-height:520px;overflow:auto;white-space:pre-wrap;word-break:break-word">` + e(text) + `</pre>
-<p class="muted"><small>Tip: if a screen just failed, load the log right after. The newest lines at the bottom say what went wrong. Older messages are in the server's system journal (journalctl -u enforix-licence).</small></p></div><script src="/static/log.js" defer></script>`
+	body := `<div class="card"><h3>Application log ` + info("What it is: what the licence server, Central and the customer portal did: every page and API request (who, result, time taken, address), sign-ins and failed sign-ins, PC activations and check-ins, licence and trial actions, e-mails sent or failed, warnings and errors. Passwords, codes and tokens are never written; e-mail addresses are masked.\nWhy: when something does not work, the lines around that time show what went wrong.\nHow to use: pick what to show, click Load log, then Copy for developer and send it to the developer. Kept for 30 days, also after a restart.") + `</h3>
+<p class="muted">The server's most recent messages, newest at the bottom. Kept for ` + strconv.Itoa(KeepDays) + ` days, also across restarts.</p>
+<form class="row" method="get" action="/logs"><label>Show last ` + info("How many of the newest matching lines to show.") + ` <select name="lines" style="width:auto">` + opt + `</select> lines</label>
+<label>Show ` + info("Everything, or only problems: warnings (refused requests, failed sign-ins, failed e-mails) and errors.") + ` <select name="level" style="width:auto">` + lv + `</select></label>
+<input name="q" value="` + e(q) + `" placeholder="Contains… e.g. activation, sign-in, /api/, an e-mail domain" style="flex:1;min-width:220px"><button>Load log</button><button type="button" class="p" id="lgcopy">Copy for developer</button></form>
+<p class="muted" id="lgmeta">` + e(meta) + `</p>
+<pre id="lgout" style="background:#0b1220;color:#d6e2f0;border-radius:10px;padding:12px;font:11px/1.55 Consolas,Menlo,monospace;max-height:560px;overflow:auto;white-space:pre-wrap;word-break:break-word">` + e(text) + `</pre>
+<p class="muted"><small>Tip: if a screen just failed, load the log right after. The newest lines at the bottom say what went wrong. Times are IST.</small></p></div><script src="/static/log.js" defer></script>`
 	c.page(w, s, "Application log", body)
+}
+
+func sel(b bool) string {
+	if b {
+		return " selected"
+	}
+	return ""
 }
 
 // info is the "i" help icon: hover or focus to read it.

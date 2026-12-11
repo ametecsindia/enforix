@@ -9,7 +9,7 @@ import (
 
 func TestTailAndRotate(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "a.log")
-	if r := Tail(p, 50); r.Exists {
+	if r := Tail(p, 50, "", ""); r.Exists {
 		t.Fatal("missing file reported as existing")
 	}
 	w, err := Open(p)
@@ -21,7 +21,7 @@ func TestTailAndRotate(t *testing.T) {
 	for i := 0; i < 2500; i++ { // > MaxSize, forces one rotation
 		fmt.Fprintf(w, "%d %s\n", i, line)
 	}
-	r := Tail(p, 30)
+	r := Tail(p, 30, "", "")
 	got := strings.Split(r.Text, "\n")
 	if len(got) != 30 || !strings.HasPrefix(got[29], "2499 ") || !strings.HasPrefix(got[0], "2470 ") {
 		t.Fatalf("tail wrong: %d lines, last %.10q", len(got), got[len(got)-1])
@@ -31,17 +31,21 @@ func TestTailAndRotate(t *testing.T) {
 	}
 }
 
-func TestRing(t *testing.T) {
-	r := NewRing(50)
-	for i := 0; i < 120; i++ {
-		fmt.Fprintf(r, "line %d\n", i)
+func TestTailFilter(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.log")
+	w, _ := Open(p)
+	fmt.Fprint(w, "2026/12/11 10:00:00 OK policy.apply by PC\\admin (40ms)\n2026/12/11 10:00:01 ERROR lan.set by PC\\admin: no ID\n2026/12/11 10:00:02 WARNING licence check failed\n")
+	w.Close()
+	if r := Tail(p, 100, "ERROR", ""); r.Text != "2026/12/11 10:00:01 ERROR lan.set by PC\\admin: no ID" {
+		t.Fatalf("errors only: %q", r.Text)
 	}
-	fmt.Fprint(r, "half")
-	got := strings.Split(r.Tail(20).Text, "\n")
-	if len(got) != 20 || got[19] != "line 119" || got[0] != "line 100" {
-		t.Fatalf("ring tail wrong: %q", got)
+	if r := Tail(p, 100, "WARN", ""); strings.Count(r.Text, "\n") != 1 {
+		t.Fatalf("warnings: %q", r.Text)
 	}
-	if res := NewRing(5).Tail(20); res.Exists {
-		t.Fatal("empty ring")
+	if r := Tail(p, 100, "", "POLICY"); !strings.Contains(r.Text, "policy.apply") || strings.Contains(r.Text, "lan.set") {
+		t.Fatalf("search: %q", r.Text)
+	}
+	if r := Tail(p, 100, "", "zzz"); r.Exists {
+		t.Fatal("no match should not exist")
 	}
 }

@@ -372,9 +372,12 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		return rs, err
 	})
 	d.Register("logs.tail", A, func(_ ipc.Caller, raw json.RawMessage) (any, error) {
-		var q struct{ Lines int }
+		var q struct {
+			Lines        int
+			Level, Query string
+		}
 		json.Unmarshal(raw, &q)
-		return applog.Tail(LogPath(a.cfg.DataDir), q.Lines), nil
+		return applog.Tail(LogPath(a.cfg.DataDir), q.Lines, q.Level, q.Query), nil
 	})
 	d.Register("diagnostics", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.Diagnostics(), nil })
 	d.Register("report.kinds", E, func(ipc.Caller, json.RawMessage) (any, error) { return evidence.Kinds, nil })

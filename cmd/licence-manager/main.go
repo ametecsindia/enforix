@@ -37,7 +37,6 @@ import (
 	"flag"
 	"fmt"
 
-	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/sign"
 	"enforix.in/enforix/server/central"
 	"enforix.in/enforix/server/licensing"
@@ -47,8 +46,8 @@ import (
 var Version = "dev" // set by -ldflags at release build
 
 func main() {
-	ring := applog.NewRing(5000) // Central > Application log
-	log := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stdout, ring), nil))
+	applog := central.NewDBLog() // Central > Application log (kept in PostgreSQL)
+	log := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stdout, applog), nil))
 	slog.SetDefault(log)
 	must := func(err error, what string) {
 		if err != nil {
@@ -86,6 +85,7 @@ func main() {
 	db, err := pgxpool.New(ctx, os.Getenv("ENFX_DB_DSN"))
 	must(err, "connect database")
 	must(licensing.Migrate(ctx, db), "migrate")
+	go applog.Run(ctx, db)
 	s := licensing.New(db, key, strings.TrimSpace(string(tok)))
 	s.Log = log
 	if f := os.Getenv("ENFX_SMTP_PASSWORD_FILE"); f != "" {
@@ -99,7 +99,7 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8081"
 	}
-	hs := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+	hs := &http.Server{Addr: addr, Handler: licensing.LogRequests("licence-api", s.Handler()), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sc, c := context.WithTimeout(context.Background(), 10*time.Second)
@@ -130,7 +130,7 @@ func main() {
 			log.Info("Razorpay payments enabled (keys from Central)", "mode", z.Mode(), "key_id", z.KeyID)
 		}
 		go p.RunReminders(ctx)
-		ps := &http.Server{Addr: pa, Handler: p.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute}
+		ps := &http.Server{Addr: pa, Handler: licensing.LogRequests("portal", p.Handler()), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute}
 		go func() {
 			<-ctx.Done()
 			ps.Close()
@@ -145,8 +145,8 @@ func main() {
 	if ca := os.Getenv("ENFX_CENTRAL_LISTEN"); ca != "" {
 		must(central.Migrate(ctx, db), "migrate central")
 		c := &central.Central{DB: db, Lic: s, API: s.Handler(), AdminToken: strings.TrimSpace(string(tok)), Secure: os.Getenv("ENFX_CENTRAL_INSECURE") != "1",
-			Portal: p, Version: Version, KeyID: sign.KeyID(key.Public()), UpdatesDir: os.Getenv("ENFX_UPDATES_DIR"), MSIPath: os.Getenv("ENFX_PORTAL_MSI"), Sandbox: p != nil && p.SandboxPayments, Log: ring}
-		cs := &http.Server{Addr: ca, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+			Portal: p, Version: Version, KeyID: sign.KeyID(key.Public()), UpdatesDir: os.Getenv("ENFX_UPDATES_DIR"), MSIPath: os.Getenv("ENFX_PORTAL_MSI"), Sandbox: p != nil && p.SandboxPayments, Log: applog}
+		cs := &http.Server{Addr: ca, Handler: licensing.LogRequests("central", c.Handler()), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 		go func() {
 			<-ctx.Done()
 			cs.Close()

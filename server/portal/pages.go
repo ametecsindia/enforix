@@ -248,10 +248,12 @@ func (p *Portal) signin(w http.ResponseWriter, r *http.Request) {
 			}
 			p.DB.Exec(r.Context(), `UPDATE portal_users SET fails=$2, locked_until=$3 WHERE id=$1`, id, fails, until)
 		}
+		slog.Warn("portal sign-in failed", "email", licensing.MaskEmail(email), "known_account", err == nil, "ip", licensing.ClientIP(r))
 		p.bare(w, "Sign in", signinForm("E-mail or password is incorrect."))
 		return
 	}
 	p.DB.Exec(r.Context(), `UPDATE portal_users SET fails=0, locked_until=NULL WHERE id=$1`, id)
+	slog.Info("portal sign-in", "user", id, "ip", licensing.ClientIP(r))
 	p.startSession(w, r, id)
 	dest := safeNext(r.FormValue("next"))
 	if dest == "" {

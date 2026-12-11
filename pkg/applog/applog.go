@@ -5,7 +5,6 @@
 package applog
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -87,28 +86,44 @@ func ClampLines(n int) int {
 	return n
 }
 
-// Tail reads the last n lines of path (and of path.1 when the current file is short).
-func Tail(path string, n int) Result {
+// Tail reads the newest n lines of path (and path.1) that match level
+// ("" everything, "WARN" warnings, slow actions and errors, "ERROR" errors) and
+// contain q (any case).
+func Tail(path string, n int, level, q string) Result {
 	n = ClampLines(n)
 	cur, err := os.ReadFile(path)
 	if err != nil {
 		return Result{Lines: n, Note: "No log yet: nothing has been written. That is normal on a fresh install."}
 	}
 	size := len(cur)
-	if bytes.Count(cur, []byte{'\n'}) < n {
-		if old, err := os.ReadFile(path + ".1"); err == nil {
-			cur = append(old, cur...)
+	if old, err := os.ReadFile(path + ".1"); err == nil {
+		cur = append(old, cur...)
+	}
+	q = strings.ToLower(q)
+	var out []string
+	for _, l := range strings.Split(strings.TrimRight(string(cur), "\r\n"), "\n") {
+		if Match(l, level) && (q == "" || strings.Contains(strings.ToLower(l), q)) {
+			out = append(out, l)
 		}
 	}
-	return Result{Exists: true, Text: lastLines(string(cur), n), Lines: n, Size: human(size)}
+	if len(out) == 0 {
+		return Result{Lines: n, Note: "No messages match."}
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return Result{Exists: true, Text: strings.Join(out, "\n"), Lines: n, Size: human(size)}
 }
 
-func lastLines(s string, n int) string {
-	l := strings.Split(strings.TrimRight(s, "\r\n"), "\n")
-	if len(l) > n {
-		l = l[len(l)-n:]
+// Match reports whether a log line is at least the given level.
+func Match(line, level string) bool {
+	switch level {
+	case "ERROR":
+		return strings.Contains(line, " ERROR ")
+	case "WARN":
+		return strings.Contains(line, " ERROR ") || strings.Contains(line, " WARNING ") || strings.Contains(line, " SLOW ")
 	}
-	return strings.Join(l, "\n")
+	return true
 }
 
 func human(b int) string {
@@ -119,45 +134,4 @@ func human(b int) string {
 		return fmt.Sprintf("%.1f KB", float64(b)/(1<<10))
 	}
 	return fmt.Sprintf("%d bytes", b)
-}
-
-// Ring keeps the last lines written to it in memory (Central: the server's
-// messages since it last started; the full history stays in the system journal).
-type Ring struct {
-	mu    sync.Mutex
-	lines []string
-	max   int
-	part  string
-	bytes int
-}
-
-func NewRing(max int) *Ring { return &Ring{max: max} }
-
-func (r *Ring) Write(p []byte) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.bytes += len(p)
-	s := r.part + string(p)
-	parts := strings.Split(s, "\n")
-	r.part = parts[len(parts)-1]
-	r.lines = append(r.lines, parts[:len(parts)-1]...)
-	if over := len(r.lines) - r.max; over > 0 {
-		r.lines = append([]string(nil), r.lines[over:]...)
-	}
-	return len(p), nil
-}
-
-// Tail returns the newest n lines.
-func (r *Ring) Tail(n int) Result {
-	n = ClampLines(n)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.lines) == 0 {
-		return Result{Lines: n, Note: "No messages yet since the server last started."}
-	}
-	l := r.lines
-	if len(l) > n {
-		l = l[len(l)-n:]
-	}
-	return Result{Exists: true, Text: strings.Join(l, "\n"), Lines: n, Size: human(r.bytes)}
 }

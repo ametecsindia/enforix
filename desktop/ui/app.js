@@ -721,8 +721,10 @@ PAGES.settings = async () => {
 PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div class="grid g2"><div class="card"><h3>Getting help</h3><p>Knowledge base and support tickets: <b>portal.enforix.in</b> (customer portal).</p><p>When contacting support, quote your endpoint identity from Settings. ENFORIX never uploads your security logs; share a report only if you choose to.</p>
     <h4>Diagnostics</h4><p class="muted">A zip with ENFORIX service and Windows status only: no user names, PC name, employee details, documents or browsing data. Attach it to your support ticket.</p><button class="p" id="diaghelp">Save diagnostics</button></div>
   <div class="card"><h3>Something important is blocked?</h3><ol class="clean"><li>An administrator can add a temporary exception (Temporary Exceptions).</li><li>Or roll back to the previous policy (Security Policies).</li><li>In an emergency, use Settings → Emergency recovery.</li></ol></div></div>
-  ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Application log</h3><p class="muted">The most recent messages from the ENFORIX service on this PC. Copy them for Ametecs support if something does not work.</p>
-    <div class="row"><label style="margin:0">Show last</label><select id="lglines" style="width:auto"><option>100</option><option selected>200</option><option>500</option></select><label style="margin:0">lines</label><button id="lgload">Load log</button><button class="p" id="lgcopy">Copy for developer</button><span class="muted" id="lgmeta"></span></div>
+  ${isAuditor() ? `<div class="card" style="margin-top:16px"><h3>Application log</h3><p class="muted">What the ENFORIX service on this PC did: every change and who made it, security events, licence and update checks, warnings and errors. Kept across restarts (2 MB plus one older file). Copy it for Ametecs support if something does not work.</p>
+    <div class="row"><label style="margin:0">Show last</label><select id="lglines" style="width:auto"><option>100</option><option selected>200</option><option>500</option><option>1000</option></select><label style="margin:0">lines</label>
+    <label style="margin:0">Show</label><select id="lglevel" style="width:auto"><option value="">Everything</option><option value="WARN">Warnings and errors</option><option value="ERROR">Errors only</option></select>
+    <input id="lgq" placeholder="Contains… e.g. policy, USB, licence" style="flex:1;min-width:180px"><button id="lgload">Load log</button><button class="p" id="lgcopy">Copy for developer</button><span class="muted" id="lgmeta"></span></div>
     <pre id="lgout" class="logbox">Click Load log to read the most recent messages.</pre>
     <p class="muted"><small>Tip: if something just failed, load the log right after. The newest lines at the bottom say what went wrong.</small></p></div>` : ''}</div>`;
 PAGES.about = async () => head('About ENFORIX', '') + `<div class="wrap"><div class="card" style="text-align:center"><img src="${window.ENFX_LOGO}" style="height:150px"><h2 style="color:var(--navy);margin:8px 0 2px">Enforce. Protect. Comply.</h2>
@@ -870,8 +872,8 @@ function bind(page) {
   on('diaghelp', saveDiagnostics);
   on('lgload', async () => {
     const out = $('#lgout'); out.textContent = 'Loading…'; $('#lgmeta').textContent = '';
-    const r = await api('logs.tail', { lines: +$('#lglines').value });
-    if (!r.exists) { out.textContent = r.note || 'No log yet.'; return; }
+    const r = await api('logs.tail', { lines: +$('#lglines').value, level: $('#lglevel').value, query: $('#lgq').value.trim() });
+    if (!r.exists) { out.textContent = r.note || 'No log yet.'; return; } // "No messages match." when filtered
     out.textContent = r.text || '(the log is empty)'; out.scrollTop = out.scrollHeight;
     $('#lgmeta').textContent = `${r.size} · last ${r.lines} lines`;
   });

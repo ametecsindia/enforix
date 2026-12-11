@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/mail"
@@ -41,9 +42,20 @@ func (s *Server) SendMail(ctx context.Context, to, subject, body string) error {
 	return s.sendMail(ctx, to, subject, body)
 }
 
+// sendMail sends and records the result (recipient masked) in the Application log.
+func (s *Server) sendMail(ctx context.Context, to, subject, body string) error {
+	err := s.sendMailRaw(ctx, to, subject, body)
+	if err != nil {
+		slog.Warn("e-mail failed", "to", MaskEmail(to), "subject", subject, "err", err)
+	} else {
+		slog.Info("e-mail sent", "to", MaskEmail(to), "subject", subject)
+	}
+	return err
+}
+
 // sendMail uses STARTTLS (smtp.gmail.com:587); net/smtp refuses PLAIN auth
 // over an unencrypted connection, so credentials never travel in clear.
-func (s *Server) sendMail(ctx context.Context, to, subject, body string) error {
+func (s *Server) sendMailRaw(ctx context.Context, to, subject, body string) error {
 	if s.Mail != nil {
 		return s.Mail(to, subject, body)
 	}

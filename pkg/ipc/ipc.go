@@ -68,6 +68,13 @@ type Dispatcher struct {
 
 func NewDispatcher() *Dispatcher { return &Dispatcher{cmds: map[string]command{}} }
 
+// quietCmd: screens poll these all the time and they change nothing, so a
+// successful call is not written to the Application log (failures still are).
+var quietCmd = map[string]bool{"status": true, "templates.list": true, "templates.get": true, "policy.evaluate": true, "catalog": true,
+	"policy.current": true, "policy.history": true, "events.list": true, "logs.tail": true, "report.kinds": true, "posture.last": true,
+	"inventory.get": true, "setup.state": true, "licence.status": true, "org.logo": true, "asset.get": true, "admin.state": true,
+	"lan.get": true, "update.status": true, "policy.preview": true}
+
 // Quiet is an expected answer (for example "no policy applied" on a new PC):
 // returned to the caller but not written to the Application log.
 type Quiet string
@@ -100,6 +107,9 @@ func (d *Dispatcher) Handle(c Caller, req Request) Response {
 			d.slow.list = d.slow.list[1:]
 		}
 		d.slow.Unlock()
+	}
+	if err == nil && !quietCmd[req.Cmd] {
+		log.Printf("OK %s by %s (%s)", req.Cmd, c.User, time.Since(t0).Round(time.Millisecond)) // Application log
 	}
 	if err != nil {
 		if _, routine := err.(Quiet); !routine {

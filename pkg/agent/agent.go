@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	mrand "math/rand/v2"
 	"net/http"
 	"net/url"
@@ -580,6 +581,9 @@ func (a *Agent) Run(ctx context.Context) {
 		now := time.Now()
 		if !now.Before(nextReconcile) {
 			n, err := a.Engine.Reconcile()
+			if err != nil {
+				log.Printf("WARNING periodic check of the applied settings failed: %v", err)
+			}
 			nextReconcile = n
 			if err != nil || n.Sub(time.Now()) < time.Second {
 				nextReconcile = time.Now().Add(time.Minute)
@@ -599,9 +603,11 @@ func (a *Agent) Run(ctx context.Context) {
 				err = a.RefreshLicence(ctx, false)
 			}
 			if err != nil {
+				log.Printf("WARNING licence check with the licence server failed (will retry): %v", err)
 				nextLicence = now.Add(backoff + time.Duration(mrand.Int64N(int64(backoff))))
 				backoff = min(backoff*2, 24*time.Hour)
 			} else {
+				log.Printf("licence check with the licence server OK")
 				backoff = 15 * time.Minute
 				nextLicence = now.Add(6*time.Hour + time.Duration(mrand.Int64N(int64(6*time.Hour))))
 			}

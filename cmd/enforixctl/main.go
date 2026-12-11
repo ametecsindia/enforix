@@ -41,7 +41,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
   assess                                   run the Windows security assessment now
   licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
   recovery enter -reason R | exit
-  logs [-lines N]                          Application log: newest service messages (default 200)
+  logs [-lines N] [-level WARN|ERROR] [-find TEXT]  Application log: newest service messages
   diagnostics [-out DIR]                   support zip (no personal data); default: current folder
   uninstall-authorize         allow uninstalling ENFORIX for 15 minutes (ENFORIX administrator)
   lan      status | share COLLECTOR-ID | stop | collect [-out DIR] PC...   office network reports
@@ -131,9 +131,11 @@ func main() {
 	case "logs":
 		fs := flag.NewFlagSet("logs", flag.ExitOnError)
 		n := fs.Int("lines", 200, "lines")
+		lv := fs.String("level", "", "WARN (warnings and errors) or ERROR")
+		q := fs.String("find", "", "only lines containing this text")
 		fs.Parse(args)
 		var r applog.Result
-		json.Unmarshal(do("logs.tail", map[string]int{"lines": *n}), &r)
+		json.Unmarshal(do("logs.tail", map[string]any{"lines": *n, "level": *lv, "query": *q}), &r)
 		if !r.Exists {
 			fmt.Println(r.Note)
 		}

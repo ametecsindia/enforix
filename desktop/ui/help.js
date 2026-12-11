@@ -208,8 +208,9 @@
     'Search the log': 'What it is: find entries in this log.\nHow to use: type words the entry contains (for example USB, blocked or a user name) and/or choose From and To, then click Search. Export CSV saves exactly what the search shows.',
     'From': 'Show entries on or after this date and time.',
     'To': 'Show entries on or before this date and time.',
-    'Application log': 'What it is: the latest messages from the ENFORIX service on this PC (start, stop, warnings and actions that failed). It has no browsing, documents or employee activity.\nWhy: Ametecs support can see what went wrong.\nHow to use: choose how many lines, click Load log, then Copy for developer and paste it into your support ticket.',
+    'Application log': 'What it is: what the ENFORIX service on this PC did: start and stop, every change and who made it, security events (for example a blocked pen drive or program), licence and update checks, warnings and errors. It has no browsing history, documents or keystrokes.\nWhy: Ametecs support can see what went wrong.\nHow to use: choose how many lines, click Load log, then Copy for developer and paste it into your support ticket.',
     'Show last': 'How many of the newest log lines to show.',
+    'Show': 'Everything, or only problems: warnings (failed checks, slow actions) and errors.',
     'Something important is blocked?': 'Quick steps: add an exception, or use emergency recovery in Settings.',
   };
   const norm = (s) => s.replace(/\s+/g, ' ').replace(/^[●○]\s*/, '').trim();

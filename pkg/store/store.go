@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"sync"
 	"time"
@@ -157,6 +158,10 @@ func (s *Store) Append(e Event) (Event, error) {
 		return e, err
 	}
 	e.Seq, _ = res.LastInsertId()
+	if len(d) > 300 {
+		d = append(d[:300], "…"...)
+	}
+	log.Printf("EVENT %s %s outcome=%s by=%s %s", e.Kind, e.Type, e.Outcome, e.Actor, d) // Application log
 	return e, nil
 }
 

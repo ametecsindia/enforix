@@ -24,7 +24,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/passwd"
 	"enforix.in/enforix/server/licensing"
 	"enforix.in/enforix/server/portal"
@@ -58,10 +57,10 @@ type Central struct {
 	Portal *portal.Portal
 	// For the System and Releases pages.
 	Version, KeyID string
-	UpdatesDir     string       // e.g. /srv/enforix/updates/v1/stable (manifest.json + MSIs)
-	MSIPath        string       // MSI the portal serves for downloads
-	Sandbox        bool         // ENFX_PAYMENT_SANDBOX is on (warn: never on production)
-	Log            *applog.Ring // Application log (Help); nil hides the messages
+	UpdatesDir     string // e.g. /srv/enforix/updates/v1/stable (manifest.json + MSIs)
+	MSIPath        string // MSI the portal serves for downloads
+	Sandbox        bool   // ENFX_PAYMENT_SANDBOX is on (warn: never on production)
+	Log            *DBLog // Application log; nil hides the messages
 }
 
 const schema = `
@@ -212,6 +211,7 @@ func (c *Central) audit(ctx context.Context, actor, action, id string, detail an
 }
 
 func (c *Central) auditAs(ctx context.Context, actor, action, entity, id string, detail any) {
+	licensing.AuditLog(action, "who", "central:"+actor, "item", entity+" "+id)
 	c.DB.Exec(ctx, `INSERT INTO audit_log(actor,action,entity,entity_id,detail) VALUES($1,$2,$3,$4,$5)`, "central:"+actor, action, entity, id, detail)
 }
 
