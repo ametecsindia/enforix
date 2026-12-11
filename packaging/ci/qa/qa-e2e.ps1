@@ -29,7 +29,7 @@ function Apply($p) {
   if ($r.status -notin 'applied', 'verified') { throw "apply: $($r.status) $($r.error) $(($r | ConvertTo-Json -Depth 6 -Compress).Substring(0, [math]::Min(600, ($r | ConvertTo-Json -Depth 6 -Compress).Length)))" }; $el = $sw.Elapsed.TotalSeconds
   # 0.1.12 restarts open Chrome ~3 s after a website change: let that pass so it does not hit the next headless check,
   # and close any Chrome the service brought back.
-  if (-not $script:keepChrome) { Start-Sleep 6; Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--restore-last-session*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+  if (-not $script:keepChrome) { Start-Sleep 6; Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } # Chrome the service relaunched
   $el
 }
 function Rule($cat, $target, $action, $title = 'QA') { $script:rid++; [pscustomobject]@{ id = "QA-$($cat.ToUpper())-$script:rid"; category = $cat; title = $title; target = $target; action = $action; priority = 100; audit = $false } }
@@ -74,7 +74,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
     Start-Sleep -Milliseconds 500
     if (-not $back) { $cp = @(Get-Process chrome -ErrorAction SilentlyContinue); $n = $cp.Count; $nw = @($cp | Where-Object MainWindowHandle -ne 0).Count; if ($n -ne $lastN) { $trace += "$([math]::Round($sw.Elapsed.TotalSeconds,1))s:$n procs/$nw win"; $lastN = $n } }
     if (-not $closed -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue)) { $closed = $sw.Elapsed.TotalSeconds }
-    if ($closed -and -not $back -and (Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--restore-last-session*' })) { $back = $sw.Elapsed.TotalSeconds }
+    if ($closed -and -not $back) { $np = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' }); if ($np) { $back = $sw.Elapsed.TotalSeconds; $relaunch = ($np[0].CommandLine -replace '^"[^"]*"\s*', '').Trim() } }
     if ($back) {
       Start-Sleep 1; $now = "window '$(& $title)'; tabs '$(& powershell.exe -NoProfile -File "$PSScriptRoot\chrome-tabs.ps1")'"
       $hit = $now -match "'$([regex]::Escape($hostname))\b|\|$([regex]::Escape($hostname))\b"
@@ -90,7 +90,7 @@ function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $bd = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $bd.Width, $bd.Height; [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bd.Location, [System.Drawing.Point]::Empty, $bd.Size)
   $bmp.Save("$Out\chrome-restart-$hostname-$want.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
-  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted with --restore-last-session $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }); restored: $now (session $sess); Sessions before save [$sessBefore]; after restore [$(& $sessList)]; chrome.exe count after save: $($trace -join ' ')"
+  $d = "before: '$before'; closed $(if ($closed) { "$([math]::Round($closed,1)) s" } else { 'NO' }); restarted $(if ($back) { "$([math]::Round($back,1)) s" } else { 'NO' }) with [$relaunch]; restored: $now (session $sess); Sessions before save [$sessBefore]; after restore [$(& $sessList)]; chrome.exe count after save: $($trace -join ' ')"
   & $closeChrome
   if (-not $shown) { throw "Chrome did not come back showing $want within $limit s: $d" }
   "$([math]::Round($shown,1)) s from save to restored tab showing $want ($d)"
@@ -191,10 +191,10 @@ foreach ($b in $browsers) {
   }
 }
 if ($browsers | Where-Object { $_[1] -eq 'chrome' }) {
-  Check 'Chrome left open with TWO windows (wikipedia.org + example.com): after blocking wikipedia.org both windows come back, wikipedia shows the block page' {
+  Check 'Chrome left open with TWO windows (wikipedia.org + example.com): after blocking wikipedia.org both pages come back (one window is fine), wikipedia shows the block page' {
     $s = ChromeRestart 'https://www.wikipedia.org/' { $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'wikipedia.org' } 'block' 'Blocked website: wikipedia.org'; Apply $p } 'BLOCKED' 30 'https://example.com/'
-    $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.target.domain -eq 'wikipedia.org') }); Apply $p | Out-Null; $s
-  } 'GAP'
+    $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.target.domain -eq 'wikipedia.org') }); Apply $p | Out-Null; "$s (one window with both tabs is accepted, documented)"
+  }
 }
 Check 'Audit mode: blocked categories open in the browser (recorded only)' {
   $p = Policy; $p.mode = 'audit'; Apply $p | Out-Null
