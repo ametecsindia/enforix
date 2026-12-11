@@ -161,9 +161,9 @@ func (e *Engine) Apply(p *policy.Policy, actor string) (*Result, error) {
 }
 
 func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error {
-	enf, _, _ := rulesFor(compiled)
+	enf, aud, _ := rulesFor(compiled)
 	watched.Lock()
-	watched.rules = enf
+	watched.rules, watched.audit = enf, aud
 	watched.Unlock()
 	changed, devices := false, false
 	defer func() {

@@ -235,6 +235,9 @@ func Describe(e store.Event) EventView {
 		v.Summary = get("program") + " tried to start and Windows App Control stopped it (ENFORIX program rule)."
 	case "app.audit":
 		v.Summary = get("program") + " started. An ENFORIX program rule in Audit would have blocked it."
+		if get("running") == "true" {
+			v.Summary = get("program") + " is running. The ENFORIX program rule \"" + get("rule") + "\" is in Audit, so it was recorded and not stopped."
+		}
 	case "service.started":
 		v.Summary = "ENFORIX started protecting this PC (version " + get("version") + ")."
 	}
