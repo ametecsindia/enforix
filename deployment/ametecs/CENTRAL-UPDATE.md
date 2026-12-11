@@ -1,41 +1,72 @@
-# Update the Licence Manager (build c538ec9: Application log with 30 days of history)
+# Update the Licence Manager (build d83d157: publish updates from Central + Application log)
 
-Build c538ec9 = 4a33259 (free trial for every e-mail type) plus:
+Build d83d157 = 4a33259 (free trial for every e-mail type) plus:
 
-- **Central → Application log** (admin and owner): what the server did, kept 30 days in the database, so it survives restarts. Every request to the licence API, Central and the portal (path, result, time taken, address), sign-ins and failed sign-ins, PC activations and check-ins, refused requests with the reason, audit actions, e-mails sent or failed (address masked), warnings and errors. Filter by Everything / Warnings and errors / Errors only, or by text. No passwords, codes or tokens are written.
-- **Central → Audit log → Verify audit trail**: every new audit entry is chained to the one before it, so a changed, removed or inserted entry is reported. Entries from before this update are listed as "not covered".
-- The server's messages in the system journal are now plain text (`level=INFO msg=...`) instead of JSON.
+- **Central → Releases & updates**: upload the MSI and it becomes the portal download and the automatic update for installed PCs. No server command. Optional "What's new" text (shown on PCs) and "Security fix". Older uploads have **Make automatic update**. The update key stays in /root/enforix-keys: a small root-only service (`enforix-publish`) signs when Central asks; the web service never reads the key.
+- **Central → Application log** (admin and owner): every request, sign-in, failed sign-in, PC activation and check-in, refused request with the reason, audit action, e-mail sent or failed, kept 30 days (survives restarts). Filters by level and text. No passwords, codes or tokens.
+- **Central → Audit log → Verify audit trail**: changed, removed or inserted audit entries are reported.
 
-Database change (automatic at start, under a second): new table `app_log`; two new columns on `audit_log` (`prev_hash`, `hash`), one trigger and one `settings` row. The old binary still starts on the changed database if you roll back. Only the ENFORIX service (`enforix-licence`) restarts, for about two seconds.
+Database change (automatic at start, under a second): new table `app_log`; two new columns on `audit_log`, one trigger, one `settings` row. Rollback to the old binary still works. Only `enforix-licence` restarts, for about two seconds.
 
 Run as `gulab` (the "could not change directory to /home/gulab" line from the backup step is harmless):
 
 ```bash
-# 1. Download the new binary (paste your GitHub token when asked) and check it
-cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=claude/project-thread-5iktv3"; unset T
-echo "c6500552e41e5b9db9f378b201981933a9b8ac5ef0e33c7e3fb8e9d6453b5842  licence-manager" | sha256sum -c -
-# must print: licence-manager: OK
+# 1. Download the two files (paste your GitHub token when asked) and check them
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && for f in licence-manager enfx-keytool; do curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o $f "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/$f?ref=claude/project-thread-5iktv3"; done; unset T
+printf '%s\n' "cc430a3997cbfd07314e7318962770cfb41ff41d6cc3ef753d199880d42bb8e3  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
+# must print: licence-manager: OK and enfx-keytool: OK
 
-# 2. Back up the database and keep the current binary
+# 2. Back up the database and keep the current files
 sudo install -d -m 0700 /var/backups/enforix
-cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-c538ec9.dump > /dev/null; cd ~
+cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-d83d157.dump > /dev/null; cd ~
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
+sudo cp -p /opt/enforix/bin/enfx-keytool /opt/enforix/bin/enfx-keytool.prev
 
-# 3. Install and restart only ENFORIX
+# 3. Install, add the update signer (one time), restart only ENFORIX
 sudo install -m 0755 -o root -g root ~/licence-manager /opt/enforix/bin/licence-manager
+sudo install -m 0755 -o root -g root ~/enfx-keytool /opt/enforix/bin/enfx-keytool
+sudo tee /etc/systemd/system/enforix-publish.service > /dev/null <<'UNIT'
+[Unit]
+Description=ENFORIX: sign the automatic update requested in Central
+
+[Service]
+Type=oneshot
+ExecStart=/opt/enforix/bin/enfx-keytool publish -key /root/enforix-keys/update.key -dir /srv/enforix/updates/v1/stable -url https://updates.enforix.in/v1/stable/
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/enforix/updates/v1/stable
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+UNIT
+sudo tee /etc/systemd/system/enforix-publish.path > /dev/null <<'UNIT'
+[Unit]
+Description=ENFORIX: sign automatic updates published from Central
+
+[Path]
+PathExists=/srv/enforix/updates/v1/stable/publish-request.json
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload && sudo systemctl enable --now enforix-publish.path
 sudo systemctl restart enforix-licence
-sleep 3; systemctl is-active enforix-licence
+sleep 3; systemctl is-active enforix-licence enforix-publish.path
 sudo journalctl -u enforix-licence -n 5 --no-pager | grep -o 'version=[0-9a-f]*'
 curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
 ```
 
-Expected: `active`, `version=c538ec9`, `Central 200`, `Portal 200`. Then in Central open **Application log**: you see the start-up lines and, as people use Central, the portal and PCs check in, one line per request. **Audit log → Verify audit trail** shows a green "Intact".
+Expected: `OK` twice, then `active` twice, `version=d83d157`, `Central 200`, `Portal 200`.
+
+Then in Central → **Releases & updates**: for the next version (0.1.10) type the version, choose the MSI, add a line of "What's new" and click **Upload**: it becomes the portal download and the automatic update. The Automatic update box shows "✓ Ready". **Application log** shows the request lines; **Audit log → Verify audit trail** shows "Intact".
 
 ## Roll back (only if something is wrong)
 
 ```bash
 sudo install -m 0755 -o root -g root /opt/enforix/bin/licence-manager.prev /opt/enforix/bin/licence-manager && sudo systemctl restart enforix-licence
+# the update signer can stay; to remove it too:
+sudo systemctl disable --now enforix-publish.path
 ```
 
 ## One-time setup for uploading installers from Central (Releases & updates)
