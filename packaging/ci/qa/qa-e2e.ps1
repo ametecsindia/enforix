@@ -125,6 +125,11 @@ foreach ($b in $browsers) {
   }
 }
 Check 'Back to Enforce' { $p = Policy; $p.mode = 'enforce'; "saved in $([math]::Round((Apply $p),1)) s" }
+foreach ($b in $browsers) {
+  Check "$($b[0]) left open: temporary exception for chatgpt.com opens it in the already-open browser - seconds from save" {
+    LiveEffect $b[1] 'https://chatgpt.com/' { Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'chatgpt.com', '-reason', 'QA live', '-minutes', '15') $creds } 'OPEN'
+  }
+}
 Check 'Blocked website visit recorded in Security Events' {
   $t0 = Get-Date; Blocked $browsers[0][1] @('https://chatgpt.com/') | Out-Null; Start-Sleep 5
   $e = NewEvents 'security' $t0 | Where-Object { "$($_.type) $($_.detail | ConvertTo-Json -Compress)" -match 'web|url|site|chatgpt' }
@@ -197,6 +202,27 @@ Check 'Drift: a Windows setting removed behind ENFORIX is restored and recorded 
 # ------------------------------------------------------------------ Quick check + Application log
 Check 'Application log: no ERROR lines after normal use' { $l = Ctl @('logs', '-level', 'ERROR', '-lines', '50'); $n = @($l -split "`n" | Where-Object { $_ -match 'ERROR' }).Count; if ($n) { throw "$n ERROR lines: $((($l -split "`n") | Select-Object -Last 3) -join ' | ')" }; 'none' }
 
+
+# ------------------------------------------------------------------ does ENFORIX slow the PC?
+function Sample([int]$sec) {
+  $c = (Get-Counter '\Processor(_Total)\% Processor Time' -ErrorAction SilentlyContinue).CounterSamples.CookedValue
+  $p0 = Get-Process enforix-service; $t0 = $p0.TotalProcessorTime.TotalSeconds; Start-Sleep $sec; $p1 = Get-Process enforix-service
+  [pscustomobject]@{ cpu = [math]::Round(($p1.TotalProcessorTime.TotalSeconds - $t0) / $sec / [Environment]::ProcessorCount * 100, 2); mem = [math]::Round($p1.WorkingSet64 / 1MB, 1); priv = [math]::Round($p1.PrivateMemorySize64 / 1MB, 1) }
+}
+Check 'Performance: ENFORIX service at idle (60 s) - CPU % of the PC and memory' { $x = Sample 60; Write-Host "PERF idle cpu=$($x.cpu)% mem=$($x.mem)MB"; if ($x.cpu -gt 2) { throw "CPU $($x.cpu)% at idle" }; "CPU $($x.cpu)% of all cores, memory $($x.mem) MB (private $($x.priv) MB), $([Environment]::ProcessorCount) cores" }
+Check 'Performance: ENFORIX service while saving a policy (10 s window)' {
+  $p0 = Get-Process enforix-service; $t0 = $p0.TotalProcessorTime.TotalSeconds; $sw = [Diagnostics.Stopwatch]::StartNew()
+  $pol = Policy; $pol.rules += Rule 'web_domain' @{ domain = 'qa-perf.example.com' } 'block'; Apply $pol | Out-Null
+  while ($sw.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 200 }; $p1 = Get-Process enforix-service
+  $cpu = [math]::Round(($p1.TotalProcessorTime.TotalSeconds - $t0) / 10 / [Environment]::ProcessorCount * 100, 2)
+  "CPU $cpu% averaged over the 10 s after saving; memory $([math]::Round($p1.WorkingSet64/1MB,1)) MB"
+}
+Check 'Performance: desktop app open (memory incl. WebView2)' {
+  $a = Start-Process 'C:\Program Files\ENFORIX\enforix-desktop.exe' -PassThru; Start-Sleep 20
+  $wv = @(Get-Process msedgewebview2 -ErrorAction SilentlyContinue); $m = ((Get-Process -Id $a.Id).WorkingSet64 + ($wv | Measure-Object WorkingSet64 -Sum).Sum) / 1MB
+  Stop-Process $a -Force -ErrorAction SilentlyContinue; $wv | Stop-Process -Force -ErrorAction SilentlyContinue
+  "app + WebView2 $([math]::Round($m,0)) MB while open; nothing runs when closed"
+}
 # ------------------------------------------------------------------ desktop app (real WebView2 window)
 & "$PSScriptRoot\..\firstrun.ps1" -Exe 'C:\Program Files\ENFORIX\enforix-desktop.exe' -User $user -Password $pw -Out $Out | Out-Null
 function StartApp { $port = Get-Random -Minimum 20000 -Maximum 40000; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"; $env:ENFX_DESKTOP_DEBUG = '1'
