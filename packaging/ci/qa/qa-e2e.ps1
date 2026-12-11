@@ -50,6 +50,8 @@ function Expect($ch, [string[]]$block, [string[]]$open) {
 function ChromeRestart($url, [scriptblock]$change, [string]$want, [int]$limit = 30) {
   $exe = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; $hostname = ([uri]$url).Host
   Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+  # a real user's Chrome has finished first run; the service relaunch has no --no-first-run, so mark it done
+  $ud = "$env:LOCALAPPDATA\Google\Chrome\User Data"; New-Item -ItemType Directory -Force $ud | Out-Null; if (-not (Test-Path "$ud\First Run")) { New-Item -ItemType File "$ud\First Run" | Out-Null }
   Start-Process $exe -ArgumentList '--no-first-run', '--no-default-browser-check', $url | Out-Null
   $title = { (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle -replace ' - Google Chrome$', '' }
   $t = (Get-Date).AddSeconds(30); do { Start-Sleep 1; $before = & $title } while ((-not $before -or $before -eq 'New Tab') -and (Get-Date) -lt $t)
@@ -280,7 +282,8 @@ function StartApp { Get-Process enforix-desktop, msedgewebview2 -ErrorAction Sil
   $alive = -not $p.HasExited; $w = (Get-Process enforix-desktop -ErrorAction SilentlyContinue | Select-Object -First 1).MainWindowTitle
   $f = @(Get-ChildItem $env:LOCALAPPDATA, $env:TEMP, "$env:ProgramData\ENFORIX" -Recurse -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)=$((Get-Content $_.FullName -First 1))@$($_.LastWriteTime.ToString('HH:mm:ss'))" }) -join ', '
   $wv = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { ($_.CommandLine -replace '\s+', ' ').Substring(0, [math]::Min(400, $_.CommandLine.Length)) }) -join ' || '
-  $script:appDiag = "APPDIAG desktop alive=$alive window='$w' port=$port DevToolsActivePort: [$f] expected $pf exists=$(Test-Path $pf); webview2 browser procs: [$wv]"; Write-Host $script:appDiag
+  $dp = @(Get-CimInstance Win32_Process -Filter "Name='enforix-desktop.exe'" | ForEach-Object { "pid $($_.ProcessId) parent $($_.ParentProcessId) [$($_.CommandLine)]" }) -join ' || '
+  $script:appDiag = "APPDIAG desktop procs: [$dp] mine pid $($p.Id) alive=$alive window='$w' port=$port DevToolsActivePort: [$f] expected $pf exists=$(Test-Path $pf); webview2 browser procs: [$wv]"; Write-Host $script:appDiag
   Start-Sleep 8; @($p, $port) }
 function StopApp($p) { if (-not $p.HasExited) { Stop-Process $p -Force }; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
 Check 'Every page: no internal labels, raw errors or empty pages; no pop-ups while browsing' {
