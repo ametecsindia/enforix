@@ -129,6 +129,7 @@ func TestCentralAdminPages(t *testing.T) {
 	}
 	// report and export filters: this FY shows the invoice, last FY and another customer do not
 	must("/reports?customer="+cid, nil, "₹11,800.00")
+	must("/reports", nil, `<th>Awaiting</th></tr><tr><td><a href="/customers/`+cid)
 	if _, b := do("/reports?period=lastfy", nil); strings.Contains(b, "₹11,800.00") {
 		t.Fatal("last-FY report includes this year's invoice")
 	}

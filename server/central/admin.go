@@ -1148,14 +1148,26 @@ func (c *Central) reports(w http.ResponseWriter, r *http.Request, s *sess) {
 		for _, x := range ms {
 			b += `<div class="bar"><span>` + x.m.Format("Jan 2006") + `</span><i style="width:` + fmt.Sprint(max(2, x.v*100/peak)) + `%"></i><b>` + money(x.v) + `</b><small>` + e(x.n) + ` inv.</small></div>`
 		}
-		b += `</div><div class="card"><h2>Top customers</h2><table><tr><th>Customer</th><th>Invoices</th><th>Total</th></tr>`
-		if rows, err := c.DB.Query(ctx, `SELECT c.id, c.name, count(*), sum((i.snapshot->>'total_paise')::bigint) FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE NOT i.sandbox AND `+win("i.issued_at", "i.customer_id")+` GROUP BY 1,2 ORDER BY 4 DESC LIMIT 10`, args...); err == nil {
-			for rows.Next() {
-				var id, n string
-				var k int
-				var v int64
-				rows.Scan(&id, &n, &k, &v)
-				b += `<tr><td><a href="/customers/` + e(id) + `">` + e(n) + `</a></td><td>` + e(k) + `</td><td><b>` + money(v) + `</b></td></tr>`
+		// ponytail: ranked by invoiced, then awaiting, then PCs, so the list isn't empty before the first invoice
+		b += `</div><div class="card"><h2>Top customers</h2><table><tr><th>Customer</th><th>PCs</th><th>Orders</th><th>Invoiced</th><th>Awaiting</th></tr>`
+		if rows, err := c.DB.Query(ctx, `SELECT c.id, c.name,
+			(SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=c.id AND `+win("a.activated_at", "s.customer_id")+`) pcs,
+			(SELECT count(*) FROM orders o WHERE o.customer_id=c.id AND `+win("o.created_at", "o.customer_id")+`) ords,
+			(SELECT coalesce(sum((i.snapshot->>'total_paise')::bigint),0) FROM invoices i WHERE i.customer_id=c.id AND NOT i.sandbox AND `+win("i.issued_at", "i.customer_id")+`) inv,
+			(SELECT coalesce(sum(o.total_paise),0) FROM orders o WHERE o.customer_id=c.id AND o.state IN ('created','failed') AND `+win("o.created_at", "o.customer_id")+`) due
+			FROM customers c WHERE c.status<>'deleted' AND ($3='' OR c.id=$3)
+			ORDER BY inv DESC, due DESC, pcs DESC, ords DESC, c.name LIMIT 50`, args...); err == nil {
+			n := 0
+			for rows.Next() && n < 10 {
+				var id, nm string
+				var pcs, ords int
+				var inv, due int64
+				rows.Scan(&id, &nm, &pcs, &ords, &inv, &due)
+				if pcs+ords == 0 && inv+due == 0 {
+					continue
+				}
+				n++
+				b += `<tr><td><a href="/customers/` + e(id) + `">` + e(nm) + `</a></td><td>` + e(pcs) + `</td><td>` + e(ords) + `</td><td><b>` + money(inv) + `</b></td><td>` + money(due) + `</td></tr>`
 			}
 			rows.Close()
 		}
