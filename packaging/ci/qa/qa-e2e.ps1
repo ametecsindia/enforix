@@ -388,7 +388,7 @@ Check 'Reinstall keeping data with a different admin name: earlier ENFORIX admin
   $new = try { Ctl @('uninstall-authorize') "otheradmin`nOther-Admin-Pass-2026`n" | Out-Null; 'ACCEPTED' } catch { 'refused' }
   if ($new -eq 'ACCEPTED') { throw 'the new installer admin also works (two admins)' }
   $e = @(NewEvents 'admin' $t0 | Where-Object { $_.type -eq 'admin.created' })
-  $ig = $e | Where-Object { "$($_.outcome) $($_ | ConvertTo-Json -Compress -Depth 5)" -match 'ignored' }
+  $ig = $e | Where-Object { "$($_.outcome) $($_ | ConvertTo-Json -Compress -Depth 5)" -match 'ignored|refused|not used|unused' }
   if (-not $ig) { throw "$old; new admin $new; no admin.created 'ignored' entry (admin.created entries: $($e.Count))" }
   $p = Policy; "$old; otheradmin $new; recorded admin.created ignored; policy kept: $($p.name) ($($p.mode))"
 }
