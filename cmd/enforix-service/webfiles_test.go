@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestFirefoxURLs(t *testing.T) {
@@ -63,6 +64,14 @@ func TestRealChromeSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := chromiumURLs(b); len(got) == 0 || got[0] != "https://youtube.com/blocked-now" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestFirefoxOpenTabs(t *testing.T) {
+	b, _ := base64.StdEncoding.DecodeString("bW96THo0MABLAQAA8gJ7IndpbmRvd3MiOlt7InRhYgkAYmVudHJpZQwA/wl1cmwiOiJodHRwczovL2EuY29tLzEifSwaAAP/ATIifV0sImluZGV4IjoyfSxMAAHIYWJvdXQ6bmV3dGFiLwD3ADF9XX1dLCJfY2xvc2VkV5kAAhIAo0F0IjoxNzY1NTABAB8ssgARjG5ldy5vcmcvagAZLFcAD04AFT5vbGROAFB9XX1dfQ==")
+	got := firefoxOpenTabs(b, time.UnixMilli(1765400000000))
+	if !reflect.DeepEqual(got, []string{"https://a.com/2", "https://new.org/"}) {
 		t.Fatalf("%q", got)
 	}
 }

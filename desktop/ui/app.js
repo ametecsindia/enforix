@@ -125,7 +125,7 @@ const POSTURE_HELP = {
   'SYS-LOG-001': ['Clock synchronisation service', 'The Windows Time service is running, so log times are correct.', 'Start the Windows Time service.'],
   'SYS-LOG-002': ['Windows event logs', 'Windows keeps security event logs that auditors may ask for.', 'Increase the Security log size (for example 196 MB or more).'],
   'SYS-LOG-003': ['Clock matches Indian standard time servers', 'CERT-In (2022) asks organisations to sync clocks with NIC or NPL time servers so logs can be matched.', 'Set the time server to time.nplindia.org or samay1.nic.in (w32tm /config /manualpeerlist:samay1.nic.in /syncfromflags:manual /update).'],
-  'WEB-BYPASS-001': ['No unmanaged web browsers', 'Only Chrome and Edge are installed. Website rules apply to these two browsers; other browsers could bypass them.', 'Uninstall other browsers (Firefox, Opera, Brave …) or block them in Application Control.'],
+  'WEB-BYPASS-001': ['No unmanaged web browsers', 'Website rules apply to Chrome, Edge, Brave and Firefox. Other browsers (Opera, Vivaldi, Tor Browser …) could bypass them.', 'Uninstall other browsers (Opera, Vivaldi, Tor Browser …) or block them in Application Control (for example opera.exe).'],
 };
 const postureRows = (rs) => `<table><tr><th>What was checked</th><th>Result</th><th>What it means</th><th>What to do</th></tr>${rs.map((r) => { const h = POSTURE_HELP[r.id] || [r.title, '', r.recommendation || ''];
   return `<tr><td><b>${esc(h[0])}</b><small class="mono">${esc(r.id)}</small></td><td>${badge(r.status)}<small>${esc(r.detail)}</small></td><td><small>${esc(h[1])}</small></td><td><small>${r.status === 'PASS' ? 'Nothing' : esc(h[2] || r.recommendation || '')}</small></td></tr>`; }).join('')}</table>`;
@@ -259,7 +259,7 @@ const rulesFor = (cat) => ((S.current && S.current.policy.rules) || []).filter((
 // Customer-facing: controls ENFORIX cannot enforce in this version show "Not available yet" and no choice;
 // internal development statuses ("implemented, not yet verified") are not shown (tester 2026-12-10).
 const available = (c) => c.Status === 'implemented_unverified' || c.Status === 'verified';
-const methodName = { directly_enforced: 'Windows setting', windows_integration: 'Windows setting', browser_integration: 'Chrome and Edge setting', third_party_service_policy: 'Service setting', audit_only: 'Check only', unsupported: '—' };
+const methodName = { directly_enforced: 'Windows setting', windows_integration: 'Windows setting', browser_integration: 'Browser setting (Chrome, Edge, Brave, Firefox)', third_party_service_policy: 'Service setting', audit_only: 'Check only', unsupported: '—' };
 const actionLabel = { allow: 'Allow', block: 'Block', readonly: 'Read-only', audit: 'Audit only' };
 // What each setting does, in plain words (tester feedback 0.1.3: "what does Audit only mean?").
 const ACTION_HELP = {
@@ -295,10 +295,10 @@ const CONTROL_HELP = {
   scripts: 'Old Windows script files (.vbs, .js) often used by viruses in e-mail attachments. PowerShell is not affected.',
   remote_access_apps: 'Remote-control programs such as AnyDesk and TeamViewer, which fraudsters use to take over a PC. Approved tools can be allowed.',
   web_domain: 'Websites you list yourself, in Google Chrome and Microsoft Edge (other browsers are not covered). Either block chosen websites, or allow only chosen websites and block the rest.',
-  web_category: 'Groups of websites such as social media or gaming in Chrome and Edge.',
+  web_category: 'Groups of websites such as social media or gaming in Chrome, Edge, Brave and Firefox.',
   browser_upload: 'Choosing files from this PC to upload to websites, in Chrome and Edge. Block turns off the "choose file" window on ALL websites (Chrome and Edge on Windows cannot do it for one website only). Dragging a file onto a web page still works, and downloads go straight to the Downloads folder.',
   encrypted_dns: 'A browser setting ("secure DNS") that can be used to get round website blocking. Block keeps website rules working.',
-  media_streaming: 'Entertainment sites such as Netflix and Hotstar in Chrome and Edge. Business video (Meet, Teams, YouTube for training if approved) is not affected.',
+  media_streaming: 'Entertainment sites such as Netflix and Hotstar in Chrome, Edge, Brave and Firefox. Business video (Meet, Teams, YouTube for training if approved) is not affected.',
   screen_share: 'Sharing the screen from Chrome or Edge in web meetings.',
   personal_cloud: 'Personal file-sharing sites such as personal Google Drive, Dropbox or WeTransfer, used to send company files outside.',
   screen_capture: 'Stopping screenshots. Not offered: Windows has no reliable way to do it for the whole PC. ENFORIX itself never takes screenshots.',
@@ -686,7 +686,7 @@ async function eventsPage(kind, title, sub) {
     <label style="margin:0">From <input type="datetime-local" id="evfrom" value="${esc(q.from || '')}"></label><label style="margin:0">To <input type="datetime-local" id="evto" value="${esc(q.to || '')}"></label>
     <button class="p" id="evgo">Search</button>${filtered ? '<button id="evclear">Clear</button>' : ''}<span class="muted">${evs.length} ${evs.length === 1 ? 'entry' : 'entries'}${filtered ? '' : ' in the last 90 days'}</span></div></div>
   <div class="card" style="margin-top:16px">${evs.length ? `<table><tr><th style="width:17%">Time</th><th>What happened</th><th style="width:18%">By</th></tr>${evs.map((e) => `<tr${e.seq > (S.evSeen[kind] || Infinity) ? ' class="newrow"' : ''}><td>${IST(e.ts)}</td><td><b>${esc(e.title || EVENT_TEXT[e.type] || e.type)}</b><div>${esc(e.summary || '')}</div>${(e.refs || []).length ? `<details><summary class="muted"><small>Reference details</small></summary><table class="refs">${e.refs.map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>` : ''}</td><td>${esc(e.by || e.actor || '')}</td></tr>`).join('')}</table>` : `<div class="empty">${filtered ? 'No entries match the search.' : 'No events in the last 90 days.'}</div>`}</div>
-  ${kind === 'security' ? '<p class="muted">This page updates by itself: new entries appear within a few seconds, highlighted. Blocked website visits are not listed: Chrome and Edge block those sites themselves and do not report each visit to Windows.</p>' : ''}<p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
+  ${kind === 'security' ? '<p class="muted">This page updates by itself: new entries appear within a few seconds, highlighted. Blocked website visits in Chrome, Edge, Brave and Firefox are listed as "Website blocked" (Firefox after about 15 seconds).</p>' : ''}<p class="muted">Times in Indian Standard Time. Records are hash-chained; ENFORIX records only security and administration events — never browsing history, keystrokes or screen content.</p></div>`;
 }
 PAGES.events = () => eventsPage('security', 'Security Events', 'Enforcement, conflict, drift and service health events');
 PAGES.auditlog = () => eventsPage('admin', 'Audit Logs', 'Every administrator action with Windows identity');
@@ -801,7 +801,7 @@ async function quickCheck() {
   if (conf.length) add('w', `${conf.length} setting(s) are set differently by your company's Group Policy or Intune, and ENFORIX leaves them alone: ${esc(conf.map((c) => c.title).join(', '))}.`);
   if (!bad.length && cs.length) add(true, `Windows and browser settings read back correctly (${cs.length} checked).`);
   out.innerHTML = `<table><tr><th>Result</th><th>What ENFORIX found</th><th>Where to fix it</th></tr>${rows.join('')}</table>
-    <div class="note" style="margin-top:12px"><b>A website still opens?</b> Website blocking works in Google Chrome and Microsoft Edge. Other browsers (Firefox, Brave, Opera) are not covered: block them under Application Control. A page that was already open stays open until it is reloaded. In Chrome or Edge, open <b>chrome://policy</b> (or <b>edge://policy</b>), click <b>Reload policies</b> and look for <b>URLBlocklist</b>: it should list the blocked websites.</div>`;
+    <div class="note" style="margin-top:12px"><b>A website still opens?</b> Website blocking works in Google Chrome, Microsoft Edge, Brave and Firefox. Opera and other browsers are not covered: block them under Application Control (for example opera.exe). Blocked visits appear in Security Events within a few seconds (Firefox: about 15 seconds); private windows are turned off while websites are blocked. A page that was already open stays open until it is reloaded. In Chrome or Edge, open <b>chrome://policy</b> (or <b>edge://policy</b>), click <b>Reload policies</b> and look for <b>URLBlocklist</b>: it should list the blocked websites.</div>`;
   out.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
   const f = document.getElementById('qcfix'); if (f) f.onclick = async () => { f.disabled = true; try { await api('policy.apply', { policy: pol, keep_exceptions: true }); } catch (e) { flash('Not saved: ' + e.message, false); } quickCheck(); };
 }
@@ -919,7 +919,7 @@ function bind(page) {
     return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, act, `${act === 'allow' ? 'Allowed' : 'Blocked'} website: ${d}`), `${act === 'allow' ? 'allow' : 'block'} ${d}`); });
   document.querySelectorAll('[data-webmode]').forEach((b) => b.onclick = async () => {
     const only = b.dataset.webmode === 'allowlist';
-    if (only && !rulesFor('web_domain').some((r) => !r.target.any && r.action === 'allow') && !await askModal('Block every other website?', 'No website is in the Allowed list yet, so every website will be blocked in Chrome and Edge.', 'Continue')) return;
+    if (only && !rulesFor('web_domain').some((r) => !r.target.any && r.action === 'allow') && !await askModal('Block every other website?', 'No website is in the Allowed list yet, so every website will be blocked in Chrome, Edge, Brave and Firefox.', 'Continue')) return;
     return applyPolicyEdit((p) => setCategory(p, 'web_domain', only ? 'block' : 'allow'), only ? 'Only allowed websites' : 'Block chosen websites');
   });
   const cg = $('#cgroup'); if (cg) { const fill = () => { $('#csites').innerHTML = `<label style="font-weight:600"><input type="checkbox" id="callsites" checked> All</label>` + COMMON_SITES[cg.value].map((d) => `<label style="display:block;font-weight:400"><input type="checkbox" class="csite" value="${esc(d)}" checked> <span class="mono">${esc(d)}</span></label>`).join('');

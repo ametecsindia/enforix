@@ -157,6 +157,8 @@ func teardown(removeData bool) error {
 	}
 	winreg.PruneEmptyTree(`SOFTWARE\Policies\Google\Chrome`)
 	winreg.PruneEmptyTree(`SOFTWARE\Policies\Microsoft\Edge`)
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\BraveSoftware\Brave`)
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\Mozilla\Firefox`)
 	_ = eventlog.Remove(ServiceName)
 	_ = lanFirewall(false)
 	markAdmin(!removeData && agent.AdminExists(dataDir()))

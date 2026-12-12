@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strconv"
+	"strings"
+	"time"
 )
 
 // Website blocks happen inside the browser, which tells Windows nothing. But every browser saves
@@ -115,4 +118,50 @@ func lz4Block(src []byte, size int) ([]byte, error) {
 		}
 	}
 	return dst, nil
+}
+
+// firefoxOpenTabs returns the address shown in each tab of a Firefox sessionstore.jsonlz4 written
+// at quit: every open window, plus windows closed at or after since (closing a Firefox window by
+// window moves it to _closedWindows before the last one quits).
+func firefoxOpenTabs(b []byte, since time.Time) []string {
+	if len(b) < 12 || string(b[:8]) != "mozLz40\x00" {
+		return nil
+	}
+	js, err := lz4Block(b[12:], int(binary.LittleEndian.Uint32(b[8:])))
+	if err != nil {
+		return nil
+	}
+	type win struct {
+		Tabs []struct {
+			Entries []struct {
+				URL string `json:"url"`
+			} `json:"entries"`
+			Index int `json:"index"` // 1-based
+		} `json:"tabs"`
+		ClosedAt int64 `json:"closedAt"` // ms since 1970
+	}
+	var s struct {
+		Windows []win `json:"windows"`
+		Closed  []win `json:"_closedWindows"`
+	}
+	if json.Unmarshal(js, &s) != nil {
+		return nil
+	}
+	wins := s.Windows
+	for _, w := range s.Closed {
+		if w.ClosedAt >= since.UnixMilli() {
+			wins = append(wins, w)
+		}
+	}
+	var out []string
+	for _, w := range wins {
+		for _, t := range w.Tabs {
+			if t.Index >= 1 && t.Index <= len(t.Entries) {
+				if u := t.Entries[t.Index-1].URL; (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) && !strings.ContainsAny(u, "\" \t\r\n") {
+					out = append(out, u)
+				}
+			}
+		}
+	}
+	return out
 }
