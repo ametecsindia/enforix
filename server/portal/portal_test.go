@@ -281,7 +281,7 @@ func TestPortalFlow(t *testing.T) {
 
 	// forgot password: same answer for unknown e-mail; link resets password and signs out other sessions
 	lastMail = ""
-	if _, b := client()("/forgot", url.Values{"email": {"nobody@nowhere.example"}}); !strings.Contains(b, "If that e-mail has a portal account") || lastMail != "" {
+	if _, b := client()("/forgot", url.Values{"email": {"nobody@nowhere.example"}}); !strings.Contains(b, "No Customer Portal account uses nobody@nowhere.example") || !strings.Contains(b, `class="note e"`) || lastMail != "" {
 		t.Fatal("forgot: unknown e-mail handled wrongly")
 	}
 	// mail down: say so, and a retry right after is not swallowed by the 2-minute limit
@@ -290,7 +290,12 @@ func TestPortalFlow(t *testing.T) {
 		t.Fatal("forgot: mail failure hidden")
 	}
 	lic.Mail = func(to, subject, body string) error { lastMail = body; return nil }
-	client()("/forgot", url.Values{"email": {"ops@beta.example"}})
+	if _, b := client()("/forgot", url.Values{"email": {"ops@beta.example"}}); !strings.Contains(b, "Link sent to ops@beta.example") {
+		t.Fatal("forgot: no sent confirmation")
+	}
+	if _, b := client()("/forgot", url.Values{"email": {"ops@beta.example"}}); !strings.Contains(b, "already sent") {
+		t.Fatal("forgot: repeat within 2 minutes not explained")
+	}
 	tokRe := regexp.MustCompile(`/reset\?t=([A-Za-z0-9_-]+)`)
 	m := tokRe.FindStringSubmatch(lastMail)
 	if m == nil {
