@@ -11,10 +11,13 @@ name: release-sign
 # Each run uses 5 eSigner signings (4 programs + MSI); retries count again.
 # sandbox=true signs with SSL.com's public demo account instead (cs-try.ssl.com, no secrets, not trusted
 # by Windows): use it to test this workflow without spending signings.
+# Start a real signing either with Run workflow (needs this file on the default branch), or by pushing a
+# tag sign/<version>/<commit> (e.g. sign/0.1.15/c328e96) at a commit that has this file.
 on:
-  push:   # sandbox self-test of this workflow on its own branch only
-    branches: [claude/project-thread-botokf]
+  push:
+    branches: [claude/project-thread-botokf]   # sandbox self-test of this workflow on its own branch
     paths: [.github/workflows/release-sign.yml, packaging/sign/**]
+    tags: ['sign/*/*']
   workflow_dispatch:
     inputs:
       version: { description: 'Version, e.g. 0.1.15', required: true }
@@ -26,15 +29,19 @@ jobs:
   sign:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: ${{ (github.event_name != 'workflow_dispatch' || inputs.sandbox) && 'sandbox' || 'release' }}
+    environment: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.sandbox)) && 'release' || 'sandbox' }}
     env:
       V: ${{ inputs.version || '0.0.1' }}
-      SANDBOX: ${{ github.event_name != 'workflow_dispatch' || inputs.sandbox }}
+      COMMIT: ${{ inputs.commit }}
+      SANDBOX: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.sandbox)) && 'false' || 'true' }}
     steps:
       - uses: actions/checkout@v4
       - name: Release source (the chosen commit, in src/; signing scripts come from this workflow's branch)
-        env: { COMMIT: '${{ inputs.commit }}' }
         run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then   # sign/<version>/<commit>
+            V=$(echo "$GITHUB_REF_NAME" | cut -d/ -f2); COMMIT=$(echo "$GITHUB_REF_NAME" | cut -d/ -f3)
+            echo "V=$V" >> "$GITHUB_ENV"
+          fi
           if [ -n "$COMMIT" ]; then
             echo "$COMMIT" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "bad commit: $COMMIT"; exit 1; }
             git fetch -q --no-tags origin "$COMMIT" && git worktree add -q src FETCH_HEAD

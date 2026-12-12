@@ -31,7 +31,8 @@ every signature (`packaging/sign/check.sh`). Each run costs 5 eSigner signings.
 
 ### Each release
 
-GitHub > Actions > **release-sign** > Run workflow: branch = the release branch, version = e.g.
+Push a tag `sign/<version>/<commit>` (e.g. `sign/0.1.15/c328e96`) on the branch that has the workflow,
+or (once the workflow is on the default branch) GitHub > Actions > **release-sign** > Run workflow: version = e.g.
 `0.1.15`, untick *sandbox*. Approve the run when GitHub asks. The artifact
 `ENFORIX-<version>-signed` holds the signed MSI and consolidator; the client pack is then made with
 `SIGNED=1 packaging/handover/build.sh <version> <msi> <consolidator> <out>`, which refuses unsigned
