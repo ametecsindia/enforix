@@ -5,6 +5,7 @@
 package engine
 
 import (
+	"log"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,6 +100,24 @@ func (e *Engine) Preview(p *policy.Policy) (*Preview, error) {
 	return pv, nil
 }
 
+// logPreview writes the technical detail of a policy change to the Application log
+// (Help & Support), not to the screen: users see only "Settings saved" (tester 2026-12-12).
+func logPreview(p *policy.Policy, actor string, pv *Preview) {
+	log.Printf("policy %q version %s (%s) by %s: %d Windows/browser setting change(s), %d conflict(s)", p.Name, p.Version, p.Mode, actor, len(pv.Changes), len(pv.Conflicts))
+	for _, c := range pv.Changes {
+		log.Printf("  change: %s", c)
+	}
+	for _, c := range pv.Conflicts {
+		log.Printf("  conflict (left untouched): %s", c)
+	}
+	for _, n := range pv.Notes {
+		log.Printf("  note: %s", n)
+	}
+	for _, i := range pv.Issues {
+		log.Printf("  %s: %s: %s", i.Severity, i.Ref, i.Message)
+	}
+}
+
 // Apply runs the full pipeline for a new policy version.
 func (e *Engine) Apply(p *policy.Policy, actor string) (*Result, error) {
 	e.mu.Lock()
@@ -111,6 +130,7 @@ func (e *Engine) Apply(p *policy.Policy, actor string) (*Result, error) {
 		return nil, err
 	}
 	res := &Result{Preview: pv}
+	logPreview(p, actor, pv)
 	if policy.HasErrors(pv.Issues) {
 		res.Status = "rejected"
 		e.log("admin", "policy.rejected", "", p.Version, actor, "rejected", map[string]any{"policy_id": p.ID, "issues": pv.Issues})

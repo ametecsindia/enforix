@@ -157,3 +157,15 @@ func TestUserScopedRule(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+func TestBareNameCoversEveryEnding(t *testing.T) {
+	for host, want := range map[string]bool{"youtube.com": true, "youtube.in": true, "m.youtube.co.uk": true, "www.youtube.co.in": true,
+		"notyoutube.com": false, "youtube.example.com": false, "youtube.com.evil.org": false, "youtubekids.com": false} {
+		if got := domainMatch("youtube", host, false); got != want {
+			t.Errorf("youtube vs %s = %v, want %v", host, got, want)
+		}
+	}
+	if d := ExpandDomain("youtube.com"); len(d) != 1 || d[0] != "youtube.com" {
+		t.Errorf("a full domain must stay itself: %v", d)
+	}
+}
