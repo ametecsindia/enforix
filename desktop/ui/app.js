@@ -5,6 +5,9 @@
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ISTs = (t) => { const d = new Date(t); return isNaN(d) ? '-' : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' IST'; };
+// Emergency recovery end, e.g. "until 12 Dec 2026, 03:04:05 pm IST (resumes automatically)".
+const recEnd = (st) => st.recovery_until ? `until <b>${esc(ISTs(st.recovery_until))}</b>; enforcement resumes automatically then` : 'with no end time (switched on before ENFORIX 0.1.14)';
 const IST = (t) => { if (!t) return '-'; const d = new Date(t); if (isNaN(d) || d.getFullYear() < 2000) return '-'; return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' IST'; };
 // Result words in plain language on screen (tester 2026-12-10: "why is it showing NOT VERIFIED?").
 // Reports for auditors keep the standard words (PASS, FAIL, REVIEW, NOT VERIFIED).
@@ -217,7 +220,7 @@ async function route() {
 }
 const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + flashBar() + recoveryBanner();
 // Shown on every page while emergency recovery is on, so nobody wonders why rules do not apply.
-const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON.</b> ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '';
+const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON</b> ${recEnd(S.status)}. ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved earlier, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '';
 
 // ---------------------------------------------------------------- helpers
 async function loadCurrent() { try { S.current = await api('policy.current'); } catch { S.current = null; } return S.current; }
@@ -632,7 +635,7 @@ const EVENT_TEXT = {
   'policy.applied': 'Security policy applied', 'policy.apply_failed': 'Security policy could not be applied (previous settings kept)', 'policy.conflict': 'Another tool (Group Policy or Intune) sets the same Windows setting',
   'policy.reconcile_failed': 'Could not put a changed setting back', 'policy.reconciled': 'A Windows setting had been changed; ENFORIX put it back', 'policy.rejected': 'Policy refused because it had errors',
   'policy.rollback': 'Rolled back to the previous policy', 'policy.verify_failed': 'Check after applying failed; changes were undone', 'recovery.entered': 'Emergency recovery switched ON (restrictions removed)',
-  'recovery.exited': 'Emergency recovery switched off (restrictions back)', 'setup.completed': 'First-time setup completed', 'setup.terms_accepted': 'Licence terms accepted',
+  'recovery.exited': 'Emergency recovery switched off (restrictions back)', 'recovery.scheduled': 'Emergency recovery scheduled', 'recovery.schedule_cancelled': 'Scheduled emergency recovery cancelled', 'setup.completed': 'First-time setup completed', 'setup.terms_accepted': 'Licence terms accepted',
   'uninstall.authorised': 'Uninstall authorised by the administrator', 'update.install_started': 'ENFORIX update started',
 };
 // Evidence tabs: "Export to PDF" saves the matching signed report (same branding as Audit Reports).
@@ -708,11 +711,14 @@ async function inventoryPage(hw) {
 }
 PAGES.hardware = () => inventoryPage(true);
 PAGES.software = () => inventoryPage(false);
+// Revoked/released/transferred come from the licence server (Central), not from dates.
+const LIC_ENDED = /^(revoked|released|transferred)$/;
+const licLabel = (l) => l.licence && l.licence.trial && /^(active|expiring_soon)$/.test(l.state) ? 'FREE TRIAL' : l.state.replace(/_/g, ' ').toUpperCase();
 PAGES.licence = async () => {
   const l = await api('licence.status'); const L = l.licence;
   return head('Licence Management', 'Annual ENFORIX licence for this computer') + `<div class="wrap"><div class="grid g2">
-  <div class="card"><h3>Status</h3><p><b style="font-size:18px">${esc(l.state.replace(/_/g, ' ').toUpperCase())}</b> ${l.reason ? `<br><span class="muted">${esc(l.reason)}</span>` : ''}</p>
-    ${L ? `<table>${[['Plan', S.status.plan || '—'], ['Organisation', L.customer_name], ['Valid from', IST(L.valid_from)], ['Valid until', IST(L.valid_until)], ['Grace period ends', IST(l.grace_ends)], ['Days remaining', l.days_remaining], ['Activation', L.offline ? 'Offline file' : 'Online'], ['Licence ID', L.licence_id], ['Next online check', L.offline ? '—' : IST(L.refresh_after)]].map(([k, v]) => `<tr><td class="muted">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : '<p class="muted">This computer is not activated. Protection features can be configured after activation.</p>'}
+  <div class="card"><h3>Status</h3><p><b style="font-size:18px">${esc(licLabel(l))}</b> ${l.reason ? `<br><span class="muted">${esc(l.reason)}</span>` : ''}</p>
+    ${L ? `<table>${[['Plan', L.trial ? 'Free trial' : (S.status.plan || '—')], ['Organisation', L.customer_name], [L.trial ? 'Trial started' : 'Valid from', IST(L.valid_from)], [L.trial ? 'Trial ends' : 'Valid until', IST(L.valid_until)], ['Grace period ends', L.trial ? 'No grace period (free trial)' : IST(l.grace_ends)], ['Days remaining', l.days_remaining], ['Activation', L.offline ? 'Offline file' : 'Online'], ['Licence ID', L.licence_id], ['Last online check', L.offline ? '—' : l.checked_at ? IST(l.checked_at) + ' (checked every 5 minutes)' : 'Not yet']].map(([k, v]) => `<tr><td class="muted">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : '<p class="muted">This computer is not activated. Protection features can be configured after activation.</p>'}
     <div class="note">If the licence expires, ENFORIX keeps enforcing your last verified policy. Exceptions, rollback, recovery, reports and uninstall always remain available.</div></div>
   <div class="card"><h3>Activate or renew</h3>${isAdmin() ? `<label>Activation code (from the customer portal)</label><div class="row"><input id="code" placeholder="ENFX-XXXX-XXXX-XXXX-XXXX-XXXX" style="flex:1"><button class="p" id="activate">Activate online</button></div>
     <h4>No internet on this PC?</h4>${hasFeat('offline_activation') ? `<div class="row"><button id="offreq">Create offline activation request</button><button id="offren" ${L ? '' : 'disabled'}>Create offline renewal request</button></div>` : planLock('offline_activation', 'Offline activation and renewal by file are for PCs without internet.')}
@@ -737,11 +743,17 @@ PAGES.settings = async () => {
     ${isAdmin() ? '<div class="row" style="margin-top:12px"><button class="p" id="saveorg">Save</button></div>' : ''}<p class="muted">Reports show your logo and company name at the top, with "Powered by ENFORIX" at the bottom.</p><p class="muted">Endpoint identity: <span class="mono">${esc(s.endpoint_id)}</span> · key stored in ${S.status.device_key === "tpm" ? "TPM (non-exportable)" : "Windows DPAPI (software)"}</p></div>
   <div class="card"><h3>ENFORIX administrator</h3>${S.admin.configured ? `<p>Account <b>${esc(S.admin.user)}</b> · recovery e-mail ${esc(S.admin.email)}${S.admin.has_recovery_key ? '' : ' · <span class="tag">no recovery key yet</span>'}</p>` : '<p>No ENFORIX administrator yet. A Windows administrator creates it in the setup wizard.</p>'}
     <ul class="clean"><li><b>ENFORIX administrator:</b> signs in with its own user name and password (separate from Windows) to change policies, exceptions, licence and settings.</li><li><b>Everyone else</b>, including Windows administrators: read-only. Members of the Windows group "ENFORIX Auditors" can also read evidence and reports.</li></ul>
-    ${isAdmin() && S.admin.configured ? '<div class="row"><button id="chpw">Change password</button><button id="chmail">Change recovery e-mail</button><button id="newkey">New recovery key</button><button id="cert">Installation certificate</button><button id="uninst">Uninstall ENFORIX…</button></div>'
+    ${isAdmin() && S.admin.configured ? '<div class="row"><button id="chpw">Change password</button><button id="chmail">Change recovery e-mail</button><button id="chadmin">Change administrator…</button><button id="newkey">New recovery key</button><button id="cert">Installation certificate</button><button id="uninst">Uninstall ENFORIX…</button></div>'
       : S.admin.configured ? '<button class="p" id="signin2">Sign in as ENFORIX administrator</button>' : ''}
     <p class="muted">No universal master password exists. Forgotten password: printable recovery key (offline) first, then a code e-mailed to the recovery address.</p>
-    <h3 style="margin-top:18px">Emergency recovery</h3><p>Removes all ENFORIX restrictions immediately (your other policies are untouched) until you resume. Use when a business-critical application is blocked.</p>
-    ${isAdmin() ? (S.status.recovery_mode ? '<button class="p" id="recexit">Resume enforcement</button>' : '<div class="row"><input id="recreason" placeholder="Reason (required)" style="flex:1"><button class="d" id="recenter">Enter recovery</button></div>') : ''}</div></div></div>`;
+    <h3 style="margin-top:18px">Emergency recovery</h3><p>Removes all ENFORIX restrictions (your other policies are untouched) for the time you choose, then puts them back by itself. Use when a business-critical application is blocked.</p>
+    ${S.status.recovery_mode ? `<p class="bad">Recovery is ON ${recEnd(S.status)}.</p>` : S.status.recovery_scheduled ? `<p>Scheduled: from <b>${esc(ISTs(S.status.recovery_scheduled.from))}</b> to <b>${esc(ISTs(S.status.recovery_scheduled.until))}</b> (${esc(S.status.recovery_scheduled.reason)}).</p>` : ''}
+    ${isAdmin() ? (S.status.recovery_mode ? '<button class="p" id="recexit">Resume enforcement now</button>' : S.status.recovery_scheduled ? '<button id="recexit">Cancel scheduled recovery</button>' : `<label>Reason (required)</label><input id="recreason" style="width:100%">
+      <label>How long</label><select id="recmode" style="width:100%"><option value="hms">Hours : minutes : seconds</option><option value="days">Number of days</option><option value="range">From and to (date and time)</option></select>
+      <div class="row" data-rec="hms" style="margin-top:6px"><input type="number" id="rech" min="0" max="720" value="1" style="width:80px"> h <input type="number" id="recm" min="0" max="59" value="0" style="width:70px"> m <input type="number" id="recs" min="0" max="59" value="0" style="width:70px"> s</div>
+      <div class="row" data-rec="days" style="margin-top:6px" hidden><input type="number" id="recd" min="1" max="30" value="1" style="width:80px"> days</div>
+      <div class="row" data-rec="range" style="margin-top:6px" hidden>From <input type="datetime-local" id="recfrom" step="1"> to <input type="datetime-local" id="recto" step="1"></div>
+      <p class="muted">At most 30 days. Enforcement resumes by itself at the end, to the second, and the log records it.</p><button class="d" id="recenter">Enter recovery</button>`) : ''}</div></div></div>`;
 };
 // Quick check (tester 2026-12-11: "block is selected, it is still opening the websites. Where to check first?"):
 // everything that must be true for blocking to work, each with what is wrong and where to fix it.
@@ -756,6 +768,7 @@ async function quickCheck() {
   add(true, `ENFORIX service is running (version ${esc(st.version)}).`);
   let lic = null; try { lic = await api('licence.status'); } catch { }
   if (lic && /^(active|expiring_soon|grace_period)$/.test(lic.state)) add(true, `Licence is valid (${esc(lic.days_remaining)} days left).`);
+  else if (lic && LIC_ENDED.test(lic.state)) add(false, `The licence was ${esc(lic.state)} in ENFORIX Central, so ENFORIX keeps the last policy but cannot be changed.`, go('licence', 'Open Licence'));
   else add(false, 'The licence is not active, so ENFORIX keeps the last policy but cannot be changed.', go('licence', 'Open Licence'));
   if (!st.policy) { add(false, 'No security policy is applied, so nothing is blocked.', go('policies', 'Open Security Policies')); }
   else if (st.recovery_mode) { add(false, 'Emergency recovery is ON: ENFORIX has removed all its restrictions.', go('settings', 'Resume in Settings')); }
@@ -1006,9 +1019,19 @@ function bind(page) {
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); flash('Settings saved: PC details.', true); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
     const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); flash('Settings saved.', true); });
-  on('uninst', async (el) => { if (document.getElementById('uninstHelp')) return; el.insertAdjacentHTML('afterend', '<div class="note" id="uninstHelp" style="margin-top:8px">To remove ENFORIX, open Windows <b>Settings &gt; Apps</b> (or Control Panel &gt; Programs) &gt; ENFORIX &gt; <b>Uninstall</b>. Windows asks for this ENFORIX administrator user name and password (or <b>recovery</b> and the recovery key), then removes ENFORIX.</div>'); });
+  on('uninst', async (el) => { if (document.getElementById('uninstHelp')) return; el.insertAdjacentHTML('afterend', '<div class="note" id="uninstHelp" style="margin-top:8px">To remove ENFORIX, open Windows <b>Settings &gt; Apps</b> (or Control Panel &gt; Programs) &gt; ENFORIX &gt; <b>Uninstall</b>. Windows asks for this ENFORIX administrator user name (or its recovery e-mail) and password (or <b>recovery</b> and the recovery key), then removes ENFORIX.</div>'); });
   on('logodel', async () => { await api('org.set_logo', { logo: '' }); flash('Settings saved: logo removed.', true); });
-  on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
+  const recMode = document.getElementById('recmode');
+  if (recMode) recMode.onchange = () => document.querySelectorAll('[data-rec]').forEach((n) => { n.hidden = n.dataset.rec !== recMode.value; });
+  on('recenter', async () => {
+    const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required');
+    const num = (id) => Math.max(0, parseInt($('#' + id).value, 10) || 0); const args = { reason }; let when;
+    if (recMode.value === 'hms') { args.seconds = num('rech') * 3600 + num('recm') * 60 + num('recs'); if (!args.seconds) throw new Error('Enter how long (hours, minutes, seconds)'); when = 'for ' + [num('rech'), num('recm'), num('recs')].map((n) => String(n).padStart(2, '0')).join(':'); }
+    else if (recMode.value === 'days') { args.seconds = num('recd') * 86400; if (!args.seconds) throw new Error('Enter the number of days'); when = `for ${num('recd')} day(s)`; }
+    else { const f = $('#recfrom').value, t = $('#recto').value; if (!t) throw new Error('Choose the To date and time'); if (f) args.from = new Date(f).toISOString(); args.until = new Date(t).toISOString(); when = `from ${f ? ISTs(args.from) : 'now'} to ${ISTs(args.until)}`; }
+    if (!confirm(`Remove all ENFORIX restrictions ${when}?`)) return;
+    const msg = await api('recovery.enter', args); await refreshStatus(); flash('Settings saved: ' + String(msg), true);
+  });
   on('signin2', async () => signIn());
   on('updcheck', async () => { const r = await api('update.check'); toast(r.available ? 'ENFORIX ' + r.available.version + ' is available' : 'ENFORIX is up to date'); route(); });
   on('updinstall', async () => { if (!confirm('Install the update now? ENFORIX restarts during installation; protection stays in place.')) return; const r = await api('update.install'); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
@@ -1017,9 +1040,11 @@ function bind(page) {
     guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); flash('Settings saved: password changed.', true); }); });
   on('chmail', async () => { const m = modal(`<h3>Recovery e-mail</h3><p class="muted">Reset codes are sent here. Use an address the administrator can reach from another device.</p><input id="cmail" type="email" style="width:100%" value=""><div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cmgo">Save</button></div>`);
     guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); flash('Settings saved: recovery e-mail updated.', true); }); });
+  on('chadmin', async () => { const m = modal(`<h3>Change administrator</h3><p class="muted">Hand this PC over to another person. ENFORIX keeps one administrator per PC: the new name, password, recovery e-mail and a new recovery key replace the current ones, and the old password and key stop working.</p><label>Current password (${esc(S.admin.user)})</label><input type="password" id="caold" style="width:100%"><label>New administrator user name</label><input id="causer" style="width:100%" maxlength="64"><label>Recovery e-mail (can also be typed instead of the user name to sign in)</label><input id="camail" type="email" style="width:100%">${pwFields('a')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cago">Change administrator</button></div>`);
+    guard($('#cago'), async () => { const r = await api('admin.change', { password: $('#caold').value, user: $('#causer').value.trim(), email: $('#camail').value.trim(), new_password: newPw('a') }); m.remove(); flash('Settings saved: the ENFORIX administrator is now ' + r.user + '.', true); await afterSignIn(r); }); });
   on('newkey', async () => { if (!confirm('Create a new recovery key? The old key stops working.')) return; const k = await api('admin.recovery_key'); showRecoveryKey(k.recovery_key, () => refreshStatus().then(route)); });
   on('cert', async () => { await certificate(); });
-  on('recexit', async () => { await api('recovery.exit'); await refreshStatus(); route(); });
+  on('recexit', async () => { const msg = await api('recovery.exit'); await refreshStatus(); flash('Settings saved: ' + String(msg), true); });
   const evq = $('#evq');
   if (evq) {
     const kind = evq.dataset.kind, run = () => { const f = $('#evfrom').value, t = $('#evto').value; if (f && t && f > t) throw new Error('From must be on or before To.'); S.evq[kind] = { q: evq.value.trim(), from: f, to: t }; route(); };
@@ -1068,7 +1093,7 @@ async function signIn(reason) {
   // Always the current administrator name (it survives uninstall/reinstall; not secret): user 2026-12-12 typed another name.
   S.admin = await api('admin.state').catch(() => S.admin || {}); const A = S.admin || {};
   const m = modal(`<h3>Sign in as ENFORIX administrator</h3>${reason ? `<p class="muted">${esc(reason)}</p>` : ''}${A.kept_note ? `<div class="note w">${esc(A.kept_note)}</div>` : ''}
-    <label>User name</label><input id="siu" style="width:100%" value="${esc(A.user || '')}" autocomplete="username">
+    <label>User name or recovery e-mail</label><input id="siu" style="width:100%" value="${esc(A.user || '')}" autocomplete="username">
     <label>Password</label><input id="sip" type="password" style="width:100%" autocomplete="current-password">
     <div class="row" style="margin-top:12px;justify-content:space-between"><span><a href="#" id="siforgot">Forgot password?</a>${A.email ? `<small class="muted" style="display:block">Recovery e-mail: ${esc(A.email)}</small>` : ''}</span><div class="row"><button data-close>Cancel</button><button class="p" id="sigo">Sign in</button></div></div>
     <p class="muted" style="margin-top:10px">This login is separate from Windows. Without it, ENFORIX is read-only for everyone on this PC, including Windows administrators.</p>`);

@@ -47,7 +47,7 @@ type Server struct {
 }
 
 func New(db *pgxpool.Pool, signer crypto.Signer, adminToken string) *Server {
-	return &Server{DB: db, Signer: signer, AdminToken: adminToken, Now: func() time.Time { return time.Now().UTC() }, Log: slog.Default(), limiter: newLimiter(db, "api", 30, time.Minute), mailLimiter: newLimiter(db, "mail", 3, time.Hour)}
+	return &Server{DB: db, Signer: signer, AdminToken: adminToken, Now: func() time.Time { return time.Now().UTC() }, Log: slog.Default(), limiter: newLimiter(db, "api", 120, time.Minute) /* PCs check every 5 min: ~600 PCs behind one office IP */, mailLimiter: newLimiter(db, "mail", 3, time.Hour)}
 }
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
@@ -268,9 +268,12 @@ type subRow struct {
 	Plan                                string
 }
 
-func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validUntil *time.Time) (*sign.Envelope, error) {
+func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validFrom, validUntil *time.Time) (*sign.Envelope, error) {
 	now := s.Now()
-	end, grace := sub.TermEnd, sub.GraceDays
+	end, grace, start := sub.TermEnd, sub.GraceDays, sub.TermStart
+	if validFrom != nil {
+		start = *validFrom
+	}
 	if validUntil != nil && validUntil.Before(end) {
 		end = *validUntil
 	}
@@ -284,9 +287,25 @@ func (s *Server) issue(sub subRow, actID, fp, nonce string, offline bool, validU
 		refresh = end
 	}
 	l := licence.Licence{LicenceID: actID, SubscriptionID: sub.ID, CustomerID: sub.CustomerID, CustomerName: sub.CustomerName,
-		DeviceFingerprint: fp, Product: "ENFORIX", Trial: sub.Trial, IssuedAt: now, ValidFrom: sub.TermStart, ValidUntil: end,
+		DeviceFingerprint: fp, Product: "ENFORIX", Trial: sub.Trial, IssuedAt: now, ValidFrom: start, ValidUntil: end,
 		GraceDays: grace, RefreshAfter: refresh, Nonce: nonce, Offline: offline, Plan: "standard"} // one edition: every licence is Standard
 	return sign.SignJSON(sign.TypeLicence, l, s.Signer, false)
+}
+
+// trialStart is when this PC's trial began (its hardware ID's first
+// activation). A trial licence shows that, not the date the customer's
+// trial subscription was created (which read as "Valid from 10 Dec" on a
+// PC whose 3-day trial started on 12 Dec).
+func trialStart(ctx context.Context, tx pgx.Tx, sub subRow, actID string) (*time.Time, error) {
+	if !sub.Trial {
+		return nil, nil
+	}
+	var t time.Time
+	err := tx.QueryRow(ctx, `SELECT t.started_at FROM trials t JOIN activations a ON a.hardware_id = t.hardware_id WHERE a.id=$1`, actID).Scan(&t)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil // trial PCs from before hardware IDs: keep the subscription start
+	}
+	return &t, err
 }
 
 func lockSub(ctx context.Context, tx pgx.Tx, id string) (subRow, error) {
@@ -388,7 +407,11 @@ func (s *Server) Activate(ctx context.Context, env *sign.Envelope, offline bool)
 	} else if err != nil {
 		return nil, err
 	}
-	lic, err := s.issue(sub, actID, fp, req.Nonce, offline, validUntil)
+	from, err := trialStart(ctx, tx, sub, actID)
+	if err != nil {
+		return nil, err
+	}
+	lic, err := s.issue(sub, actID, fp, req.Nonce, offline, from, validUntil)
 	if err != nil {
 		return nil, err
 	}
@@ -569,7 +592,11 @@ func (s *Server) Refresh(ctx context.Context, env *sign.Envelope, offline bool) 
 	if _, err := tx.Exec(ctx, `UPDATE activations SET last_refresh_at=now(), last_request_ts=$2, app_version=COALESCE(NULLIF($3,''),app_version) WHERE id=$1`, req.LicenceID, req.CreatedAt, req.AppVersion); err != nil {
 		return nil, err
 	}
-	lic, err := s.issue(sub, req.LicenceID, fp, req.Nonce, offline, validUntil)
+	from, err := trialStart(ctx, tx, sub, req.LicenceID)
+	if err != nil {
+		return nil, err
+	}
+	lic, err := s.issue(sub, req.LicenceID, fp, req.Nonce, offline, from, validUntil)
 	if err != nil {
 		return nil, err
 	}

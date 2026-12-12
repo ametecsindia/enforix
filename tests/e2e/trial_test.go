@@ -74,8 +74,14 @@ func TestTrial(t *testing.T) {
 	h1, h2 := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
 
 	codeA := trialCode("Trial Agency A")
+	// the customer's trial subscription is older than this PC's trial (Feroz's PC showed
+	// "Valid from 10 Dec" = subscription start for a trial that began on 12 Dec)
+	db.Exec(ctx, `UPDATE subscriptions SET term_start = now() - interval '2 days' WHERE trial`)
 	a1, _ := pc(h1)
 	s1, e := activate(a1, codeA)
+	if e == "" && (time.Since(s1.Licence.ValidFrom) > time.Minute || s1.DaysRemaining != 3) {
+		t.Fatalf("trial must show its own start and 3 days: from %v, %d days", s1.Licence.ValidFrom, s1.DaysRemaining)
+	}
 	if e != "" || !s1.Licence.Trial || s1.Licence.GraceDays != 0 {
 		t.Fatalf("trial activation: %s %+v", e, s1.Licence)
 	}

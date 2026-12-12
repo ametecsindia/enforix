@@ -30,13 +30,13 @@ type EventView struct {
 
 var failTitles = map[string]string{
 	"admin.login/denied": "Administrator sign-in refused", "admin.password_reset/denied": "Administrator password reset refused",
-	"admin.created/invalid": "ENFORIX administrator not created", "admin.created/ignored": "Installer administrator not used (earlier administrator kept)",
+	"admin.created/invalid": "ENFORIX administrator not created", "admin.changed/denied": "Administrator change refused", "admin.created/ignored": "Installer administrator not used (earlier administrator kept)",
 	"certificate.documents_copy/error": "Installation certificate could not be copied to Documents",
 }
 
 var eventTitles = map[string]string{
 	"app.blocked":   "Blocked program stopped",
-	"admin.created": "ENFORIX administrator created", "admin.email_changed": "Administrator recovery e-mail changed", "admin.login": "Administrator signed in",
+	"admin.created": "ENFORIX administrator created", "admin.changed": "Administrator changed", "admin.email_changed": "Administrator recovery e-mail changed", "admin.login": "Administrator signed in",
 	"admin.password_changed": "Administrator password changed", "admin.password_reset": "Administrator password reset", "admin.recovery_key_created": "New recovery key created",
 	"admin.reset_code_requested": "Password reset code requested", "asset.updated": "PC details updated", "certificate.documents_copy": "Installation certificate copied to Documents",
 	"certificate.generated": "Installation certificate created", "exception.created": "Exception approved", "exception.expired": "Temporary exception ended",
@@ -46,7 +46,7 @@ var eventTitles = map[string]string{
 	"policy.applied": "Security policy applied", "policy.apply_failed": "Security policy could not be applied", "policy.conflict": "Another tool sets the same Windows setting",
 	"policy.reconcile_failed": "Could not put a changed setting back", "policy.reconciled": "A changed setting was put back", "policy.rejected": "Policy refused because it had errors",
 	"policy.rollback": "Rolled back to the previous policy", "policy.verify_failed": "Check after applying failed; changes were undone", "policy.exported": "Policy exported to a file",
-	"recovery.entered": "Emergency recovery switched ON", "recovery.exited": "Emergency recovery switched off", "setup.completed": "First-time setup completed",
+	"recovery.entered": "Emergency recovery switched ON", "recovery.exited": "Emergency recovery switched off", "recovery.scheduled": "Emergency recovery scheduled", "recovery.schedule_cancelled": "Scheduled emergency recovery cancelled", "setup.completed": "First-time setup completed",
 	"setup.terms_accepted": "Licence terms accepted", "uninstall.authorised": "Uninstall allowed by the administrator", "uninstall.refused": "Uninstall refused",
 	"uninstall.started": "ENFORIX is being uninstalled", "update.install_started": "ENFORIX update started", "report.generated": "Report generated",
 	"service.started": "ENFORIX protection started", "service.stopping": "ENFORIX protection stopping", "clock.rollback_detected": "PC clock was set back",
@@ -205,6 +205,11 @@ func Describe(e store.Event) EventView {
 		v.Summary = "Group Policy, Intune or another tool already sets this Windows setting. ENFORIX left it as it is and shows it as \"Check this\"."
 	case "recovery.entered":
 		v.Summary = "All ENFORIX restrictions were removed on this PC" + reason() + "."
+		if u := get("until"); u != "" {
+			v.Summary += " Enforcement resumes automatically at " + when(u) + "."
+		}
+	case "recovery.scheduled":
+		v.Summary = "Emergency recovery will remove all ENFORIX restrictions from " + when(get("from")) + " to " + when(get("until")) + reason() + "."
 	case "recovery.exited":
 		v.Summary = "ENFORIX restrictions are back in force."
 	case "report.generated":
@@ -243,6 +248,11 @@ func Describe(e store.Event) EventView {
 			v.Summary = "The administrator typed in the installer (" + get("typed_user") + ") was not used: this PC kept its earlier ENFORIX administrator " + get("kept_user") + "."
 		} else if e.Outcome == "invalid" {
 			v.Summary = "The administrator typed in the installer was not created: " + get("error")
+		}
+	case "admin.changed":
+		v.Summary = "The ENFORIX administrator was changed from " + get("from_user") + " to " + get("to_user") + ". The old password and recovery key no longer work."
+		if e.Outcome == "denied" {
+			v.Summary = "Changing the ENFORIX administrator was refused: the current password was wrong."
 		}
 	case "uninstall.refused":
 		v.Summary = "Removing ENFORIX was refused: the ENFORIX administrator password or recovery key was not given or not accepted."

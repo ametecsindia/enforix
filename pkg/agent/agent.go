@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"enforix.in/enforix/pkg/devkey"
@@ -79,6 +81,9 @@ type Agent struct {
 	Disp    *ipc.Dispatcher
 	sess    adminSessions
 	lan     lanState
+	licMu   sync.Mutex    // one licence-server request at a time (the server refuses replays)
+	licTry  atomic.Int64  // unix time of the last on-demand check (licence.status)
+	recKick chan struct{} // emergency recovery switched on/scheduled: Run recalculates its end
 }
 
 func New(cfg Config) (*Agent, error) {
@@ -105,6 +110,7 @@ func New(cfg Config) (*Agent, error) {
 	}
 	a := &Agent{cfg: cfg, Store: st, key: key, issuers: sign.NewKeyring(pubs...), Engine: engine.New(st, cfg.Reg, cfg.Probes)}
 	a.lan.kick = make(chan struct{}, 1)
+	a.recKick = make(chan struct{}, 1)
 	a.importAdminInit()
 	a.Disp = a.commands()
 	a.Disp.Session = a.role
@@ -149,21 +155,53 @@ func (a *Agent) licenceEnv() *sign.Envelope {
 	return &e
 }
 
-func (a *Agent) LicenceStatus() licence.Status {
-	return licence.Verify(a.licenceEnv(), a.issuers, a.key.Public(), a.now())
+// centralEnd is the licence server's answer that this PC's licence is no
+// longer active there (revoked, released or moved to another PC in Central).
+type centralEnd struct {
+	LicenceID string    `json:"licence_id"`
+	State     string    `json:"state"`
+	At        time.Time `json:"at"`
 }
+
+func (a *Agent) LicenceStatus() licence.Status {
+	s := licence.Verify(a.licenceEnv(), a.issuers, a.key.Public(), a.now())
+	if s.Licence == nil {
+		return s
+	}
+	if v, _ := a.Store.Get("licence.checked_at"); v != "" {
+		s.CheckedAt, _ = time.Parse(time.RFC3339, v)
+	}
+	var e centralEnd
+	if v, _ := a.Store.Get("licence.central_end"); v != "" && json.Unmarshal([]byte(v), &e) == nil && e.LicenceID == s.Licence.LicenceID {
+		s.State, s.DaysRemaining = licence.State(e.State), 0
+		s.Reason = fmt.Sprintf("This licence was %s in ENFORIX Central (found %s). ENFORIX keeps enforcing the last policy, but settings cannot be changed until a new licence is activated.",
+			e.State, e.At.In(ist).Format("02 Jan 2006, 03:04 pm IST"))
+	}
+	return s
+}
+
+var ist = time.FixedZone("IST", 5*3600+1800)
 
 func (a *Agent) storeLicence(env *sign.Envelope, actor, how string) (licence.Status, error) {
 	s := licence.Verify(env, a.issuers, a.key.Public(), a.now())
 	if s.State == licence.StateInvalid || s.State == licence.StateNone {
 		return s, fmt.Errorf("licence rejected: %s", s.Reason)
 	}
-	if cur := a.LicenceStatus(); cur.Licence != nil && cur.Licence.IssuedAt.After(s.Licence.IssuedAt) {
-		return s, errors.New("licence is older than the one already installed")
+	same := false
+	if cur := a.LicenceStatus(); cur.Licence != nil {
+		if cur.Licence.IssuedAt.After(s.Licence.IssuedAt) {
+			return s, errors.New("licence is older than the one already installed")
+		}
+		c, n := cur.Licence, s.Licence
+		same = how == "refreshed" && c.LicenceID == n.LicenceID && c.ValidFrom.Equal(n.ValidFrom) && c.ValidUntil.Equal(n.ValidUntil) &&
+			c.GraceDays == n.GraceDays && c.CustomerName == n.CustomerName && c.Trial == n.Trial
 	}
 	b, _ := json.Marshal(env)
 	if err := a.Store.Set("licence.envelope", string(b)); err != nil {
 		return s, err
+	}
+	if same { // the 5-minute check re-signs an unchanged licence: no event for that
+		return s, nil
 	}
 	a.Store.Append(store.Event{Kind: "admin", Type: "licence." + how, Actor: actor, Outcome: string(s.State),
 		Detail: map[string]any{"licence_id": s.Licence.LicenceID, "valid_until": s.Licence.ValidUntil, "customer": s.Licence.CustomerName}})
@@ -290,12 +328,38 @@ func osVersion(a *Agent) string {
 	return v
 }
 
-// RefreshLicence contacts the Licence Manager if the licence asks to be
-// refreshed. It is called with jittered exponential backoff by Run.
+// RefreshLicence asks the Licence Manager for this PC's current licence. Run
+// calls it every few minutes (force) so a revoke, release or renewal in
+// Central reaches the PC within minutes, not at the weekly refresh date.
 func (a *Agent) RefreshLicence(ctx context.Context, force bool) error {
+	a.licMu.Lock()
+	defer a.licMu.Unlock()
+	return a.refreshLocked(ctx, force)
+}
+
+// refreshIfIdle is the on-demand check when someone opens the licence
+// status: at most once a minute, a few seconds at most, never queued
+// behind a check that is already running.
+func (a *Agent) refreshIfIdle() {
+	now := time.Now().Unix()
+	if now-a.licTry.Load() < 60 || !a.licMu.TryLock() {
+		return
+	}
+	defer a.licMu.Unlock()
+	a.licTry.Store(now)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	a.refreshLocked(ctx, true)
+}
+
+func (a *Agent) refreshLocked(ctx context.Context, force bool) error {
 	s := a.LicenceStatus()
 	if s.Licence == nil || s.Licence.Offline || (!force && a.now().Before(s.Licence.RefreshAfter)) {
 		return nil
+	}
+	switch s.State {
+	case licence.StateRevoked, licence.StateReleased, licence.StateTransferred:
+		return nil // ended in Central; the server will only say so again
 	}
 	env, err := licence.SignRefresh(licence.RefreshRequest{LicenceID: s.Licence.LicenceID, AppVersion: a.cfg.Version, Nonce: nonce(), CreatedAt: time.Now().UTC()}, a.key)
 	if err != nil {
@@ -304,14 +368,25 @@ func (a *Agent) RefreshLicence(ctx context.Context, force bool) error {
 	lic, err := a.post(ctx, "/api/v1/licences/verify", env)
 	var se *serverError
 	if errors.As(err, &se) && se.Status == 410 {
-		// released/revoked centrally. Keep enforcing (never unprotect);
-		// the local licence simply runs to its signed expiry.
-		a.Store.Append(store.Event{Kind: "security", Type: "licence.revoked_centrally", Actor: "service", Outcome: "noted", Detail: map[string]any{"message": se.Msg}})
+		// Revoked, released or moved in Central. Keep enforcing the last
+		// policy (never unprotect), but the licence counts as ended now.
+		st := string(licence.StateRevoked)
+		for _, w := range []licence.State{licence.StateReleased, licence.StateTransferred} {
+			if strings.HasSuffix(se.Msg, string(w)) { // "this licence was released"
+				st = string(w)
+			}
+		}
+		b, _ := json.Marshal(centralEnd{LicenceID: s.Licence.LicenceID, State: st, At: a.now()})
+		a.Store.Set("licence.central_end", string(b))
+		a.Store.Set("licence.checked_at", a.now().UTC().Format(time.RFC3339))
+		log.Printf("licence %s was %s in ENFORIX Central; enforcing the last policy, settings locked", s.Licence.LicenceID, st)
+		a.Store.Append(store.Event{Kind: "security", Type: "licence.revoked_centrally", Actor: "service", Outcome: st, Detail: map[string]any{"licence_id": s.Licence.LicenceID, "message": se.Msg}})
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	a.Store.Set("licence.checked_at", a.now().UTC().Format(time.RFC3339))
 	_, err = a.storeLicence(lic, "service", "refreshed")
 	return err
 }
@@ -572,6 +647,7 @@ func (a *Agent) Run(ctx context.Context) {
 	if rb := a.Store.ClockRollback(); rb > 5*time.Minute {
 		a.Store.Append(store.Event{Kind: "security", Type: "clock.rollback_detected", Actor: "service", Outcome: "review", Detail: map[string]any{"behind": rb.String()}})
 	}
+	a.resumeAfterUninstall()
 	go a.ServeLAN(ctx)
 	seen := map[string]time.Time{} // one event per program per minute
 	go engine.WatchPrograms(ctx.Done(), func(p engine.RunningProgram, path, rule string) {
@@ -599,11 +675,16 @@ func (a *Agent) Run(ctx context.Context) {
 	nextReconcile := time.Now()
 	nextCheckpoint := time.Now().Add(time.Hour)
 	nextPrune := time.Now().Add(10 * time.Minute)
-	nextLicence := time.Now().Add(time.Duration(mrand.Int64N(int64(30 * time.Minute))))
+	// Licence check: within a minute of start, then every 5 minutes, so a
+	// revoke/release/renewal in Central shows here within about 5 minutes.
+	// ponytail: polling the existing verify call (works with the current
+	// server); a push channel only if 5 minutes is ever too slow.
+	const licEvery = 5 * time.Minute
+	nextLicence := time.Now().Add(time.Duration(mrand.Int64N(int64(time.Minute))))
 	if _, err := os.Stat(a.provisionFile()); err == nil {
 		nextLicence = time.Now() // portal download: start the trial straight away
 	}
-	backoff := 15 * time.Minute
+	backoff, licOK := licEvery, false
 	for {
 		now := time.Now()
 		if !now.Before(nextReconcile) {
@@ -627,19 +708,24 @@ func (a *Agent) Run(ctx context.Context) {
 		if !now.Before(nextLicence) {
 			err := a.autoProvision(ctx)
 			if err == nil {
-				err = a.RefreshLicence(ctx, false)
+				err = a.RefreshLicence(ctx, true)
 			}
 			if err != nil {
 				log.Printf("WARNING licence check with the licence server failed (will retry): %v", err)
 				nextLicence = now.Add(backoff + time.Duration(mrand.Int64N(int64(backoff))))
-				backoff = min(backoff*2, 24*time.Hour)
+				backoff, licOK = min(backoff*2, time.Hour), false
 			} else {
-				log.Printf("licence check with the licence server OK")
-				backoff = 15 * time.Minute
-				nextLicence = now.Add(6*time.Hour + time.Duration(mrand.Int64N(int64(6*time.Hour))))
+				if !licOK { // logged once, not every 5 minutes
+					log.Printf("licence check with the licence server OK (repeats every 5 minutes)")
+				}
+				backoff, licOK = licEvery, true
+				nextLicence = now.Add(licEvery + time.Duration(mrand.Int64N(int64(time.Minute))))
 			}
 		}
 		wake := minTime(nextReconcile, nextCheckpoint, nextPrune, nextLicence)
+		if rec := a.recoveryTick(); !rec.IsZero() {
+			wake = minTime(wake, time.Now().Add(rec.Sub(a.now())))
+		}
 		select {
 		case <-ctx.Done():
 			a.Store.Append(store.Event{Kind: "security", Type: "service.stopping", Actor: "service", Outcome: "ok"})
@@ -647,6 +733,7 @@ func (a *Agent) Run(ctx context.Context) {
 		case <-time.After(time.Until(wake)):
 		case <-kick:
 			nextReconcile = time.Now()
+		case <-a.recKick:
 		}
 	}
 }

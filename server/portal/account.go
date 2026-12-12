@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"enforix.in/enforix/pkg/passwd"
+	"enforix.in/enforix/server/licensing"
 )
 
 // PublicURL is the portal address used in e-mailed links. It is fixed, never
@@ -19,11 +20,12 @@ import (
 const PublicURL = "https://portal.enforix.in"
 
 func (p *Portal) forgotPage(w http.ResponseWriter, r *http.Request) {
-	p.bare(w, "Reset password", forgotForm(""))
+	p.bare(w, "Reset password", forgotForm("", false))
 }
 
-func forgotForm(msg string) string {
-	return note(msg, false) + `<h2>Forgot your password?</h2><p>Enter your e-mail. If it belongs to a portal account, we send a link to set a new password. The link works for 30 minutes.</p>
+func forgotForm(msg string, bad bool) string {
+	return note(msg, bad) + `<h2>Forgot your password?</h2><p>Enter the e-mail of your Customer Portal account. We send a link to set a new password. The link works for 30 minutes.</p>
+<p class="muted">This is only for the Customer Portal. To reset the ENFORIX Administrator password on a PC, open ENFORIX on that PC and choose <b>Sign in → Forgot password?</b> (recovery key or e-mailed code).</p>
 <form method="post" action="/forgot"><label>E-mail</label><input name="email" type="email" required style="width:100%" autocomplete="username"><div style="margin-top:12px"><button class="p">Send link</button> <a href="/signin" style="margin-left:10px">Back to sign in</a></div></form>`
 }
 
@@ -49,23 +51,30 @@ func (p *Portal) sendSetPassword(ctx context.Context, userID, email, subject, in
 
 func (p *Portal) forgot(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
+	if !licensing.RateAllow(r.Context(), p.DB, "portal-forgot:"+licensing.ClientIP(r), 10, time.Hour) {
+		p.bare(w, "Reset password", forgotForm("Too many requests from this network. Wait an hour and try again.", true))
+		return
+	}
 	var id string
 	var recent bool
-	// ponytail: one link per account per 2 minutes; nginx rate-limits the address too
-	if p.DB.QueryRow(r.Context(), `SELECT id, coalesce(reset_until > $2, false) FROM portal_users WHERE email=$1 AND NOT disabled`, email, p.now().Add(28*time.Minute)).Scan(&id, &recent) == nil && !recent {
-		dev, err := p.sendSetPassword(r.Context(), id, email, "Reset your ENFORIX portal password", "Someone (hopefully you) asked to reset the password of your ENFORIX Customer Portal account. Set a new password here:")
-		if dev != "" {
-			p.bare(w, "Reset password", forgotForm("E-mail is not configured on this test server. Your link: "+dev))
-			return
-		}
-		if err != nil {
-			// ponytail: says the account exists only while mail is down; better than a silent "on its way"
-			p.bare(w, "Reset password", forgotForm("We could not send the e-mail right now. Please try again in a few minutes or write to sales@ametecsindia.com."))
-			return
-		}
+	// ponytail: says whether an account exists (user asked for an honest answer); the 10/hour per-network limit above caps probing
+	if p.DB.QueryRow(r.Context(), `SELECT id, coalesce(reset_until > $2, false) FROM portal_users WHERE email=$1 AND NOT disabled`, email, p.now().Add(28*time.Minute)).Scan(&id, &recent) != nil {
+		p.bare(w, "Reset password", forgotForm("No Customer Portal account uses "+email+", so no e-mail was sent. Check the spelling, or create an account. For the ENFORIX Administrator password on a PC, use Forgot password? in ENFORIX on that PC.", true))
+		return
 	}
-	// same answer whether or not the account exists
-	p.bare(w, "Reset password", forgotForm("If that e-mail has a portal account, a link is on its way. Check your inbox and spam folder."))
+	if recent { // one link per account per 2 minutes
+		p.bare(w, "Reset password", forgotForm("A link was already sent to "+email+" in the last 2 minutes. Check your inbox and spam folder, or try again in 2 minutes.", false))
+		return
+	}
+	dev, err := p.sendSetPassword(r.Context(), id, email, "Reset your ENFORIX portal password", "Someone (hopefully you) asked to reset the password of your ENFORIX Customer Portal account. Set a new password here:")
+	switch {
+	case dev != "":
+		p.bare(w, "Reset password", forgotForm("E-mail is not configured on this test server. Your link: "+dev, false))
+	case err != nil:
+		p.bare(w, "Reset password", forgotForm("We could not send the e-mail right now. Please try again in a few minutes or write to sales@ametecsindia.com.", true))
+	default:
+		p.bare(w, "Reset password", forgotForm("Link sent to "+email+". Check your inbox and spam folder. It works for 30 minutes.", false))
+	}
 }
 
 func (p *Portal) resetUser(r *http.Request) (id, email string, ok bool) {
@@ -86,7 +95,7 @@ func resetForm(t, email, msg string) string {
 func (p *Portal) resetPage(w http.ResponseWriter, r *http.Request) {
 	_, email, ok := p.resetUser(r)
 	if !ok {
-		p.bare(w, "Reset password", forgotForm("That link is not valid or has expired. Ask for a new one."))
+		p.bare(w, "Reset password", forgotForm("That link is not valid or has expired. Ask for a new one.", true))
 		return
 	}
 	p.bare(w, "Set password", resetForm(r.FormValue("t"), email, ""))
@@ -95,7 +104,7 @@ func (p *Portal) resetPage(w http.ResponseWriter, r *http.Request) {
 func (p *Portal) reset(w http.ResponseWriter, r *http.Request) {
 	id, email, ok := p.resetUser(r)
 	if !ok {
-		p.bare(w, "Reset password", forgotForm("That link is not valid or has expired. Ask for a new one."))
+		p.bare(w, "Reset password", forgotForm("That link is not valid or has expired. Ask for a new one.", true))
 		return
 	}
 	pw := r.FormValue("password")
@@ -172,6 +181,10 @@ func (p *Portal) addColleague(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	email := strings.ToLower(addr.Address)
+	if err := p.CheckEmailDomain(r.Context(), email); err != nil {
+		p.accountWith(w, r, u, note(err.Error(), true))
+		return
+	}
 	var n int
 	p.DB.QueryRow(r.Context(), `SELECT count(*) FROM portal_users WHERE customer_id=$1 AND NOT disabled`, u.CustomerID).Scan(&n)
 	if n >= 25 {

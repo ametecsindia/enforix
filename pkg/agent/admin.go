@@ -403,11 +403,11 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		if l := a.lockedFor(); l > 0 {
 			return nil, errLocked(l)
 		}
-		if !strings.EqualFold(strings.TrimSpace(x.User), acc.User) {
+		if !adminNameMatches(x.User, acc) {
 			a.recordFail()
 			a.logAdmin(c, "admin.login", "denied", map[string]any{"tried_user": strings.TrimSpace(x.User)})
 			// The name is not secret (admin.state shows it to everyone); say which one to use.
-			return nil, fmt.Errorf("the ENFORIX administrator user name on this PC is %q", acc.User)
+			return nil, fmt.Errorf("the ENFORIX administrator on this PC is %q: type that user name or its recovery e-mail", acc.User)
 		}
 		if !checkSecret(acc.Hash, x.Password) {
 			a.recordFail()
@@ -465,6 +465,43 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		acc.Email = strings.TrimSpace(x.Email)
 		a.logAdmin(c, "admin.email_changed", "ok", nil)
 		return "ok", a.saveAdmin(acc)
+	})
+	// Hand the PC over to another ENFORIX administrator: new name, password,
+	// recovery e-mail and recovery key. Still one administrator per PC; the old
+	// password, key, pending e-mailed code and every session stop working.
+	d.Register("admin.change", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		old := a.admin()
+		if old == nil {
+			return nil, errors.New("no ENFORIX administrator")
+		}
+		if l := a.lockedFor(); l > 0 {
+			return nil, errLocked(l)
+		}
+		if !checkSecret(old.Hash, x.Password) {
+			a.recordFail()
+			a.logAdmin(c, "admin.changed", "denied", map[string]any{"user": old.User})
+			return nil, errors.New("current password is incorrect")
+		}
+		acc, err := NewAdminAccount(x.User, x.Email, x.NewPassword)
+		if err != nil {
+			return nil, err
+		}
+		a.clearFails()
+		key := NewRecoveryKey()
+		acc.RecoveryKey = hashSecret(normKey(key))
+		if err := a.saveAdmin(acc); err != nil {
+			return nil, err
+		}
+		a.Store.Set("admin.reset", "")
+		a.Store.Set("admin.kept_note", "")
+		a.Store.Set(keyPending, "1")
+		a.dropSessions()
+		a.logAdmin(c, "admin.changed", "ok", map[string]any{"from_user": old.User, "to_user": acc.User})
+		return map[string]any{"user": acc.User, "token": a.newSession(c.SID), "recovery_key": key}, nil
 	})
 	// New printable recovery key (replaces the old one). Shown once.
 	d.Register("admin.recovery_key", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
@@ -543,4 +580,12 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		}
 		return reset(c, x, func(*AdminAccount) bool { return a.checkResetCode(x.Code) }, "e-mailed code")
 	})
+}
+
+// adminNameMatches: sign in with the user name or the recovery e-mail
+// (user, 2026-12-12: names get misspelt). Case and extra spaces are ignored.
+func adminNameMatches(typed string, acc *AdminAccount) bool {
+	norm := func(v string) string { return strings.ToLower(strings.Join(strings.Fields(v), " ")) }
+	t := norm(typed)
+	return t != "" && (t == norm(acc.User) || (acc.Email != "" && t == norm(acc.Email)))
 }

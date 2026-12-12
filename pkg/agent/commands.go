@@ -112,7 +112,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		p, pv, _ := a.Engine.Current()
 		ls := a.LicenceStatus()
 		out := map[string]any{"version": a.cfg.Version, "caller": strings.SplitN(c.User, " [", 2)[0], "role": c.Role.String(), "licence_state": ls.State,
-			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "plan_features": ls.PlanFeatures(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
+			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "recovery_until": optTime(a.Engine.RecoveryUntil()), "recovery_scheduled": a.recoverySchedule(), "plan_features": ls.PlanFeatures(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
 		if ls.Licence != nil {
 			out["plan"] = licence.PlanNames[ls.Licence.EffectivePlan()]
 		}
@@ -439,7 +439,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		pdf, saved, err := a.InstallationCertificate(context.Background(), c)
 		return map[string]any{"certificate": pdf, "saved": saved}, err
 	})
-	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.LicenceStatus(), nil })
+	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { a.refreshIfIdle(); return a.LicenceStatus(), nil })
 	d.Register("licence.activate", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
 		x, err := parse[struct {
 			Code string `json:"code"`
@@ -513,15 +513,18 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		return map[string]any{"receipt": rcpt, "submitted_online": perr == nil, "note": "if not submitted online, upload the receipt in the customer portal to free the seat"}, nil
 	})
 	d.Register("recovery.enter", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
-		x, err := parse[struct {
-			Reason string `json:"reason"`
-		}](raw)
+		x, err := parse[recoveryArgs](raw)
 		if err != nil {
 			return nil, err
 		}
-		return "recovery mode active: ENFORIX restrictions removed until recovery.exit", a.Engine.EnterRecovery(c.User, x.Reason)
+		return a.recoveryEnter(c, x)
 	})
 	d.Register("recovery.exit", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		if !a.Engine.InRecovery() && a.recoverySchedule() != nil { // "Cancel" on a scheduled recovery
+			a.Store.Set("recovery.scheduled", "")
+			a.logAdmin(c, "recovery.schedule_cancelled", "ok", nil)
+			return "scheduled emergency recovery cancelled", nil
+		}
 		return "enforcement resumed", a.Engine.ExitRecovery(c.User)
 	})
 	d.Register("org.set", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {

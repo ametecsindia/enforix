@@ -32,10 +32,12 @@ import (
 
 func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("POST /customers/{id}/edit", c.guard(Admin, c.editCustomer))
+	m.HandleFunc("POST /customers/{id}/delete", c.guard(Owner, c.deleteCustomer))
 	m.HandleFunc("POST /customers/{id}/orders", c.guard(Admin, c.createOrder))
 	m.HandleFunc("POST /subscriptions/{id}/extend", c.guard(Admin, c.extendSub))
 	m.HandleFunc("POST /subscriptions/{id}/seats", c.guard(Admin, c.setSeats))
 	m.HandleFunc("POST /subscriptions/{id}/code", c.guard(Admin, c.newCode))
+	m.HandleFunc("POST /subscriptions/{id}/order", c.guard(Admin, c.changeOrder))
 	m.HandleFunc("POST /activations/{id}/extend", c.guard(Admin, c.extendPC))
 	m.HandleFunc("POST /portal-users/{id}", c.guard(Admin, c.portalUser))
 	m.HandleFunc("GET /licences", c.guard(Support, c.licences))
@@ -67,6 +69,9 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("GET /reports", c.guard(Support, c.reports))
 	m.HandleFunc("GET /export/{what}", c.guard(Admin, c.export))
 	m.HandleFunc("POST /settings/pricing", c.guard(Admin, c.savePricing))
+	m.HandleFunc("POST /settings/tempmail", c.guard(Admin, c.saveTempMail))
+	m.HandleFunc("GET /temp-email", c.guard(Support, c.tempMailPage))
+	m.HandleFunc("POST /temp-email/update", c.guard(Admin, c.tempMailUpdate))
 	m.HandleFunc("POST /staff/{id}/role", c.guard(Owner, c.setRole))
 	m.HandleFunc("POST /staff/{id}/enable", c.guard(Owner, c.enableStaff))
 	m.HandleFunc("POST /staff/{id}/reset", c.guard(Owner, c.resetStaff))
@@ -180,7 +185,7 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 		return e(*p)
 	}
 	b := ""
-	if admin {
+	if admin && status != "deleted" {
 		sel := ""
 		for _, st := range []string{"active", "suspended", "closed"} {
 			x := ""
@@ -196,8 +201,14 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 <div><label>Reason (required when the status changes)</label><input name="reason" style="width:100%"></div></div>
 <p class="muted">Suspended or closed: no new activations, no licence renewals and no portal sign-in. PCs keep their current signed licence until it ends.</p><button class="p">Save</button></form></details>`
 	}
+	if rank[s.Role] >= rank[Owner] && status != "deleted" {
+		var pcs int
+		c.DB.QueryRow(ctx, `SELECT count(*) FROM activations a JOIN subscriptions x ON x.id=a.subscription_id WHERE x.customer_id=$1 AND a.state='active'`, id).Scan(&pcs)
+		b += deleteBox(s, id, name, pcs)
+	}
 
 	b += `<div class="card"><h2>Customer portal users</h2><table><tr><th>Name</th><th>E-mail</th><th>Status</th><th>Since</th><th></th></tr>`
+	isTemp := portal.TempMailChecker(ctx, c.DB)
 	rows, _ := c.DB.Query(ctx, `SELECT id, name, email, verified, disabled, locked_until, created_at FROM portal_users WHERE customer_id=$1 ORDER BY created_at`, id)
 	for rows != nil && rows.Next() {
 		var uid, n, em string
@@ -212,6 +223,9 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 		if !ver {
 			st = append(st, "e-mail not verified")
 		}
+		if isTemp(em) {
+			st = append(st, "temporary e-mail")
+		}
 		if lock != nil && lock.After(c.now()) {
 			st = append(st, "locked")
 		}
@@ -221,7 +235,11 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 		act := ""
 		if admin {
 			btn := func(do, label string) string {
-				return `<form class="i" method="post" action="/portal-users/` + e(uid) + `">` + csrf(s) + back(id) + `<input type="hidden" name="do" value="` + do + `"><button>` + label + `</button></form> `
+				cf, cls := "", ""
+				if do == "disable" {
+					cf, cls = ` data-confirm="Stop `+e(em)+` from signing in to the customer portal?"`, ` class="d"`
+				}
+				return `<form class="i" method="post" action="/portal-users/` + e(uid) + `"` + cf + `>` + csrf(s) + back(id) + `<input type="hidden" name="do" value="` + do + `"><button` + cls + `>` + label + `</button></form> `
 			}
 			if lock != nil && lock.After(c.now()) {
 				act += btn("unlock", "Unlock")
@@ -235,7 +253,11 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 				act += btn("reset", "E-mail password link") + btn("disable", "Disable")
 			}
 		}
-		b += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + e(strings.Join(st, ", ")) + `</td><td>` + when(&at) + `</td><td>` + act + `</td></tr>`
+		tags := ""
+		for _, x := range st {
+			tags += badge(x) + " "
+		}
+		b += `<tr><td><b>` + e(n) + `</b></td><td>` + e(em) + `</td><td>` + tags + `</td><td>` + day(at) + `</td><td class="ra">` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()
@@ -278,10 +300,10 @@ func derived(state string, trial bool, end time.Time, grace int, now time.Time) 
 
 func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 	q, kind, days := strings.TrimSpace(r.FormValue("q")), r.FormValue("kind"), atoi(r.FormValue("expiring"))
-	rows, err := c.DB.Query(r.Context(), `SELECT s.id, c.id, c.name, s.seats, s.state, s.trial, s.complimentary, s.term_end, s.grace_days, s.plan,
+	rows, err := c.DB.Query(r.Context(), `SELECT s.id, c.id, c.name, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, s.grace_days, s.plan,
 		(SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active')
 		FROM subscriptions s JOIN customers c ON c.id=s.customer_id
-		WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR s.id=$1 OR c.id=$1)
+		WHERE c.status<>'deleted' AND ($1='' OR c.name ILIKE '%'||$1||'%' OR s.id=$1 OR c.id=$1)
 		  AND ($2='' OR ($2='paid' AND NOT s.trial AND NOT s.complimentary) OR ($2='trial' AND s.trial) OR ($2='complimentary' AND s.complimentary) OR ($2='unpaid' AND s.state IN ('created','payment_pending')))
 		  AND ($3::int=0 OR (s.state='paid' AND NOT s.trial AND s.term_end < now() + $3::int * interval '1 day'))
 		ORDER BY s.term_end LIMIT 500`, q, kind, days)
@@ -303,22 +325,22 @@ func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name, customer or subscription ID" style="flex:1">` +
 		sel("kind", kind, "", "All types", "paid", "Paid", "trial", "Free trial", "complimentary", "Complimentary", "unpaid", "Awaiting payment") +
 		sel("expiring", strconv.Itoa(days), "0", "Any end date", "30", "Ending within 30 days", "60", "Ending within 60 days", "90", "Ending within 90 days") + `<button>Filter</button></form></div>
-<div class="card"><table><tr><th>Customer</th><th>Subscription</th><th>Type</th><th>Plan</th><th>State</th><th>PCs used / bought</th><th>Ends (IST)</th></tr>`
+<div class="card"><table><tr><th>Customer</th><th>Licence</th><th>Status</th><th>PCs in use</th><th>Valid (IST)</th><th></th></tr>`
 	now := c.now()
 	if err == nil {
 		for rows.Next() {
 			var sid, cid, cn, st, plan string
 			var seats, grace, used int
 			var trial, comp bool
-			var end time.Time
-			rows.Scan(&sid, &cid, &cn, &seats, &st, &trial, &comp, &end, &grace, &plan, &used)
-			typ := "Annual"
+			var start, end time.Time
+			rows.Scan(&sid, &cid, &cn, &seats, &st, &trial, &comp, &start, &end, &grace, &plan, &used)
+			typ := "Standard · annual"
 			if trial {
 				typ = "Free trial"
 			} else if comp {
-				typ = "Complimentary"
+				typ = "Standard · complimentary"
 			}
-			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="mono">` + e(sid) + `</td><td>` + typ + `</td><td>` + planLabel(plan, trial) + `</td><td>` + badge(derived(st, trial, end, grace, now)) + `</td><td>` + e(used) + ` / ` + e(seats) + `</td><td>` + when(&end) + `</td></tr>`
+			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + typ + `<br>` + idCopy(sid) + `</td><td>` + badge(derived(st, trial, end, grace, now)) + `</td><td>` + meter(used, seats) + `</td><td>` + c.validity(r.Context(), trial, start, end, now) + `</td><td class="ra"><a class="btn" href="/customers/` + e(cid) + `">Manage</a></td></tr>`
 		}
 		rows.Close()
 	}
@@ -329,7 +351,7 @@ func (c *Central) pcs(w http.ResponseWriter, r *http.Request, s *sess) {
 	q, st := strings.TrimSpace(r.FormValue("q")), r.FormValue("state")
 	rows, err := c.DB.Query(r.Context(), `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, s.trial, c.id, c.name, a.activated_at, a.last_refresh_at, coalesce(a.valid_until, s.term_end)
 		FROM activations a JOIN subscriptions s ON s.id=a.subscription_id JOIN customers c ON c.id=s.customer_id
-		WHERE ($1='' OR a.device_name ILIKE '%'||$1||'%' OR a.id=$1 OR c.name ILIKE '%'||$1||'%' OR a.app_version=$1 OR a.hardware_id=$1)
+		WHERE c.status<>'deleted' AND ($1='' OR a.device_name ILIKE '%'||$1||'%' OR a.id=$1 OR c.name ILIKE '%'||$1||'%' OR a.app_version=$1 OR a.hardware_id=$1)
 		  AND ($2='' OR a.state=$2 OR ($2='stale' AND a.state='active' AND coalesce(a.last_refresh_at, a.activated_at) < now()-interval '14 days'))
 		ORDER BY a.activated_at DESC LIMIT 500`, q, st)
 	opts := ""
@@ -428,21 +450,28 @@ func (c *Central) pricing(ctx context.Context) priceCfg {
 func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo string) string {
 	rows, err := c.DB.Query(ctx, `SELECT o.id, c.id, c.name, o.seats, o.years, o.total_paise, o.state, o.gateway, coalesce(o.payment_id,''), o.created_at, o.paid_at,
 		coalesce((SELECT i.id FROM invoices i WHERE i.order_id=o.id),''), coalesce((SELECT i.snapshot->>'number' FROM invoices i WHERE i.order_id=o.id),''),
-		coalesce((SELECT n.id FROM credit_notes n WHERE n.order_id=o.id),''), coalesce((SELECT n.snapshot->>'number' FROM credit_notes n WHERE n.order_id=o.id),'')
+		coalesce((SELECT n.id FROM credit_notes n WHERE n.order_id=o.id),''), coalesce((SELECT n.snapshot->>'number' FROM credit_notes n WHERE n.order_id=o.id),''), coalesce(o.kind,'')
 		FROM orders o JOIN customers c ON c.id=o.customer_id `+where+` ORDER BY o.created_at DESC LIMIT 300`, arg)
 	if err != nil {
 		return `<div class="note e">` + e(portal.ErrText(err)) + `</div>`
 	}
 	defer rows.Close()
 	admin := rank[s.Role] >= rank[Admin]
-	b := `<table><tr><th>Order</th><th>Customer</th><th>PCs × years</th><th>Total</th><th>State</th><th>Invoice</th><th></th></tr>`
+	b := `<table><tr><th>Order</th><th>Customer</th><th>What</th><th>Total</th><th>State</th><th>Invoice</th><th></th></tr>`
 	for rows.Next() {
-		var id, cid, cn, st, gw, pay, invID, invNo, cnID, cnNo string
+		var id, cid, cn, st, gw, pay, invID, invNo, cnID, cnNo, kind string
 		var seats, years int
 		var total int64
 		var at time.Time
 		var paid *time.Time
-		rows.Scan(&id, &cid, &cn, &seats, &years, &total, &st, &gw, &pay, &at, &paid, &invID, &invNo, &cnID, &cnNo)
+		rows.Scan(&id, &cid, &cn, &seats, &years, &total, &st, &gw, &pay, &at, &paid, &invID, &invNo, &cnID, &cnNo, &kind)
+		what := e(seats) + ` PCs × ` + e(years) + ` yr`
+		switch kind {
+		case "renew":
+			what = `Renewal<br><small class="muted">` + e(seats) + ` PCs × ` + e(years) + ` yr</small>`
+		case "addpcs":
+			what = `More PCs<br><small class="muted">+` + e(seats) + ` PCs to current end</small>`
+		}
 		inv, act := "-", ""
 		if invID != "" {
 			inv = `<a href="/invoices/` + e(invID) + `/pdf">` + e(invNo) + `</a>`
@@ -451,21 +480,24 @@ func (c *Central) orderTable(ctx context.Context, s *sess, where, arg, backTo st
 			inv += `<br><small>credit note <a href="/credit-notes/` + e(cnID) + `/pdf">` + e(cnNo) + `</a></small>`
 		}
 		if admin && st == "paid" && invID != "" {
-			act = `<details><summary>Refund (credit note)</summary><p class="muted">Policy: full refund within 7 days of the first purchase only (no pro-rata). Razorpay payments are refunded to the customer automatically.</p><form method="post" action="/orders/` + e(id) + `/refund">` + csrf(s) + back(backTo) + `<label>Reason (printed on the credit note)</label><input name="reason" required minlength="5" maxlength="300" style="width:100%"><label>Refund bank / UTR reference (optional)</label><input name="refund_ref" maxlength="100" style="width:100%">
-<label><input type="checkbox" name="confirm" value="1" required> Refund the full amount and revoke this order's licences (PCs lose them at their next check-in)</label><button class="d" style="margin-top:6px">Issue credit note</button></form></details>`
+			act = menu("Manage", `<div class="act danger"><h4>Full refund (credit note)</h4><p class="muted">Policy: full refund within 7 days of the first purchase only (no pro-rata). Razorpay payments are refunded to the customer automatically.</p><form method="post" action="/orders/`+e(id)+`/refund">`+csrf(s)+back(backTo)+`<label>Reason (printed on the credit note)</label><input name="reason" required minlength="5" maxlength="300" style="width:100%"><label>Refund bank / UTR reference (optional)</label><input name="refund_ref" maxlength="100" style="width:100%">
+<label><input type="checkbox" name="confirm" value="1" required> Refund the full amount and revoke this order's licences (PCs lose them at their next check-in)</label><button class="d">Issue credit note</button></form></div>`)
 		}
 		if admin && (st == "created" || st == "failed") {
-			act = `<form class="i" method="post" action="/orders/` + e(id) + `/pay">` + csrf(s) + back(backTo) + `<select name="mode"><option value="neft">NEFT/RTGS/IMPS</option><option value="upi">UPI</option><option value="cheque">Cheque</option><option value="other">Other</option></select> <input name="reference" placeholder="UTR / cheque no." required style="width:130px"> <button class="p">Record payment</button></form>
-<form class="i" method="post" action="/orders/` + e(id) + `/cancel">` + csrf(s) + back(backTo) + `<button class="d">Cancel</button></form>`
+			act = menu("Manage", actBox("Record a payment", `<form method="post" action="/orders/`+e(id)+`/pay">`+csrf(s)+back(backTo)+`<div class="two"><select name="mode" aria-label="Payment mode"><option value="neft">NEFT/RTGS/IMPS</option><option value="upi">UPI</option><option value="cheque">Cheque</option><option value="other">Other</option></select><input name="reference" placeholder="UTR / cheque no." required></div><button class="p">Record payment</button></form>`)+
+				`<div class="act danger"><h4>Danger zone</h4><form method="post" action="/orders/`+e(id)+`/cancel" data-confirm="Cancel this unpaid order?">`+csrf(s)+back(backTo)+`<button class="d">Cancel order</button></form></div>`)
 		}
-		detail := when(&at)
+		detail := `<small class="muted">created ` + when(&at) + `</small>`
 		if paid != nil {
-			detail = "paid " + when(paid) + `<br><small class="mono">` + e(pay) + `</small>`
+			detail = `<small class="muted">paid ` + when(paid) + `</small>`
+			if pay != "" {
+				detail += `<br>` + idCopy(pay)
+			}
 		}
 		if gw == "sandbox" {
 			st += " (sandbox)"
 		}
-		b += `<tr><td class="mono">` + e(id) + `<br><small class="muted">` + detail + `</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + e(seats) + ` × ` + e(years) + `</td><td>₹` + portal.Rupees(total) + `</td><td>` + badge(st) + `</td><td>` + inv + `</td><td>` + act + `</td></tr>`
+		b += `<tr><td>` + idCopy(id) + `<br>` + detail + `</td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td class="nw">` + what + `</td><td class="nw"><b>₹` + portal.Rupees(total) + `</b></td><td>` + badge(st) + `</td><td>` + inv + `</td><td class="ra">` + act + `</td></tr>`
 	}
 	return b + `</table>`
 }
@@ -581,6 +613,46 @@ func (c *Central) createOrder(w http.ResponseWriter, r *http.Request, s *sess) {
 		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": id, "plan": portal.StandardID, "term": r.FormValue("term"), "seats": r.FormValue("seats"), "unit_paise": unit})
 	}
 	c.toCustomer(w, r, s, err, "Order "+oid+" created. Record the payment on it when the money arrives.")
+}
+
+// changeOrder: a priced renewal or more PCs for an existing licence. The
+// licence changes when the payment is recorded on the order (Orders page).
+func (c *Central) changeOrder(w http.ResponseWriter, r *http.Request, s *sess) {
+	sid := r.PathValue("id")
+	if c.Portal == nil {
+		c.back(w, r, s, fmt.Errorf("the Customer Portal is not enabled on this server"), "")
+		return
+	}
+	var cid string
+	if c.DB.QueryRow(r.Context(), `SELECT customer_id FROM subscriptions WHERE id=$1`, sid).Scan(&cid) != nil {
+		notFound(w)
+		return
+	}
+	r.Form.Set("back", cid)
+	var unit int64
+	if u := strings.TrimSpace(r.FormValue("unit")); u != "" {
+		f, err := strconv.ParseFloat(u, 64)
+		if err != nil || f < 0 || f > 1e7 {
+			c.back(w, r, s, fmt.Errorf("price must be a number of rupees"), "")
+			return
+		}
+		unit = int64(f*100 + 0.5)
+	}
+	kind := r.FormValue("kind")
+	ch, err := c.Portal.PriceChange(r.Context(), cid, sid, kind, atoi(r.FormValue("years")), atoi(r.FormValue("pcs")), unit)
+	oid := ""
+	if err == nil {
+		oid, err = c.Portal.OrderChange(r.Context(), cid, ch, "manual")
+	}
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "order.created", "order", oid, map[string]any{"customer": cid, "subscription": sid, "kind": kind, "seats": ch.Seats, "years": ch.Years, "unit_paise": ch.UnitPaise, "total_paise": ch.Quote.Total})
+	}
+	c.back(w, r, s, err, "Order "+oid+" created for ₹"+func() string {
+		if ch == nil {
+			return ""
+		}
+		return portal.Rupees(ch.Quote.Total)
+	}()+" incl. GST. The customer can pay it in the portal, or record the payment under Orders: the licence changes and the GST invoice is issued at once.")
 }
 
 func (c *Central) invoicePDF(w http.ResponseWriter, r *http.Request, s *sess) {
@@ -1154,6 +1226,7 @@ func (c *Central) settingsExtras(ctx context.Context, s *sess) string {
 <label>GST rate (%)</label><input name="gst" type="number" step="0.01" min="0" max="28" value="` + fmt.Sprintf("%g", float64(p.GSTbp)/100) + `" style="width:100%"` + dis + `>
 <label>Ametecs state (CGST+SGST when the buyer is in the same state)</label>` + portal.StateSelect("supplier_state", p.Supplier, true, dis) + `
 <div style="margin-top:12px"><button class="p"` + dis + `>Save GST settings</button></div></form></div>`
+	b += `<div class="card"><h2>Temporary e-mail addresses</h2><p class="muted">Sign-up, team invites and the free-trial download refuse temporary e-mail addresses. See the list, add domains and check addresses or existing accounts on <a href="/temp-email">Temporary e-mail</a>.</p></div>`
 	// system health
 	var dbNow time.Time
 	dbErr := c.DB.QueryRow(ctx, `SELECT now()`).Scan(&dbNow)
@@ -1255,11 +1328,87 @@ func errPage(w http.ResponseWriter, code int, msg string) {
 func badge(state string) string {
 	tone := map[string]string{"active": "ok", "paid": "ok", "running": "ok", "answered": "info", "trial pool": "info", "transferred": "info", "released": "",
 		"expiring soon": "warn", "in grace period": "warn", "created": "warn", "payment_pending": "warn", "open": "warn", "e-mail not verified": "warn", "locked": "warn",
-		"expired": "bad", "revoked": "bad", "cancelled": "bad", "refunded": "bad", "failed": "bad", "suspended": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
+		"expired": "bad", "revoked": "bad", "cancelled": "bad", "refunded": "bad", "failed": "bad", "suspended": "bad", "deleted": "bad", "temporary": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
 	if t, ok := map[string]string{"expiring soon": "warn", "in grace period": "warn", "trial pool": "info", "e-mail not verified": "warn"}[state]; ok {
 		tone = t
 	}
-	return `<span class="tag ` + tone + `">` + e(state) + `</span>`
+	label := state
+	if l, ok := stateLabel[state]; ok {
+		label = l
+	}
+	return `<span class="tag ` + tone + `">` + e(strings.ReplaceAll(label, "_", " ")) + `</span>`
+}
+
+// stateLabel is the plain-English text for a stored state.
+var stateLabel = map[string]string{"payment_pending": "awaiting payment", "created": "not paid yet", "trial pool": "free trial"}
+
+// idCopy shows a long ID shortened, with a Copy button for the full value.
+func idCopy(id string) string {
+	short := id
+	if r := []rune(id); len(r) > 16 {
+		short = string(r[:9]) + "…" + string(r[len(r)-4:])
+	}
+	return `<span class="idc"><span class="mono" title="` + e(id) + `">` + e(short) + `</span><button type="button" class="cp" data-copy="` + e(id) + `" aria-label="Copy ` + e(id) + `" title="Copy full ID">Copy</button></span>`
+}
+
+// meter is "used of total" with a small bar.
+func meter(used, total int) string {
+	pct := 0
+	if total > 0 {
+		pct = min(100, used*100/total)
+	}
+	tone := ""
+	if pct >= 90 {
+		tone = " full"
+	}
+	return `<div class="meter` + tone + `"><b>` + e(used) + `</b> of ` + e(total) + `<i><span style="width:` + strconv.Itoa(pct) + `%"></span></i></div>`
+}
+
+func day(t time.Time) string { return t.In(ist).Format("02 Jan 2006") }
+
+// term is "start → end" on one line plus how long is left.
+// trialTerm replaces the trial pool's own 5-year bucket dates ("09 Dec 2026 → 2031,
+// 1823 days left" read as the trial length): each PC gets the trial length
+// from Settings, counted from its own first activation (PCs list: Trial ends).
+func (c *Central) trialTerm(ctx context.Context, start time.Time) string {
+	var t struct {
+		Days int `json:"days"`
+	}
+	c.DB.QueryRow(ctx, `SELECT value FROM settings WHERE key='trial'`).Scan(&t)
+	return `<span class="nw">` + strconv.Itoa(t.Days) + ` days per PC</span><br><small class="muted">from each PC's first activation · pool opened ` + day(start) + `</small>`
+}
+
+func (c *Central) validity(ctx context.Context, trial bool, start, end, now time.Time) string {
+	if trial {
+		return c.trialTerm(ctx, start)
+	}
+	return term(start, end, now)
+}
+
+func term(start, end, now time.Time) string {
+	left := ""
+	switch d := int(end.Sub(now).Hours() / 24); {
+	case end.Before(now):
+		left = `<small class="bad">ended ` + day(end) + `</small>`
+	case d <= 30:
+		left = `<small class="warn">` + strconv.Itoa(d) + ` days left</small>`
+	default:
+		left = `<small class="muted">` + strconv.Itoa(d) + ` days left</small>`
+	}
+	return `<span class="nw">` + day(start) + ` → ` + day(end) + `</span><br>` + left
+}
+
+// menu is the "Manage" drop-down that holds a row's actions.
+func menu(label, inner string) string {
+	if inner == "" {
+		return ""
+	}
+	return `<details class="menu"><summary>` + e(label) + `</summary><div class="pop">` + inner + `</div></details>`
+}
+
+// act is one titled action inside a menu.
+func actBox(title, form string) string {
+	return `<div class="act"><h4>` + e(title) + `</h4>` + form + `</div>`
 }
 
 type sumItem struct{ tone, key, label, href string }
@@ -1286,4 +1435,23 @@ func (c *Central) sumBar(ctx context.Context, cur, query string, items ...sumIte
 		b += `<a class="` + it.tone + on + `" href="` + e(it.href) + `"><b>` + e(n[it.key]) + `</b>` + e(it.label) + `</a>`
 	}
 	return b + `</div>`
+}
+
+func (c *Central) saveTempMail(w http.ResponseWriter, r *http.Request, s *sess) {
+	list := func(k string) []string {
+		out := []string{}
+		for _, l := range strings.Fields(strings.ToLower(r.FormValue(k))) {
+			l = strings.TrimPrefix(strings.Trim(l, ",;"), "@")
+			if l != "" && strings.Contains(l, ".") && len(out) < 500 {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	t := portal.DisposableSettings{Block: list("block"), Allow: list("allow")}
+	_, err := c.DB.Exec(r.Context(), `INSERT INTO settings(key,value,updated_at) VALUES('disposable',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1, updated_at=now()`, t)
+	if err == nil {
+		c.auditAs(r.Context(), s.Email, "settings.temp_email", "settings", "disposable", t)
+	}
+	c.tempMailWith(w, r, s, flash(err, "Settings saved: temporary e-mail rules."))
 }
