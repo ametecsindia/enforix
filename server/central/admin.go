@@ -319,7 +319,7 @@ func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 		return o + `</select>`
 	}
 	b := c.sumBar(r.Context(), map[int]string{30: "soon"}[days], `SELECT CASE WHEN state<>'paid' THEN 'unpaid' WHEN trial THEN 'trial' WHEN now()>term_end+grace_days*interval '1 day' THEN 'expired'
-		WHEN now()>term_end THEN 'grace' WHEN term_end<now()+interval '30 days' THEN 'soon' ELSE 'active' END, count(*) FROM subscriptions GROUP BY 1`,
+		WHEN now()>term_end THEN 'grace' WHEN term_end<now()+interval '30 days' THEN 'soon' ELSE 'active' END, count(*) FROM subscriptions WHERE customer_id NOT IN (SELECT id FROM customers WHERE status='deleted') GROUP BY 1`,
 		sumItem{"ok", "active", "Active", "/licences?kind=paid"}, sumItem{"warn", "soon", "Ending in 30 days", "/licences?expiring=30"}, sumItem{"warn", "grace", "In grace period", "/licences?kind=paid"},
 		sumItem{"bad", "expired", "Expired", "/licences?kind=paid"}, sumItem{"info", "trial", "Trial pools", "/licences?kind=trial"}, sumItem{"warn", "unpaid", "Awaiting payment / ended", "/licences?kind=unpaid"}) +
 		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Customer name, customer or subscription ID" style="flex:1">` +
@@ -349,9 +349,9 @@ func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 
 func (c *Central) pcs(w http.ResponseWriter, r *http.Request, s *sess) {
 	q, st := strings.TrimSpace(r.FormValue("q")), r.FormValue("state")
-	rows, err := c.DB.Query(r.Context(), `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, s.trial, c.id, c.name, a.activated_at, a.last_refresh_at, coalesce(a.valid_until, s.term_end)
+	rows, err := c.DB.Query(r.Context(), `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, s.trial, c.id, c.name, a.activated_at, a.last_refresh_at, coalesce(a.valid_until, s.term_end), c.status='deleted'
 		FROM activations a JOIN subscriptions s ON s.id=a.subscription_id JOIN customers c ON c.id=s.customer_id
-		WHERE c.status<>'deleted' AND ($1='' OR a.device_name ILIKE '%'||$1||'%' OR a.id=$1 OR c.name ILIKE '%'||$1||'%' OR a.app_version=$1 OR a.hardware_id=$1)
+		WHERE ($1='' OR a.device_name ILIKE '%'||$1||'%' OR a.id=$1 OR c.name ILIKE '%'||$1||'%' OR a.app_version=$1 OR a.hardware_id=$1)
 		  AND ($2='' OR a.state=$2 OR ($2='stale' AND a.state='active' AND coalesce(a.last_refresh_at, a.activated_at) < now()-interval '14 days'))
 		ORDER BY a.activated_at DESC LIMIT 500`, q, st)
 	opts := ""
@@ -370,10 +370,14 @@ func (c *Central) pcs(w http.ResponseWriter, r *http.Request, s *sess) {
 	if err == nil {
 		for rows.Next() {
 			var id, dn, av, ov, state, cid, cn string
-			var off, trial bool
+			var off, trial, gone bool
 			var at, end time.Time
 			var lr *time.Time
-			rows.Scan(&id, &dn, &av, &ov, &state, &off, &trial, &cid, &cn, &at, &lr, &end)
+			rows.Scan(&id, &dn, &av, &ov, &state, &off, &trial, &cid, &cn, &at, &lr, &end, &gone)
+			cust := `<a href="/customers/` + e(cid) + `">` + e(cn) + `</a>`
+			if gone {
+				cust += ` <span class="tag bad">customer deleted</span>`
+			}
 			tags := ""
 			if off {
 				tags += ` <span class="tag info">offline</span>`
@@ -381,7 +385,7 @@ func (c *Central) pcs(w http.ResponseWriter, r *http.Request, s *sess) {
 			if trial {
 				tags += ` <span class="tag warn">trial</span>`
 			}
-			b += `<tr><td>` + e(dn) + tags + `<br><small class="mono muted">` + e(id) + `</small></td><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td>` + badge(state) + `</td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(&end) + `</td></tr>`
+			b += `<tr><td>` + e(dn) + tags + `<br><small class="mono muted">` + e(id) + `</small></td><td>` + cust + `</td><td>` + e(av) + `<br><small>` + e(ov) + `</small></td><td>` + badge(state) + `</td><td>` + when(&at) + `</td><td>` + when(lr) + `</td><td>` + when(&end) + `</td></tr>`
 		}
 		rows.Close()
 	}

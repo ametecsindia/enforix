@@ -162,7 +162,11 @@ func TestDeleteCustomer(t *testing.T) {
 	if b := owner("/audit", nil); !strings.Contains(b, "Customer deleted") || !strings.Contains(b, "<b>Reason:</b> test data") || strings.Contains(b, `{&#34;name`) {
 		t.Fatal("audit log detail is not in plain words")
 	}
-	for _, p := range []string{"/customers", "/licences", "/pcs"} {
+	// PCs keep their history, labelled; the tiles count exactly what the list shows
+	if b := owner("/pcs?state=revoked", nil); !strings.Contains(b, "Test Demo Ltd</a> <span class=\"tag bad\">customer deleted</span>") {
+		t.Fatal("revoked PCs list hides the deleted customer's PC")
+	}
+	for _, p := range []string{"/customers", "/licences"} {
 		if strings.Contains(owner(p, nil), "Test Demo Ltd") {
 			t.Fatalf("%s still lists the deleted customer", p)
 		}
