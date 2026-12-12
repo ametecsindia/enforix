@@ -25,6 +25,7 @@ var pGetWindowTextW = windows.NewLazySystemDLL("user32.dll").NewProc("GetWindowT
 
 func webHelper() {
 	last := map[windows.HWND]string{}
+	sent := map[windows.HWND]time.Time{}
 	exes := map[uint32]string{}
 	var seen map[windows.HWND]bool
 	cb := syscall.NewCallback(func(h windows.HWND, _ uintptr) uintptr { // created once: Go allows a limited number
@@ -46,8 +47,10 @@ func webHelper() {
 		n, _, _ := pGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 		host := agent.TitleHost(windows.UTF16ToString(buf[:n]))
 		seen[h] = true
-		if host != "" && last[h] != host {
+		// Again every 30 s while shown: the service may have been saving new rules at the first report.
+		if host != "" && (last[h] != host || time.Since(sent[h]) > 30*time.Second) {
 			ipc.Call("web.seen", map[string]string{"host": host, "browser": browser})
+			sent[h] = time.Now()
 		}
 		last[h] = host
 		return 1
@@ -58,6 +61,7 @@ func webHelper() {
 		for h := range last {
 			if !seen[h] {
 				delete(last, h)
+				delete(sent, h)
 			}
 		}
 		if len(exes) > 5000 {

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"log"
 	"regexp"
 	"strings"
 	"sync"
@@ -61,8 +62,10 @@ func (a *Agent) registerWebSeen(d *ipc.Dispatcher) {
 			}
 			return out
 		}
-		site, blocked := engine.BlockedSite("https://"+host+"/", list("URLBlocklist"), list("URLAllowlist"))
+		bl := list("URLBlocklist")
+		site, blocked := engine.BlockedSite("https://"+host+"/", bl, list("URLAllowlist"))
 		if !blocked {
+			log.Printf("website watcher: %s shows %s, which the website rules do not block (%d blocked entries)", x.Browser, host, len(bl))
 			return false, nil
 		}
 		return a.recordWebBlocked(c.User, site, "https://"+host+"/", x.Browser), nil
