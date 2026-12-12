@@ -103,3 +103,34 @@ func TestUncleanStopRecorded(t *testing.T) {
 		t.Fatalf("after a PC restart: %d unclean records", n)
 	}
 }
+
+// The in-session helper reports a blocked page's host from the window title; the service records
+// it only when its own website rules block that host, once per user and site per 2 minutes.
+func TestWebSeenRecordsOnlyBlockedSites(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	pemb, _ := sign.MarshalPublicPEM(pub)
+	reg := winreg.NewMem()
+	reg.Set(`SOFTWARE\Policies\Google\Chrome\URLBlocklist`, "1", winreg.SZ("netflix.com"))
+	a, err := agent.New(agent.Config{DataDir: t.TempDir(), Version: "0.1.15", IssuerKeysPEM: pemb, Reg: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	user := ipc.Caller{User: `PC\clerk`, Role: ipc.RoleEmployee}
+	for _, h := range []string{"www.netflix.com", "www.netflix.com", "example.com", "New Tab"} {
+		must(t, call(t, a, user, "web.seen", map[string]string{"host": h, "browser": "Google Chrome"}))
+	}
+	evs, _ := a.Store.Events("security", time.Time{}, 50)
+	n := 0
+	for _, e := range evs {
+		if e.Type == "web.blocked" {
+			n++
+			if e.Actor != `PC\clerk` || e.Detail["site"] != "www.netflix.com" {
+				t.Fatalf("%+v", e)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d web.blocked records, want 1", n)
+	}
+}

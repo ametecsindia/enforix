@@ -83,6 +83,7 @@ type Agent struct {
 	Disp    *ipc.Dispatcher
 	sess    adminSessions
 	lan     lanState
+	web     webSeen
 	licMu   sync.Mutex    // one licence-server request at a time (the server refuses replays)
 	licTry  atomic.Int64  // unix time of the last on-demand check (licence.status)
 	recKick chan struct{} // emergency recovery switched on/scheduled: Run recalculates its end

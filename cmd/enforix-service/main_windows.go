@@ -149,6 +149,7 @@ func main() {
 	console := flag.Bool("console", false, "run in the foreground (debugging, as Administrator)")
 	doSetup := flag.Bool("setup", false, "installer action: data folder, event source, auditors group, service recovery and permissions")
 	doTeardown := flag.Bool("teardown", false, "installer action: leave enforcement before uninstall")
+	doWebHelper := flag.Bool("webhelper", false, "started by the service in each user session: reports blocked-page window titles")
 	doWatchdog := flag.Bool("watchdog", false, "scheduled task (SYSTEM): start ENFORIX again if it was stopped or disabled")
 	code := flag.String("activation-code", "", "with -setup: activation code to use at first start")
 	licFile := flag.String("licence-file", "", "with -setup: signed licence file to use at first start")
@@ -161,6 +162,10 @@ func main() {
 	msi := flag.String("msi", "", "with -setup: path of the MSI; a licence file next to it is used at first start")
 	installerSID := flag.String("installer-sid", "", "with -setup: Windows SID of the person running the installer (signed in to the first-run wizard once)")
 	flag.Parse()
+	if *doWebHelper {
+		webHelper()
+		return
+	}
 	if *doWatchdog {
 		watchdog()
 		return

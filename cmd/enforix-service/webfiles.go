@@ -16,6 +16,8 @@ import (
 // Chrome/Edge/Brave in the profile's Sessions\Session_* file (~2.5 s after a navigation, checked
 // on Chrome 158), Firefox in sessionstore-backups\recovery.jsonlz4 (every 15 s). The web watcher
 // (webwatch_windows.go) reads the addresses from these files; no browser extension is needed.
+// On Windows, Chromium keeps its Session_ file locked while running (QA 2026-12-12), so for
+// Chrome/Edge/Brave the window-title helper (webhelper_windows.go) is what records blocks.
 
 // chromiumURLs returns the web addresses in a Chromium session file (SNSS). Each address is a
 // pickled string: uint32 length, then the bytes; only exact length-prefixed http(s) strings count.

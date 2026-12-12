@@ -47,6 +47,11 @@ func watchWebsites(ctx context.Context, h agent.WatchHooks) {
 	readErr := map[string]string{}
 	recent := map[string]time.Time{} // one record per site per 2 minutes
 	started := time.Now()
+	helper, err := prepareWebHelper()
+	if err != nil {
+		log.Printf("WARNING website watcher helper could not be prepared: %v", err)
+	}
+	tick := 0
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	for {
@@ -56,6 +61,9 @@ func watchWebsites(ctx context.Context, h agent.WatchHooks) {
 		case <-t.C:
 		}
 		block, allow := policyList("URLBlocklist"), policyList("URLAllowlist")
+		if tick++; helper != "" && len(block) > 0 && tick%5 == 1 { // every 10 s
+			ensureWebHelpers(helper)
+		}
 		for _, u := range signedInUsers() {
 			home, user := u[0], u[1]
 			for _, src := range webSources {
