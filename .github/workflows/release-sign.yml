@@ -24,7 +24,7 @@ on:
       commit: { description: 'Release commit to build (default: the branch chosen above)', required: false }
       sandbox: { description: 'Test with SSL.com demo account (not a real signature)', type: boolean, default: true }
 permissions:
-  contents: read
+  contents: write   # only to attach the signed files to a DRAFT release (not public) for the pack build
 jobs:
   sign:
     runs-on: ubuntu-24.04
@@ -103,3 +103,10 @@ jobs:
           name: ENFORIX-${{ env.V }}-${{ env.SANDBOX == 'true' && 'sandbox-NOT-TRUSTED' || 'signed' }}
           path: out/
           retention-days: 30
+      - name: Attach to a draft release (private until someone publishes it)
+        if: env.SANDBOX != 'true'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          t="enforix-$V-signed"
+          gh release view "$t" >/dev/null 2>&1 || gh release create "$t" --draft --title "ENFORIX $V (signed files)" --notes "Signed by release-sign run ${{ github.run_id }}. Draft: do not publish." --target "$GITHUB_SHA"
+          gh release upload "$t" out/* --clobber
