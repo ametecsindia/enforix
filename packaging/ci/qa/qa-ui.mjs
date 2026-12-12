@@ -87,7 +87,7 @@ if (mode === 'check') {
     try { await fn(); } catch (e) { steps.push({ name, error: String(e.message).split('\n')[0] }); return; }
     if (await signInShown()) await fillSignIn();
     const t = await mainText(page);
-    steps.push({ name, ms: Date.now() - t0, saved: /Changes saved/.test(t), newDialogs: dialogs.slice(d0), error: (t.match(/[^\n]*(could not|failed|error)[^\n]*/i) || [''])[0].slice(0, 200) });
+    steps.push({ name, ms: Date.now() - t0, saved: /Settings saved/.test(t), newDialogs: dialogs.slice(d0), error: (t.match(/[^\n]*(could not|failed|error)[^\n]*/i) || [''])[0].slice(0, 200) });
   };
   for (const [i, site] of ['qa-one.example.com', 'qa-two.example.com'].entries()) {
     await step(`add allowed website ${site}`, async () => { await go(page, 'web'); await page.fill('#add-allow', site); await page.click('[data-addsite="allow"]'); await page.waitForTimeout(6000); });

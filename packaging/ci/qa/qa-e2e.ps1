@@ -157,9 +157,22 @@ function StartApp { Get-Process enforix-desktop, msedgewebview2 -ErrorAction Sil
   $script:appDiag = "APPDIAG desktop procs: [$dp] mine pid $($p.Id) alive=$alive window='$w' port=$port DevToolsActivePort: [$f] expected $pf exists=$(Test-Path $pf); webview2 browser procs: [$wv]"; Write-Host $script:appDiag
   Start-Sleep 8; @($p, $port) }
 function StopApp($p) { if (-not $p.HasExited) { Stop-Process $p -Force }; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+# Watches for console windows while $block runs (0.1.13: every helper runs hidden). Returns the lines seen.
+function NoConsole([scriptblock]$block) {
+  $o = "$Out\console-$((Get-Date).Ticks).txt"; $st = "$o.stop"
+  $w = Start-Process powershell.exe -ArgumentList '-NoProfile', '-File', "`"$PSScriptRoot\console-watch.ps1`"", '-Out', "`"$o`"", '-Stop', "`"$st`"" -WindowStyle Hidden -PassThru
+  $t = (Get-Date).AddSeconds(20); while (-not (Test-Path $o) -and (Get-Date) -lt $t) { Start-Sleep -Milliseconds 200 }
+  try { $r = & $block } finally { Start-Sleep 3; Set-Content $st 'x'; $w | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
+  if (-not (Test-Path $o)) { throw 'console watcher did not start' }
+  $seen = @(Get-Content $o | Where-Object { $_ }); if ($seen) { throw "console window(s) shown: $($seen -join ' ;; ')" }; "$r; no console window"
+}
 # Desktop debug port before any policy is applied (QA-CDP diagnosis)
 $p0, $port0 = StartApp; Write-Host "APPDIAG-BEFORE-POLICY $script:appDiag json/list=$(try { (Invoke-RestMethod "http://127.0.0.1:$port0/json/list" -TimeoutSec 5 | Measure-Object).Count } catch { 'refused' })"; StopApp $p0
-Check 'Banking Recovery Agency template applied (Enforce)' { $s = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; if ($s.status -notin 'applied', 'verified') { throw "$($s.status) $($s.error)" }; $s.status }
+Check 'Banking Recovery Agency template applied (Enforce), no console window on screen (USB, firewall, Group Policy helpers)' { NoConsole { $s = Ctl @('apply', 'banking-recovery-agency') $creds | ConvertFrom-Json; if ($s.status -notin 'applied', 'verified') { throw "$($s.status) $($s.error)" }; $s.status } }
+Check 'Technical detail of a template apply is in the Application log (not on screen)' {
+  $l = Ctl @('logs', '-lines', '400'); $n = @($l -split "`n" | Where-Object { $_ -match '  change: ' }).Count
+  if (-not ($l -match 'policy ".*" version')) { throw 'no "policy ... version" line in the Application log after applying a template' }; "$n change lines"
+}
 
 # ------------------------------------------------------------------ websites (LAPTOP-ALTAF, ChatGPT allow)
 $ai = @('https://chatgpt.com/', 'https://gemini.google.com/'); $okSites = @('https://example.com/')
@@ -220,6 +233,17 @@ Check 'Blocked website visit recorded in Security Events' {
   if (-not $e) { throw 'no Security Events entry for a blocked website visit (Chrome/Edge do not report blocks to ENFORIX)' }; "$($e[0].type)"
 } 'GAP'
 
+# ------------------------------------------------------------------ bare website name (0.1.13)
+Check 'Bare website name "youtube" saved as Blocked (expands to every ending), no console window' { NoConsole { $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'youtube' } 'block' 'Blocked website: youtube'; "saved in $([math]::Round((Apply $p),1)) s" } }
+Check 'Bare name "youtube": Chrome/Edge block lists hold youtube.com, youtube.co.in, youtube.de and the other endings' {
+  $bad = @(); foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome\URLBlocklist', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\URLBlocklist') {
+    $i = Get-Item $k -ErrorAction SilentlyContinue; $v = @(if ($i) { $i.Property | ForEach-Object { $i.GetValue($_) } }); $y = @($v | Where-Object { $_ -match '(^|[./])youtube\.' })
+    foreach ($want in 'youtube.com', 'youtube.co.in', 'youtube.de') { if (-not ($y | Where-Object { $_ -match "(^|[./])$([regex]::Escape($want))(/|$)" })) { $bad += "$k has no $want" } }
+    $last = "$($k.Split('\')[-2]): $($y.Count) youtube entries of $($v.Count)" }
+  if ($bad) { throw ($bad -join '; ') }; $last
+}
+foreach ($b in $browsers) { Check "$($b[0]): bare name 'youtube' blocks youtube.com, m.youtube.com, youtube.co.in, youtube.de; example.com still opens" { Expect $b[1] @('https://www.youtube.com/', 'https://m.youtube.com/', 'https://www.youtube.co.in/', 'https://www.youtube.de/') @('https://example.com/') } }
+Check 'Bare name "youtube" removed again' { $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.category -eq 'web_domain' -and $_.target.domain -eq 'youtube') }); "saved in $([math]::Round((Apply $p),1)) s" }
 # ------------------------------------------------------------------ AnyDesk (real program)
 $ad = "$env:USERPROFILE\Downloads\AnyDesk.exe"
 $haveAD = $false; try { Invoke-WebRequest 'https://download.anydesk.com/AnyDesk.exe' -OutFile $ad -UseBasicParsing; $haveAD = (Get-Item $ad).Length -gt 1MB } catch { Write-Host "AnyDesk download failed: $_" }
@@ -319,12 +343,12 @@ Check 'Every page: no internal labels, raw errors or empty pages; no pop-ups whi
   if ($c.dialogs.Count) { throw "pop-ups: $($c.dialogs -join ' | ')" }
   if ($bad) { throw "$($bad.Count) of $(@($c.pages).Count) pages: $(($bad | ForEach-Object { "$($_.page): $($_.issues -join ', ')" }) -join ' || ')" }; "$(@($c.pages).Count) pages clean"
 }
-Check 'Routine changes in the app: one sign-in, no pop-ups, "Changes saved" each time' {
+Check 'Routine changes in the app: one sign-in, no pop-ups, "Settings saved" each time' {
   $p, $port = StartApp; try { $c = QaUi @('change', $port, $user, $pw) } finally { StopApp $p }
   $c | ConvertTo-Json -Depth 6 | Set-Content "$Out\ui-change.json"; $bad = @()
   if ($c.signInPrompts -gt 1) { $bad += "asked to sign in $($c.signInPrompts) times" }
   if ($c.dialogs.Count) { $bad += "pop-ups: $($c.dialogs -join ' | ')" }
-  foreach ($s in $c.steps) { if ($s.error -or -not $s.saved) { $bad += "$($s.name): $(if ($s.error) { $s.error } else { 'no Changes saved line' })" } }
+  foreach ($s in $c.steps) { if ($s.error -or -not $s.saved) { $bad += "$($s.name): $(if ($s.error) { $s.error } else { 'no Settings saved line' })" } }
   if ($bad) { throw ($bad -join '; ') }; "sign-ins: $($c.signInPrompts); $(($c.steps | ForEach-Object { "$($_.name) $([math]::Round($_.ms/1000,1)) s" }) -join ', ')"
 }
 Check 'Quick check (Help & Support): Enforce PC shows no problem; Audit mode is flagged' {
@@ -353,9 +377,11 @@ if ($haveAD) {
 }
 
 # ------------------------------------------------------------------ uninstall leaves no browser policy behind
+Check 'Diagnostics zip created without a console window' { NoConsole { New-Item -ItemType Directory -Force "$Out\diag" | Out-Null; Ctl @('diagnostics', '-out', "$Out\diag") | Out-Null; $z = Get-ChildItem "$Out\diag" -Filter 'ENFORIX-diagnostics-*.zip' | Select-Object -First 1; if (-not $z) { throw 'no zip' }; "$([int]($z.Length/1KB)) KB" } }
+$script:uninstConsole = $null
 Check 'Uninstall with the administrator: no Chrome/Edge policy left (registry, Local Group Policy) after a Group Policy refresh' {
   Ctl @('uninstall-authorize') $creds | Out-Null
-  $c = (Start-Process msiexec.exe -ArgumentList '/x', "`"$Msi`"", '/qn', 'REMOVEDATA=1', '/l*v', "`"$Out\uninstall.log`"" -Wait -PassThru).ExitCode
+  $c = $null; $script:uninstConsole = try { NoConsole { $script:uc = (Start-Process msiexec.exe -ArgumentList '/x', "`"$Msi`"", '/qn', 'REMOVEDATA=1', '/l*v', "`"$Out\uninstall.log`"" -Wait -PassThru).ExitCode; "msiexec exit $script:uc" } } catch { "FAIL $_" }; $c = $script:uc
   if ($c -notin 0, 3010) { throw "msiexec exit $c" }
   gpupdate /target:computer /force | Out-Null; Start-Sleep 5
   $left = @(); foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') { $now = KeyDump $k; if ($now -ne $preKeys[$k]) { $left += "$k after uninstall: $now | before install: $($preKeys[$k])" } }
@@ -363,6 +389,7 @@ Check 'Uninstall with the administrator: no Chrome/Edge policy left (registry, L
   if (Test-Path $rp) { $t = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($rp)); if ($t -match 'Google\\Chrome|Microsoft\\Edge') { $left += 'Registry.pol still has Chrome/Edge records' } }
   if ($left) { throw ($left -join ' ;; ') }; "same as before install (Chrome: $($preKeys['HKLM:\SOFTWARE\Policies\Google\Chrome']); Edge: $($preKeys['HKLM:\SOFTWARE\Policies\Microsoft\Edge']))"
 }
+Check 'Uninstall shows no console window' { if (-not $script:uninstConsole) { throw 'uninstall did not run' }; if ($script:uninstConsole -like 'FAIL*') { throw $script:uninstConsole.Substring(5) }; $script:uninstConsole }
 # ------------------------------------------------------------------ report
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 300 | Write-Host
 $results | ConvertTo-Json -Depth 4 | Set-Content "$Out\qa-results.json"

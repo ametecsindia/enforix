@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq wixl msitools python3-pil fonts-inter
           mkdir -p dist/windows-amd64
-          for c in enforix-service enforixctl enforix-consolidator; do GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=0.1.99" -o dist/windows-amd64/ ./cmd/$c; done
+          for c in enforix-service enforixctl enforix-consolidator; do GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w $([ $c = enforix-service ] && echo -H windowsgui) -X main.Version=0.1.99" -o dist/windows-amd64/ ./cmd/$c; done
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.Version=0.1.99" -o dist/windows-amd64/ ./cmd/enforix-desktop
           bash packaging/msi/build.sh 0.1.99 dist/windows-amd64
           go run ./packaging/ci/mkpolicy > dist/ci/lifecycle-policy.json
