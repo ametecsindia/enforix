@@ -303,12 +303,43 @@ Check 'Temporary exception expires across a service restart' {
   if ($r.status -notin 'applied', 'verified') { throw "add: $($r.status) $($r.error)" }
   $allowed = foreach ($r2 in $roots) { (Get-ItemProperty "$r2\URLAllowlist" -ErrorAction SilentlyContinue).PSObject.Properties.Value -contains 'facebook.com' }
   if ($allowed -contains $false) { throw 'exception not written to URLAllowlist' }
-  Restart-Service ENFORIXService -Force
+  # 0.1.15: administrators may not stop the service; ending the process makes Windows restart it.
+  taskkill.exe /F /IM enforix-service.exe | Out-Null
+  $deadline = (Get-Date).AddSeconds(60); do { Start-Sleep 2 } while ((Get-Service ENFORIXService).Status -ne 'Running' -and (Get-Date) -lt $deadline)
   $deadline = (Get-Date).AddSeconds(180)
   do { Start-Sleep 5; $still = foreach ($r2 in $roots) { (Get-ItemProperty "$r2\URLAllowlist" -ErrorAction SilentlyContinue).PSObject.Properties.Value -contains 'facebook.com' } } while (($still -contains $true) -and (Get-Date) -lt $deadline)
   if ($still -contains $true) { throw 'exception still in URLAllowlist 3 minutes after expiry' }
   $bl = @((Get-Item "$($roots[0])\URLBlocklist").Property).Count; if ($bl -lt 1) { throw 'blocklist lost after expiry' }
   'written, service restarted, removed after expiry; blocklist intact'
+}
+
+# ------------------------------------------------------- tamper hardening (0.1.15)
+Check 'Windows administrator cannot stop, disable or delete ENFORIX' {
+  $o = (sc.exe stop ENFORIXService | Out-String); if ($o -notmatch '\b5\b|denied') { throw "stop not refused: $o" }
+  $o = (sc.exe config ENFORIXService start= disabled | Out-String); if ($o -notmatch '\b5\b|denied') { throw "disable not refused: $o" }
+  $o = (sc.exe delete ENFORIXService | Out-String); if ($o -notmatch '\b5\b|denied') { throw "delete not refused: $o" }
+  if ((Get-Service ENFORIXService).Status -ne 'Running') { throw 'service not running' }
+  'stop, disable and delete refused (access denied); still running'
+}
+Check 'Ended ENFORIX process restarts and is recorded' {
+  taskkill.exe /F /IM enforix-service.exe | Out-Null
+  $deadline = (Get-Date).AddSeconds(60); do { Start-Sleep 2 } while ((Get-Service ENFORIXService).Status -ne 'Running' -and (Get-Date) -lt $deadline)
+  if ((Get-Service ENFORIXService).Status -ne 'Running') { throw 'not restarted within 60 s' }
+  $deadline = (Get-Date).AddSeconds(30); do { Start-Sleep 2; $ev = try { (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'service.unclean_stop' } | Select-Object -First 1 } catch { $null } } while (-not $ev -and (Get-Date) -lt $deadline)
+  if (-not $ev) { throw 'no service.unclean_stop event' }
+  "restarted; event: $($ev.summary)"
+}
+Check 'Disabled in the registry: put back and recorded' {
+  Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\ENFORIXService' -Name Start -Value 4
+  Start-Sleep 12
+  $v = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\ENFORIXService').Start; if ($v -ne 2) { throw "Start is $v" }
+  $ev = (Ctl @('events', '-kind', 'security', '-days', '1') | ConvertFrom-Json) | Where-Object { $_.type -eq 'service.config_restored' } | Select-Object -First 1
+  if (-not $ev) { throw 'no service.config_restored event' }
+  "Start back to 2; event: $($ev.summary)"
+}
+Check 'Watchdog task registered (SYSTEM)' {
+  $t = Get-ScheduledTask -TaskPath '\ENFORIX\' -TaskName Watchdog -ErrorAction Stop
+  if ($t.Principal.UserId -notmatch 'SYSTEM') { throw "runs as $($t.Principal.UserId)" }; "$($t.Actions[0].Execute) $($t.Actions[0].Arguments)"
 }
 
 # ---------------------------------------------- policy export / import round trip
@@ -462,6 +493,7 @@ Check 'No leftovers' {
   if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { $left += 'service' }
   foreach ($p in 'C:\Program Files\ENFORIX', 'C:\ProgramData\ENFORIX', 'HKLM:\SOFTWARE\AMETECS\ENFORIX', "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ENFORIX.lnk") { if (Test-Path $p) { $left += $p } }
   if (Get-Process enforix-* -ErrorAction SilentlyContinue) { $left += 'running process' }
+  if (Get-ScheduledTask -TaskPath '\ENFORIX\' -ErrorAction SilentlyContinue) { $left += 'watchdog task' }
   if (Get-NetFirewallRule -DisplayName 'ENFORIX office network reports' -ErrorAction SilentlyContinue) { $left += 'office network firewall rule' }
   $camAfter = (Get-ItemProperty $cam -ErrorAction SilentlyContinue).Value; if ($camAfter -ne $camBefore) { $left += "camera consent $camBefore -> $camAfter" }
   if (Test-Path "$env:SystemRoot\System32\CiTool.exe") { $lp = & "$env:SystemRoot\System32\CiTool.exe" -lp 2>&1 | Out-String; if ($lp -match 'ENFORIX') { $left += 'ENFORIX App Control policy still active' } }

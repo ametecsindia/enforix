@@ -29,7 +29,7 @@ import (
 	"enforix.in/enforix/pkg/store"
 )
 
-var watchers = []func(context.Context, agent.WatchHooks){watchAppControl, watchRemovable, watchPolicyKeys, watchUSBDisks, watchWebsites}
+var watchers = []func(context.Context, agent.WatchHooks){watchAppControl, watchRemovable, watchPolicyKeys, watchUSBDisks, watchWebsites, watchServiceConfig}
 
 // ---- Windows event log (wevtapi) -------------------------------------------
 
