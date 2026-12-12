@@ -53,7 +53,7 @@
     'Plan': 'The ENFORIX licence edition.', 'Valid from': 'The day the licence started.', 'Valid until': 'The day the licence ends. Renew before this date.',
     'Grace period ends': 'After the end date, ENFORIX keeps working normally until this day.', 'Days remaining': 'Days left until the licence ends.',
     'Activation': 'Whether the licence was activated online or from a file.', 'Licence ID': 'The reference Ametecs uses for this licence.',
-    'Next online check': 'When ENFORIX will next check the licence online.',
+    'Next online check': 'When ENFORIX will next check the licence online.', 'Last online check': 'When ENFORIX last asked the licence server about this licence. It asks every 5 minutes, so a revoke or renewal in ENFORIX Central shows here within about 5 minutes.', 'Trial started': 'When the free trial started on this PC (its first activation).', 'Trial ends': 'The free trial ends on this date. Buy a licence to continue.',
     // shared
     'Control': 'What it is: one protection item, such as USB storage.\nHow to use: read the plain explanation under its name; Details shows the exact Windows setting.',
     'Setting': 'What it is: what ENFORIX does for this item: Allow, Block, Read-only or Audit only.\nWhy: lets you choose how strict to be.\nHow to use: pick a value and save. Audit only records use without blocking.',

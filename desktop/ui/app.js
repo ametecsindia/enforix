@@ -708,11 +708,14 @@ async function inventoryPage(hw) {
 }
 PAGES.hardware = () => inventoryPage(true);
 PAGES.software = () => inventoryPage(false);
+// Revoked/released/transferred come from the licence server (Central), not from dates.
+const LIC_ENDED = /^(revoked|released|transferred)$/;
+const licLabel = (l) => l.licence && l.licence.trial && /^(active|expiring_soon)$/.test(l.state) ? 'FREE TRIAL' : l.state.replace(/_/g, ' ').toUpperCase();
 PAGES.licence = async () => {
   const l = await api('licence.status'); const L = l.licence;
   return head('Licence Management', 'Annual ENFORIX licence for this computer') + `<div class="wrap"><div class="grid g2">
-  <div class="card"><h3>Status</h3><p><b style="font-size:18px">${esc(l.state.replace(/_/g, ' ').toUpperCase())}</b> ${l.reason ? `<br><span class="muted">${esc(l.reason)}</span>` : ''}</p>
-    ${L ? `<table>${[['Plan', S.status.plan || '—'], ['Organisation', L.customer_name], ['Valid from', IST(L.valid_from)], ['Valid until', IST(L.valid_until)], ['Grace period ends', IST(l.grace_ends)], ['Days remaining', l.days_remaining], ['Activation', L.offline ? 'Offline file' : 'Online'], ['Licence ID', L.licence_id], ['Next online check', L.offline ? '—' : IST(L.refresh_after)]].map(([k, v]) => `<tr><td class="muted">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : '<p class="muted">This computer is not activated. Protection features can be configured after activation.</p>'}
+  <div class="card"><h3>Status</h3><p><b style="font-size:18px">${esc(licLabel(l))}</b> ${l.reason ? `<br><span class="muted">${esc(l.reason)}</span>` : ''}</p>
+    ${L ? `<table>${[['Plan', L.trial ? 'Free trial' : (S.status.plan || '—')], ['Organisation', L.customer_name], [L.trial ? 'Trial started' : 'Valid from', IST(L.valid_from)], [L.trial ? 'Trial ends' : 'Valid until', IST(L.valid_until)], ['Grace period ends', L.trial ? 'No grace period (free trial)' : IST(l.grace_ends)], ['Days remaining', l.days_remaining], ['Activation', L.offline ? 'Offline file' : 'Online'], ['Licence ID', L.licence_id], ['Last online check', L.offline ? '—' : l.checked_at ? IST(l.checked_at) + ' (checked every 5 minutes)' : 'Not yet']].map(([k, v]) => `<tr><td class="muted">${k}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : '<p class="muted">This computer is not activated. Protection features can be configured after activation.</p>'}
     <div class="note">If the licence expires, ENFORIX keeps enforcing your last verified policy. Exceptions, rollback, recovery, reports and uninstall always remain available.</div></div>
   <div class="card"><h3>Activate or renew</h3>${isAdmin() ? `<label>Activation code (from the customer portal)</label><div class="row"><input id="code" placeholder="ENFX-XXXX-XXXX-XXXX-XXXX-XXXX" style="flex:1"><button class="p" id="activate">Activate online</button></div>
     <h4>No internet on this PC?</h4>${hasFeat('offline_activation') ? `<div class="row"><button id="offreq">Create offline activation request</button><button id="offren" ${L ? '' : 'disabled'}>Create offline renewal request</button></div>` : planLock('offline_activation', 'Offline activation and renewal by file are for PCs without internet.')}
@@ -756,6 +759,7 @@ async function quickCheck() {
   add(true, `ENFORIX service is running (version ${esc(st.version)}).`);
   let lic = null; try { lic = await api('licence.status'); } catch { }
   if (lic && /^(active|expiring_soon|grace_period)$/.test(lic.state)) add(true, `Licence is valid (${esc(lic.days_remaining)} days left).`);
+  else if (lic && LIC_ENDED.test(lic.state)) add(false, `The licence was ${esc(lic.state)} in ENFORIX Central, so ENFORIX keeps the last policy but cannot be changed.`, go('licence', 'Open Licence'));
   else add(false, 'The licence is not active, so ENFORIX keeps the last policy but cannot be changed.', go('licence', 'Open Licence'));
   if (!st.policy) { add(false, 'No security policy is applied, so nothing is blocked.', go('policies', 'Open Security Policies')); }
   else if (st.recovery_mode) { add(false, 'Emergency recovery is ON: ENFORIX has removed all its restrictions.', go('settings', 'Resume in Settings')); }

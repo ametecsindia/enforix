@@ -439,7 +439,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		pdf, saved, err := a.InstallationCertificate(context.Background(), c)
 		return map[string]any{"certificate": pdf, "saved": saved}, err
 	})
-	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.LicenceStatus(), nil })
+	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { a.refreshIfIdle(); return a.LicenceStatus(), nil })
 	d.Register("licence.activate", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
 		x, err := parse[struct {
 			Code string `json:"code"`
