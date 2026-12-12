@@ -92,7 +92,7 @@ func Bundle(version string, extra map[string][]byte) []byte {
 	var win strings.Builder
 	for _, c := range commands {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		out, err := exec.CommandContext(ctx, c[0], c[1:]...).CombinedOutput()
+		out, err := hide(exec.CommandContext(ctx, c[0], c[1:]...)).CombinedOutput()
 		cancel()
 		win.WriteString("> " + strings.Join(c, " ") + "\r\n")
 		if err != nil {

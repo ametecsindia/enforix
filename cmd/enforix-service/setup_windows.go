@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -42,7 +41,7 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string, installer
 		return fmt.Errorf("event source: %w", err)
 	}
 	// Local group for read-only evidence access (net.exe: no netapi32 binding in x/sys).
-	if out, err := exec.Command(filepath.Join(windowsDir(), "System32", "net.exe"), "localgroup", "ENFORIX Auditors", "/add", "/comment:Read-only access to ENFORIX evidence").CombinedOutput(); err != nil && !strings.Contains(string(out), "1379") {
+	if out, err := hiddenCmd(filepath.Join(windowsDir(), "System32", "net.exe"), "localgroup", "ENFORIX Auditors", "/add", "/comment:Read-only access to ENFORIX evidence").CombinedOutput(); err != nil && !strings.Contains(string(out), "1379") {
 		return fmt.Errorf("auditors group: %s", strings.TrimSpace(string(out)))
 	}
 	m, err := mgr.Connect()
@@ -139,14 +138,14 @@ func writeProvision(code, file string) error {
 func teardown(removeData bool) error {
 	exe, _ := os.Executable()
 	ctl := filepath.Join(filepath.Dir(exe), "enforixctl.exe")
-	out, err := exec.Command(ctl, "recovery", "enter", "-reason", "uninstall").CombinedOutput()
+	out, err := hiddenCmd(ctl, "recovery", "enter", "-reason", "uninstall").CombinedOutput()
 	if err != nil {
 		// Service may already be stopped: the MSI still removes it; report but do not block uninstall.
 		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)
 	}
 	// Recovery emptied ENFORIX's Chrome/Edge records in the Local Group Policy. Apply that now and
 	// remove the empty keys Group Policy leaves, so a later Group Policy refresh has nothing to bring back.
-	gp := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "gpupdate.exe"), "/target:computer", "/force")
+	gp := hiddenCmd(filepath.Join(os.Getenv("SystemRoot"), "System32", "gpupdate.exe"), "/target:computer", "/force")
 	if gp.Start() == nil {
 		done := make(chan struct{})
 		go func() { gp.Wait(); close(done) }()

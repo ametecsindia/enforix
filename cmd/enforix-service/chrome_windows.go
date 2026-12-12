@@ -164,6 +164,9 @@ func startAsUser(session uint32, cmdline string, flags uint32) error {
 	desk, _ := windows.UTF16PtrFromString(`winsta0\default`)
 	si := windows.StartupInfo{Desktop: desk}
 	si.Cb = uint32(unsafe.Sizeof(si))
+	if flags&windows.CREATE_NO_WINDOW != 0 { // helper (taskkill): never shown on the user's screen
+		si.Flags, si.ShowWindow = windows.STARTF_USESHOWWINDOW, windows.SW_HIDE
+	}
 	var pi windows.ProcessInformation
 	if err := windows.CreateProcessAsUser(tok, nil, cl, nil, nil, false, windows.CREATE_UNICODE_ENVIRONMENT|flags, env, nil, &si, &pi); err != nil {
 		return err
