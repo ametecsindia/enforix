@@ -165,6 +165,11 @@ type centralEnd struct {
 
 func (a *Agent) LicenceStatus() licence.Status {
 	s := licence.Verify(a.licenceEnv(), a.issuers, a.key.Public(), a.now())
+	if s.State == licence.StateInvalid && strings.HasPrefix(s.Reason, "untrusted signing key") {
+		// 0.1.15 dropped the development key: its evaluation licences (to 12 Dec 2026) read as ended.
+		s.State = licence.StateExpired
+		s.Reason = "This evaluation licence has ended. Enter your licence key or a free-trial code from Ametecs below (Activate online). ENFORIX keeps enforcing the last policy meanwhile."
+	}
 	if s.Licence == nil {
 		return s
 	}
