@@ -105,7 +105,9 @@ func TestUncleanStopRecorded(t *testing.T) {
 }
 
 // The in-session helper reports a blocked page's host from the window title; the service records
-// it only when its own website rules block that host, once per user and site per 2 minutes.
+// it only when its own website rules block that host. A repeat report of a page still shown counts
+// once per 2 minutes; a new visit counts again after 5 s (QA 2026-12-12: a second visit within
+// 2 minutes of an earlier one was only recorded 2 minutes later).
 func TestWebSeenRecordsOnlyBlockedSites(t *testing.T) {
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	pemb, _ := sign.MarshalPublicPEM(pub)
@@ -117,21 +119,38 @@ func TestWebSeenRecordsOnlyBlockedSites(t *testing.T) {
 	}
 	defer a.Close()
 	user := ipc.Caller{User: `PC\clerk`, Role: ipc.RoleEmployee}
-	for _, h := range []string{"www.netflix.com", "www.netflix.com", "example.com", "New Tab"} {
-		must(t, call(t, a, user, "web.seen", map[string]string{"host": h, "browser": "Google Chrome"}))
+	seen := func(h string, again bool) {
+		must(t, call(t, a, user, "web.seen", map[string]any{"host": h, "browser": "Google Chrome", "again": again}))
 	}
-	evs, _ := a.Store.Events("security", time.Time{}, 50)
-	n := 0
-	for _, e := range evs {
-		if e.Type == "web.blocked" {
-			n++
-			if e.Actor != `PC\clerk` || e.Detail["site"] != "www.netflix.com" {
-				t.Fatalf("%+v", e)
+	records := func() int {
+		evs, _ := a.Store.Events("security", time.Time{}, 50)
+		n := 0
+		for _, e := range evs {
+			if e.Type == "web.blocked" {
+				n++
+				if e.Actor != `PC\clerk` || e.Detail["site"] != "www.netflix.com" {
+					t.Fatalf("%+v", e)
+				}
 			}
 		}
+		return n
 	}
-	if n != 1 {
+	seen("www.netflix.com", false)
+	seen("www.netflix.com", true)
+	seen("www.netflix.com", false) // second window, same moment
+	seen("example.com", false)
+	seen("New Tab", false)
+	if n := records(); n != 1 {
 		t.Fatalf("%d web.blocked records, want 1", n)
+	}
+	time.Sleep(5100 * time.Millisecond)
+	seen("www.netflix.com", true)
+	if n := records(); n != 1 {
+		t.Fatalf("repeat report recorded: %d", n)
+	}
+	seen("www.netflix.com", false)
+	if n := records(); n != 2 {
+		t.Fatalf("new visit after 5 s: %d records, want 2", n)
 	}
 }
 
@@ -147,7 +166,7 @@ func TestWebSeenPerBrowser(t *testing.T) {
 	}
 	defer a.Close()
 	user := ipc.Caller{User: `PC\clerk`, Role: ipc.RoleEmployee}
-	for _, r := range [][2]string{{"www.netflix.com", "Google Chrome"}, {"www.netflix.com", "Microsoft Edge"}, {"Blocked Page — Mozilla Firefox", "Firefox"}} {
+	for _, r := range [][2]string{{"www.netflix.com", "Google Chrome"}, {"www.netflix.com", "Microsoft Edge"}, {agent.FirefoxBlockedPage, "Firefox"}} { // Firefox: what the helper sends
 		must(t, call(t, a, user, "web.seen", map[string]string{"host": r[0], "browser": r[1]}))
 	}
 	evs, _ := a.Store.Events("security", time.Time{}, 50)

@@ -58,14 +58,21 @@ type webSeen struct {
 
 func (a *Agent) registerWebSeen(d *ipc.Dispatcher) {
 	d.Register("web.seen", ipc.RoleEmployee, func(c ipc.Caller, raw json.RawMessage) (any, error) {
-		x, err := parse[struct{ Host, Browser string }](raw)
+		// Again: the helper repeats a report every 30 s while the page stays shown.
+		x, err := parse[struct {
+			Host, Browser string
+			Again         bool
+		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		host := TitleHost(x.Host)
+		host := x.Host
+		if host != FirefoxBlockedPage {
+			host = TitleHost(x.Host)
+		}
 		if host == FirefoxBlockedPage {
 			// Firefox only blocks what ENFORIX's WebsiteFilter lists, but its page does not say which site.
-			ok := a.recordWebBlocked(c.User, "(website name not shown by Firefox)", "", x.Browser)
+			ok := a.recordWebBlocked(c.User, "(website name not shown by Firefox)", "", x.Browser, x.Again)
 			log.Printf("website watcher: %s shows its Blocked Page for %s (recorded: %v)", x.Browser, c.User, ok)
 			return ok, nil
 		}
@@ -87,21 +94,27 @@ func (a *Agent) registerWebSeen(d *ipc.Dispatcher) {
 			log.Printf("website watcher: %s shows %s, which the website rules do not block (%d blocked entries)", x.Browser, host, len(bl))
 			return false, nil
 		}
-		ok := a.recordWebBlocked(c.User, site, "https://"+host+"/", x.Browser)
-		log.Printf("website watcher: %s blocked %s for %s (recorded: %v; false = already recorded in the last 2 minutes)", x.Browser, site, c.User, ok)
+		ok := a.recordWebBlocked(c.User, site, "https://"+host+"/", x.Browser, x.Again)
+		log.Printf("website watcher: %s blocked %s for %s (recorded: %v; false = same page still shown)", x.Browser, site, c.User, ok)
 		return ok, nil
 	})
 }
 
-// recordWebBlocked adds one "Website blocked" record per user and site per 2 minutes.
-func (a *Agent) recordWebBlocked(user, site, address, browser string) bool {
+// recordWebBlocked adds a "Website blocked" record for each new visit. A repeat report of a page
+// still shown is recorded only after 2 minutes; a new visit after 5 s (several windows showing
+// the same page report together).
+func (a *Agent) recordWebBlocked(user, site, address, browser string, again bool) bool {
 	a.web.mu.Lock()
 	defer a.web.mu.Unlock()
 	if a.web.recent == nil {
 		a.web.recent = map[string]time.Time{}
 	}
 	k := strings.ToLower(user + " " + browser + " " + site)
-	if time.Since(a.web.recent[k]) < 2*time.Minute {
+	quiet := 5 * time.Second
+	if again {
+		quiet = 2 * time.Minute
+	}
+	if time.Since(a.web.recent[k]) < quiet {
 		return false
 	}
 	a.web.recent[k] = time.Now()

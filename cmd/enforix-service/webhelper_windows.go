@@ -50,7 +50,7 @@ func webHelper() {
 		// Again every 30 s while shown (the service may have been saving new rules), and next second
 		// when the service could not be reached (its pipe busy with another request).
 		if host != "" && (last[h] != host || time.Since(sent[h]) > 30*time.Second) {
-			if r, err := ipc.Call("web.seen", map[string]string{"host": host, "browser": browser}); err != nil || !r.OK {
+			if r, err := ipc.Call("web.seen", map[string]any{"host": host, "browser": browser, "again": last[h] == host}); err != nil || !r.OK {
 				return 1 // last[h] unchanged: try again next second
 			}
 			sent[h] = time.Now()
