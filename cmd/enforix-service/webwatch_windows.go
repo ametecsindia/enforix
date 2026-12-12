@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -76,8 +77,9 @@ func watchWebsites(ctx context.Context, h agent.WatchHooks) {
 						cur.urls[u] = true
 					}
 					files[p] = cur
-					// A file already there when ENFORIX started is only the starting point.
-					if (old == nil && !st.ModTime().After(started)) || len(block) == 0 {
+					// A file that existed before ENFORIX started is only the starting point; a file
+					// created since then is a new browser session.
+					if (old == nil && !created(st).After(started)) || len(block) == 0 {
 						continue
 					}
 					for _, u := range urls {
@@ -161,4 +163,11 @@ func sessionProfile(session uint32) (home, user string) {
 		}
 	}
 	return home, user
+}
+
+func created(st os.FileInfo) time.Time {
+	if d, ok := st.Sys().(*syscall.Win32FileAttributeData); ok {
+		return time.Unix(0, d.CreationTime.Nanoseconds())
+	}
+	return st.ModTime()
 }
