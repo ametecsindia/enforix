@@ -134,3 +134,33 @@ func TestWebSeenRecordsOnlyBlockedSites(t *testing.T) {
 		t.Fatalf("%d web.blocked records, want 1", n)
 	}
 }
+
+// Chrome and Edge showing the same blocked site are two records; Firefox's Blocked Page one more.
+func TestWebSeenPerBrowser(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	pemb, _ := sign.MarshalPublicPEM(pub)
+	reg := winreg.NewMem()
+	reg.Set(`SOFTWARE\Policies\Google\Chrome\URLBlocklist`, "1", winreg.SZ("netflix.com"))
+	a, err := agent.New(agent.Config{DataDir: t.TempDir(), Version: "0.1.15", IssuerKeysPEM: pemb, Reg: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	user := ipc.Caller{User: `PC\clerk`, Role: ipc.RoleEmployee}
+	for _, r := range [][2]string{{"www.netflix.com", "Google Chrome"}, {"www.netflix.com", "Microsoft Edge"}, {"Blocked Page — Mozilla Firefox", "Firefox"}} {
+		must(t, call(t, a, user, "web.seen", map[string]string{"host": r[0], "browser": r[1]}))
+	}
+	evs, _ := a.Store.Events("security", time.Time{}, 50)
+	got := map[string]bool{}
+	for _, e := range evs {
+		if e.Type == "web.blocked" {
+			got[e.Detail["browser"].(string)] = true
+			if e.Detail["browser"] == "Firefox" && !strings.Contains(agent.Describe(e).Summary, "does not show which website") {
+				t.Fatal(agent.Describe(e).Summary)
+			}
+		}
+	}
+	if len(got) != 3 {
+		t.Fatalf("%v", got)
+	}
+}

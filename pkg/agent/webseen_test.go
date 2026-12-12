@@ -10,6 +10,9 @@ func TestTitleHost(t *testing.T) {
 		"Netflix India – Watch TV Shows Online - Google Chrome":         "",
 		"New Tab - Google Chrome":                                       "",
 		"Google Chrome":                                                 "",
+		"www.netflix.com - Profile 1 - Microsoft\u200b Edge":            "www.netflix.com",
+		"Blocked Page — Mozilla Firefox":                                FirefoxBlockedPage,
+		"Netflix — Mozilla Firefox":                                     "",
 	} {
 		if got := TitleHost(in); got != want {
 			t.Errorf("%q -> %q, want %q", in, got, want)

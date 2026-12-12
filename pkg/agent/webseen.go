@@ -26,7 +26,16 @@ var hostTitle = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$`)
 // open, or "" for an ordinary page title. Chrome: "www.netflix.com - Google Chrome"; Edge:
 // "www.netflix.com and 2 more pages - Personal - Microsoft Edge"; Brave: "... - Brave".
 func TitleHost(title string) string {
-	t := strings.ToLower(strings.TrimSpace(title))
+	t := strings.ToLower(strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\u200b' || r == '\u200e' || r == '\u200f' || r == '\ufeff' {
+			return -1 // Edge writes "Microsoft\u200bEdge"
+		}
+		return r
+	}, title)))
+	// Firefox shows its own page for a site its WebsiteFilter policy blocks, without the address.
+	if strings.HasPrefix(t, "blocked page — ") || strings.HasPrefix(t, "blocked page - ") {
+		return FirefoxBlockedPage
+	}
 	if i := strings.Index(t, " - "); i >= 0 {
 		t = t[:i]
 	}
@@ -38,6 +47,9 @@ func TitleHost(title string) string {
 	}
 	return t
 }
+
+// FirefoxBlockedPage is what TitleHost returns for Firefox's "Blocked Page" (no site name in it).
+const FirefoxBlockedPage = "firefox-blocked-page"
 
 type webSeen struct {
 	mu     sync.Mutex
@@ -51,7 +63,14 @@ func (a *Agent) registerWebSeen(d *ipc.Dispatcher) {
 			return nil, err
 		}
 		host := TitleHost(x.Host)
+		if host == FirefoxBlockedPage {
+			// Firefox only blocks what ENFORIX's WebsiteFilter lists, but its page does not say which site.
+			ok := a.recordWebBlocked(c.User, "(website name not shown by Firefox)", "", x.Browser)
+			log.Printf("website watcher: %s shows its Blocked Page for %s (recorded: %v)", x.Browser, c.User, ok)
+			return ok, nil
+		}
 		if host == "" {
+			log.Printf("website watcher: report %q from %s is not a website name", x.Host, x.Browser)
 			return false, nil
 		}
 		list := func(name string) []string {
@@ -68,7 +87,9 @@ func (a *Agent) registerWebSeen(d *ipc.Dispatcher) {
 			log.Printf("website watcher: %s shows %s, which the website rules do not block (%d blocked entries)", x.Browser, host, len(bl))
 			return false, nil
 		}
-		return a.recordWebBlocked(c.User, site, "https://"+host+"/", x.Browser), nil
+		ok := a.recordWebBlocked(c.User, site, "https://"+host+"/", x.Browser)
+		log.Printf("website watcher: %s blocked %s for %s (recorded: %v; false = already recorded in the last 2 minutes)", x.Browser, site, c.User, ok)
+		return ok, nil
 	})
 }
 
@@ -79,7 +100,7 @@ func (a *Agent) recordWebBlocked(user, site, address, browser string) bool {
 	if a.web.recent == nil {
 		a.web.recent = map[string]time.Time{}
 	}
-	k := strings.ToLower(user + " " + site)
+	k := strings.ToLower(user + " " + browser + " " + site)
 	if time.Since(a.web.recent[k]) < 2*time.Minute {
 		return false
 	}
