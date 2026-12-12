@@ -1,4 +1,45 @@
-# Update the Licence Manager (build 1f8c70d: 6bb74e5 + licence/trial fixes, customer delete, temporary e-mail, top customers, sign-in panel, audit log, PCs list)
+# Update the Licence Manager (build 076c8bb: 1f8c70d + optional two-step sign-in for the Customer Portal)
+
+Build 076c8bb = 1f8c70d (below) plus **two-step sign-in (MFA) in the Customer Portal. It is OFF by default for everyone.** Nothing changes for any customer until they turn it on.
+
+- **Each portal user** can turn it on in Portal → Account & team → *Two-step sign-in* → *Set up two-step sign-in*: scan the QR code with Google/Microsoft Authenticator (or type the key), type the 6-digit code, save the 10 one-time recovery codes. After that, sign-in asks for the code after the password. A recovery code works once if the phone is lost. They can make new recovery codes or turn it off (password + code).
+- **The account owner** (the first person who signed up for that organisation) sees *Require it for everyone*. Then every colleague must set up the app at their next sign-in, and nobody can turn it off. *Make it optional again* undoes it. The owner can *Reset two-step* for a colleague who lost their phone.
+- **Central** → customer page → *Customer portal users*: shows "two-step on" per person and a line when the customer requires it. **Reset two-step** (admin or owner) turns it off for that person and signs them out. Do this only after confirming who is asking (for example by phone). It is in the Audit log.
+- **Central staff MFA** works as before (off by default; Staff accounts → turn on per person or for everyone). The set-up screen now shows a QR code as well as the key.
+
+Database change (automatic at start): new columns `portal_users.totp_secret / mfa_on / mfa_codes`, `customers.portal_mfa_required`, `portal_sessions.mfa`, all defaulting to "off". Nobody is signed out by this update. Rollback to 1f8c70d works (the old build ignores the new columns, so two-step sign-in simply stops being asked).
+
+Run as `gulab`:
+
+```bash
+# 1. Download the file (paste your GitHub token when asked) and check it
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=REF_SHA"; unset T
+echo "b0c3a3e45fdec9e2fbdfe549300b6ae9380164a1329cb49dead80c6ca941394d  licence-manager" | sha256sum -c -
+# must print: licence-manager: OK
+
+# 2. Back up the database and keep the current file
+sudo install -d -m 0700 /var/backups/enforix
+cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-076c8bb.dump > /dev/null; cd ~
+sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
+
+# 3. Install and restart only ENFORIX (about two seconds)
+sudo install -m 0755 -o root -g root ~/licence-manager /opt/enforix/bin/licence-manager
+sudo systemctl restart enforix-licence
+sleep 3; systemctl is-active enforix-licence
+sudo journalctl -u enforix-licence -n 5 --no-pager | grep -o 'version=[0-9a-f]*'
+curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
+curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
+```
+
+Expected: `licence-manager: OK`, `active`, `version=076c8bb`, `Central 200`, `Portal 200`.
+
+If something goes wrong: `sudo install -m 0755 /opt/enforix/bin/licence-manager.prev /opt/enforix/bin/licence-manager && sudo systemctl restart enforix-licence`.
+
+If 1f8c70d is not installed yet, this build includes it, but its step about `enfx-keytool` (below) is still needed once.
+
+---
+
+# Earlier: build 1f8c70d
 
 Build 1f8c70d = 6bb74e5 (below) plus:
 
