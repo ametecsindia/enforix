@@ -131,12 +131,14 @@ func (p *Portal) accountWith(w http.ResponseWriter, r *http.Request, u *user, ms
 <label>Repeat new password</label><input name="password2" type="password" required style="width:100%" autocomplete="new-password"><div style="margin-top:12px"><button class="p">Change password</button></div></form></div>
 <div class="card"><h2>Add a colleague</h2><p class="muted">They get an e-mail with a link to set their own password, and then see everything in this portal for ` + e(u.Company) + `.</p><form method="post" action="/team">` + csrf(u) + `
 <label>Name</label><input name="name" required maxlength="100" style="width:100%"><label>E-mail</label><input name="email" type="email" required style="width:100%"><div style="margin-top:12px"><button class="p">Send invitation</button></div></form></div></div>
-<div class="card"><h2>People with access</h2><table><tr><th>Name</th><th>E-mail</th><th>Status</th><th></th></tr>`
-	rows, _ := p.DB.Query(r.Context(), `SELECT id, name, email, verified, disabled FROM portal_users WHERE customer_id=$1 ORDER BY created_at`, u.CustomerID)
+` + p.mfaCard(r.Context(), u) + `
+<div class="card"><h2>People with access</h2><table><tr><th>Name</th><th>E-mail</th><th>Status</th><th>Two-step sign-in</th><th></th></tr>`
+	owner := p.isOwner(r.Context(), u)
+	rows, _ := p.DB.Query(r.Context(), `SELECT id, name, email, verified, disabled, mfa_on FROM portal_users WHERE customer_id=$1 ORDER BY created_at, id`, u.CustomerID)
 	for rows != nil && rows.Next() {
 		var id, n, em string
-		var ver, dis bool
-		rows.Scan(&id, &n, &em, &ver, &dis)
+		var ver, dis, mfa bool
+		rows.Scan(&id, &n, &em, &ver, &dis, &mfa)
 		st, act := `<span class="tag ok">active</span>`, ""
 		switch {
 		case dis:
@@ -144,10 +146,14 @@ func (p *Portal) accountWith(w http.ResponseWriter, r *http.Request, u *user, ms
 		case !ver:
 			st = `<span class="tag warn">invited</span>`
 		}
+		two := map[bool]string{true: `<span class="tag ok">on</span>`, false: `<span class="tag">off</span>`}[mfa]
 		if id != u.ID && !dis {
-			act = `<form class="i" method="post" action="/team/` + e(id) + `/remove">` + csrf(u) + `<button class="d">Remove access</button></form>`
+			if owner && mfa {
+				act = `<form class="i" method="post" action="/account/mfa" data-confirm="Reset two-step sign-in for ` + e(em) + `? Use this only if they lost their phone and recovery codes.">` + csrf(u) + `<input type="hidden" name="action" value="reset"><input type="hidden" name="id" value="` + e(id) + `"><button>Reset two-step</button></form> `
+			}
+			act += `<form class="i" method="post" action="/team/` + e(id) + `/remove">` + csrf(u) + `<button class="d">Remove access</button></form>`
 		}
-		b += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + st + `</td><td>` + act + `</td></tr>`
+		b += `<tr><td>` + e(n) + `</td><td>` + e(em) + `</td><td>` + st + `</td><td>` + two + `</td><td class="ra">` + act + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()

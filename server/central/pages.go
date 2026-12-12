@@ -101,7 +101,7 @@ func mfaForm(s *sess, msg string) string {
 	}
 	enrol := ""
 	if !s.TOTPOK {
-		enrol = `<div class="note">First sign-in: add this account to an authenticator app (Google Authenticator, Microsoft Authenticator). Enter the key manually:<br><b class="mono" style="font-size:15px;word-break:break-all">` + e(s.TOTP) + `</b><br><small class="mono" style="word-break:break-all">` + e(OTPAuthURI(s.Email, s.TOTP)) + `</small></div>`
+		enrol = `<div class="note">First sign-in: add this account to an authenticator app.</div>` + portal.MFASetup("ENFORIX Central", s.Email, s.TOTP)
 	}
 	return m + enrol + `<form method="post" action="/mfa">` + csrf(s) + `<label>6-digit code from your authenticator app</label><input name="code" inputmode="numeric" maxlength="6" required autofocus style="width:100%;font-size:20px;letter-spacing:4px"><div style="margin-top:14px"><button class="p">Verify</button></div></form>`
 }
