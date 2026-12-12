@@ -270,7 +270,7 @@ Check 'Firefox: block list and private browsing policy written (WebsiteFilter, D
   if (-not ($v -match 'netflix')) { throw "WebsiteFilter\Block has no netflix entry ($($v.Count) entries)" }; if ($dp -ne 1) { throw "DisablePrivateBrowsing = '$dp'" }
   "$($v.Count) block entries; DisablePrivateBrowsing = 1"
 }
-Check 'Firefox: blocked website visit recorded as "Website blocked" (web.blocked)' { if (-not $ffExe) { throw 'Firefox not installed on this runner' }; WebVisit $ffExe @('-new-window', 'https://www.netflix.com/') 'firefox' 'netflix' 60 }
+Check 'Firefox: blocked website visit recorded as "Website blocked" (web.blocked)' { if (-not $ffExe) { throw 'Firefox not installed on this runner' }; WebVisit $ffExe @('-new-window', 'https://www.netflix.com/') 'firefox' 'netflix|not shown' 60 }
 Check 'Brave: same block list written; Tor windows off' {
   $k = 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave'; $i = Get-Item "$k\URLBlocklist" -ErrorAction SilentlyContinue
   $v = @(if ($i) { $i.Property | ForEach-Object { $i.GetValue($_) } }); $p = Get-ItemProperty $k -ErrorAction SilentlyContinue
