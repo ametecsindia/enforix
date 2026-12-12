@@ -49,10 +49,10 @@ var eventTitles = map[string]string{
 	"recovery.entered": "Emergency recovery switched ON", "recovery.exited": "Emergency recovery switched off", "recovery.scheduled": "Emergency recovery scheduled", "recovery.schedule_cancelled": "Scheduled emergency recovery cancelled", "setup.completed": "First-time setup completed",
 	"setup.terms_accepted": "Licence terms accepted", "uninstall.authorised": "Uninstall allowed by the administrator", "uninstall.refused": "Uninstall refused",
 	"uninstall.started": "ENFORIX is being uninstalled", "update.install_started": "ENFORIX update started", "report.generated": "Report generated",
-	"service.started": "ENFORIX protection started", "service.stopping": "ENFORIX protection stopping", "clock.rollback_detected": "PC clock was set back",
+	"service.started": "ENFORIX protection started", "service.unclean_stop": "ENFORIX was stopped without a normal shutdown", "service.config_restored": "Change to the ENFORIX service was put back", "service.stopping": "ENFORIX protection stopping", "clock.rollback_detected": "PC clock was set back",
 	"log.integrity_failure": "Log records were changed or deleted", "usb.blocked": "USB storage blocked", "usb.readonly": "USB storage connected read-only",
 	"usb.allowed": "USB storage connected (allowed)", "usb.audit": "USB storage connected (would be blocked)", "usb.connected": "USB storage connected",
-	"app.launch_blocked": "Program blocked from starting", "app.audit": "Program would have been blocked (audit)",
+	"app.launch_blocked": "Program blocked from starting", "web.blocked": "Website blocked", "app.audit": "Program would have been blocked (audit)",
 	"lan.settings_changed": "Office network sharing settings changed", "lan.report_shared": "This PC's report sent to the collecting PC", "lan.request_refused": "Report request refused",
 	"lan.collected": "Combined office report built", "lan.listen_failed": "Office network sharing could not start", "lan.firewall_failed": "Windows Firewall rule could not be changed",
 }
@@ -269,6 +269,8 @@ func Describe(e store.Event) EventView {
 			"usb.audit":     "A USB storage device " + dev + " was connected. The policy only records this (Audit), so it was not blocked.",
 			"usb.connected": "A USB storage device " + dev + " was connected. USB storage is allowed on this PC.",
 		}[e.Type]
+	case "web.blocked":
+		v.Summary = get("site") + " was opened in " + get("browser") + " and the browser blocked it (ENFORIX website rule)."
 	case "app.launch_blocked":
 		v.Summary = get("program") + " tried to start and Windows App Control stopped it (ENFORIX program rule)."
 	case "app.audit":
@@ -276,6 +278,13 @@ func Describe(e store.Event) EventView {
 		if get("running") == "true" {
 			v.Summary = get("program") + " is running. The ENFORIX program rule \"" + get("rule") + "\" is in Audit, so it was recorded and not stopped."
 		}
+	case "service.unclean_stop":
+		v.Summary = "ENFORIX was ended without a normal stop (for example by a Windows administrator ending it, or a crash). It was last running at " + get("last_seen") + " and started again " + get("off_for") + " later."
+		if get("pc_restarted") == "true" {
+			v.Summary = "The PC restarted without a normal Windows shutdown (for example a power cut or a forced restart). ENFORIX was last running at " + get("last_seen") + "."
+		}
+	case "service.config_restored":
+		v.Summary = "Someone changed the ENFORIX service (" + get("change") + "). ENFORIX put it back so protection keeps running."
 	case "service.started":
 		v.Summary = "ENFORIX started protecting this PC (version " + get("version") + ")."
 	}

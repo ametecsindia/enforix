@@ -384,7 +384,7 @@ func Assess(f *Facts, now time.Time) []evidence.ControlResult {
 	var alt []string
 	for _, s := range f.Software {
 		n := strings.ToLower(s.Name)
-		for _, b := range []string{"firefox", "brave", "opera", "vivaldi", "tor browser", "waterfox", "yandex"} {
+		for _, b := range []string{"opera", "vivaldi", "tor browser", "waterfox", "yandex", "librewolf", "floorp"} { // Chrome, Edge, Brave, Firefox follow ENFORIX website rules
 			if strings.Contains(n, b) {
 				alt = append(alt, s.Name)
 			}

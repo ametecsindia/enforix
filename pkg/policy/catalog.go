@@ -106,13 +106,13 @@ var Catalog = []Category{
 		Limitation: "Curated list matched by product and file name; approved tools can be excepted by allow rules. Unknown or renamed tools are not detected."},
 
 	// ---- Web
-	{ID: "web_domain", Module: ModWeb, Title: "Website allow/block by domain", Actions: allActs, Method: BrowserPolicy, Mechanism: `Chrome & Edge enterprise policies URLBlocklist / URLAllowlist (HKLM\SOFTWARE\Policies\Google\Chrome, ...\Microsoft\Edge)`, Status: Implemented, TargetFields: webFields,
-		Limitation: "Covers managed Chrome and Edge only. Firefox, portable and other browsers can be blocked as programs on the Application Control page."},
+	{ID: "web_domain", Module: ModWeb, Title: "Website allow/block by domain", Actions: allActs, Method: BrowserPolicy, Mechanism: `Chrome, Edge & Brave enterprise policies URLBlocklist / URLAllowlist (HKLM\SOFTWARE\Policies\Google\Chrome, ...\Microsoft\Edge, ...\BraveSoftware\Brave); Firefox enterprise policy WebsiteFilter (...\Mozilla\Firefox)`, Status: Implemented, TargetFields: webFields,
+		Limitation: "Covers Chrome, Edge, Brave and Firefox. Opera, portable and other browsers do not read these policies: block them as programs on the Application Control page."},
 	{ID: "web_category", Module: ModWeb, Title: "Website categories", Actions: allActs, Method: BrowserPolicy, Mechanism: "Category expanded to curated domain lists, then URLBlocklist", Status: Implemented, TargetFields: []string{"web_category"},
 		Limitation: "Categories are curated domain lists shipped with templates, not a live categorisation service."},
-	{ID: "browser_upload", Module: ModWeb, Title: "File uploads from Chrome and Edge (all websites)", Actions: []Action{Allow, Block}, Method: BrowserPolicy, Mechanism: "Chrome/Edge AllowFileSelectionDialogs=0 (the \"choose file\" window never opens)", Status: Implemented,
+	{ID: "browser_upload", Module: ModWeb, Title: "File uploads from Chrome and Edge (all websites)", Actions: []Action{Allow, Block}, Method: BrowserPolicy, Mechanism: "Chrome/Edge/Brave AllowFileSelectionDialogs=0 (the \"choose file\" window never opens; Firefox has no such policy)", Status: Implemented,
 		Limitation: "Applies to every website: Chrome and Edge on Windows have no per-website upload policy (per-site upload control needs Chrome Enterprise Premium or Microsoft Purview DLP). Dragging a file onto a web page is not stopped. Downloads are saved straight to the Downloads folder because the Save As window is also turned off."},
-	{ID: "encrypted_dns", Module: ModWeb, Title: "Browser DNS-over-HTTPS bypass", Actions: allActs, Method: BrowserPolicy, Mechanism: "Chrome/Edge DnsOverHttpsMode=off", Status: Implemented},
+	{ID: "encrypted_dns", Module: ModWeb, Title: "Browser DNS-over-HTTPS bypass", Actions: allActs, Method: BrowserPolicy, Mechanism: "Chrome/Edge/Brave DnsOverHttpsMode=off; Firefox DNSOverHTTPS Enabled=0 (locked)", Status: Implemented},
 
 	// ---- Media (service profiles)
 	{ID: "media_streaming", Module: ModMedia, Title: "Entertainment streaming services", Actions: allActs, Method: BrowserPolicy, Mechanism: "Exact service domains in URLBlocklist; never shared CDN domains", Status: Implemented, TargetFields: webFields,

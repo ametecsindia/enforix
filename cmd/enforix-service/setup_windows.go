@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/windows"
-
 	"enforix.in/enforix/pkg/agent"
 	"enforix.in/enforix/pkg/winreg"
 	"golang.org/x/sys/windows/registry"
@@ -54,20 +52,20 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string, installer
 		return fmt.Errorf("service not registered: %w", err)
 	}
 	defer s.Close()
+	// Ended for any reason other than a normal stop: Windows starts it again (every time).
 	if err := s.SetRecoveryActions([]mgr.RecoveryAction{
 		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
-		{Type: mgr.ServiceRestart, Delay: 30 * time.Second},
-		{Type: mgr.ServiceRestart, Delay: 60 * time.Second}}, 86400); err != nil {
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: 10 * time.Second}}, 86400); err != nil {
 		return fmt.Errorf("recovery actions: %w", err)
 	}
-	// Standard users may query the service but not stop or reconfigure it.
-	sd, err := windows.SecurityDescriptorFromString("D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)")
-	if err != nil {
-		return err
-	}
-	dacl, _, _ := sd.DACL()
-	if err := windows.SetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+	s.SetRecoveryActionsOnNonCrashFailures(true)
+	// Only SYSTEM (the installer, ENFORIX) may stop or change it; see tamper_windows.go.
+	if err := applyServiceSecurity(s); err != nil {
 		return fmt.Errorf("service permissions: %w", err)
+	}
+	if err := installWatchdog(); err != nil {
+		return err
 	}
 	if adm[0] != "" {
 		// ENFORIX administrator entered in the installer: stored hashed and
@@ -136,6 +134,7 @@ func writeProvision(code, file string) error {
 // so uninstalling never leaves a PC locked down. Data stays unless the
 // administrator passes REMOVEDATA=1.
 func teardown(removeData bool) error {
+	removeWatchdog() // or it would start ENFORIX again during the removal
 	exe, _ := os.Executable()
 	ctl := filepath.Join(filepath.Dir(exe), "enforixctl.exe")
 	out, err := hiddenCmd(ctl, "recovery", "enter", "-reason", "uninstall", "-for", "00:30:00").CombinedOutput() // ends by itself if the uninstall stops halfway
@@ -157,6 +156,8 @@ func teardown(removeData bool) error {
 	}
 	winreg.PruneEmptyTree(`SOFTWARE\Policies\Google\Chrome`)
 	winreg.PruneEmptyTree(`SOFTWARE\Policies\Microsoft\Edge`)
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\BraveSoftware\Brave`)
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\Mozilla\Firefox`)
 	_ = eventlog.Remove(ServiceName)
 	_ = lanFirewall(false)
 	markAdmin(!removeData && agent.AdminExists(dataDir()))

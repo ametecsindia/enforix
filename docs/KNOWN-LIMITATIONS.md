@@ -6,15 +6,15 @@
 | L-02 | Device & web controls are machine-wide | Per-user rules/exceptions are reported UNSUPPORTED for them | evaluate per-user HKCU policies |
 | L-03 | USB/SD/MTP: no per-device approval yet | Approving one pen drive does not exempt it; warning shown | Device Installation Restrictions adapter |
 | L-04 | SD cards share the USB "Removable Disks" class | cannot differ from USB storage | inherent to mechanism |
-| L-05 | Web control covers Chrome and Edge only | Firefox/portable browsers bypass; detected (WEB-BYPASS-001) but not blocked | App Control for Business adapter |
+| L-05 | Web control covers Chrome, Edge, Brave and Firefox (0.1.15) | Opera, Vivaldi, Tor Browser and portable browsers ignore the policies; detected (WEB-BYPASS-001); Web page button blocks Opera and Vivaldi as programs | block other browsers as programs |
 | L-06 | Media control = blocking whole streaming services by domain | No per-capability (mic/camera/screen-share per site) control yet; YouTube embeds on other sites not blocked | Chrome/Edge per-origin policies |
 | L-07 | Application control is deny-list only (App Control for Business); renamed files bypass file-name rules | prefer product/hash rules | Windows validation |
 | L-08 | Bluetooth file transfer, browser screen sharing, virtual printers, VPN/proxy apps not enforced | UNSUPPORTED in reports | adapters |
 | L-09 | Screen capture & clipboard restriction not offered | — | only if a reliable mechanism is validated |
-| L-10 | Uninstall needs the ENFORIX administrator, but a Windows administrator can still stop or delete ENFORIX by hand | tamper evident only | use standard accounts |
+| L-10 | Since 0.1.15 Windows administrators cannot stop, disable or delete the service with Services/sc/PowerShell (service permissions), an ended process restarts in 5 s, a SYSTEM watchdog task re-enables it, and every gap or change is a Security Event. An administrator who takes ownership of the service or boots another OS can still get round it | tamper resistant, not tamper proof | standard user accounts (Windows LAPS); a Microsoft-signed protected (PPL/ELAM) service needs Microsoft Virus Initiative membership |
 | L-11 | Device key not TPM-backed | key could be extracted by an admin with offline disk access | CNG/TPM P-256 key |
 | L-12 | USB functional probe may not reflect user experience if RSA policy doesn't apply to LocalSystem | could under/over-state | verify W-06 |
-| L-13 | Security events for blocked USB/web attempts are not yet captured (Windows/browser block silently) | Security Events report shows only ENFORIX's own events | device-arrival watcher; browser reporting policy |
+| L-13 | Blocked website visits (0.1.15) are read from the browsers' saved tabs: Chrome/Edge/Brave within ~3 s, Firefox ~15 s; only the user at the PC's screen; a blocked page closed within ~2 s may be missed; private windows are turned off while websites are blocked | most but not every blocked attempt is recorded | browser extension (needs Chrome Web Store / Edge Add-ons listing) |
 | L-14 | Offline licences cannot be revoked before expiry | by design | documented |
 | L-15 | The licence admin API (`/api/v1/admin/*`) uses a bearer token; Central and Portal call it in-process | the reverse proxy must block `/api/v1/admin/*` publicly | SERVER-DEPLOYMENT.md |
 | L-16 | Website category lists are curated static lists | new sites not covered | template updates |

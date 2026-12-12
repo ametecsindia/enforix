@@ -12,10 +12,10 @@ code{font-family:Consolas,monospace;background:#EEF2F6;padding:0 3px;border-radi
 footer{margin-top:6px;color:#64748B;font-size:8pt;border-top:1px solid #E3E8EE;padding-top:4px}
 </style></head><body>
 <header><img src="../../assets/brand/ENFORIX_Logo.png"><div><h1>ENFORIX - Installation and Audit Guide</h1><p>Evaluation build 0.1.0 · Enforce. Protect. Comply. · Ametecs India Private Limited</p></div></header>
-<div class="box warn"><b>Before you start:</b> Windows 11, Windows 10 22H2 or Windows 10 LTSC 2021, 64-bit, <b>Pro / Enterprise / Education</b>, and a Windows administrator account. Install on <b>one PC first</b>, check it, then do the rest. ENFORIX starts in <b>Audit mode: nothing is blocked</b>. The evaluation licence in this package is valid until <b>12 Dec 2026, 11:59 PM IST</b>; after that, protection stays as configured and nothing is locked.</div>
+<div class="box warn"><b>Before you start:</b> Windows 11, Windows 10 22H2 or Windows 10 LTSC 2021, 64-bit, <b>Pro / Enterprise / Education</b>, and a Windows administrator account. Install on <b>one PC first</b>, check it, then do the rest. ENFORIX starts in <b>Audit mode: nothing is blocked</b>. <b>Licence:</b> after installing, the ENFORIX administrator opens <b>Licence Management</b> and enters the licence key or free-trial code from Ametecs (<b>Activate online</b>). Installers downloaded from portal.enforix.in start a free trial automatically.</div>
 <h2>1. Install (about 2 minutes per PC)</h2>
 <p><b>Already tried the earlier package (install.ps1)?</b> Remove it first with its <code>uninstall.ps1</code>, then install the MSI.</p>
-<ol><li>Copy <code>ENFORIX-Client-0.1.0.zip</code> to the PC, right-click it, choose <b>Extract All</b>. Keep <code>enforix-licence.json</code> in the same folder as the MSI: the installer activates the evaluation licence from it automatically.</li>
+<ol><li>Copy <code>ENFORIX-Client-0.1.0.zip</code> to the PC, right-click it, choose <b>Extract All</b>.</li>
 <li>Double-click <b>ENFORIX-0.1.0-x64.msi</b>. If Windows shows "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b> (the evaluation build is not code-signed yet).</li>
 <li>Read and accept the licence agreement.</li>
 <li><b>Create the ENFORIX administrator</b>: a user name, a recovery e-mail and a password of at least 10 characters. This login is separate from Windows. Only this administrator can change policies, exceptions, the licence or uninstall settings; everyone else, including other Windows administrators, can only view.</li>

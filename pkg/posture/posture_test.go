@@ -16,7 +16,7 @@ const fixture = `{"computer_name":"COLLECTION-PC-001","os_caption":"Microsoft Wi
 "tpm_present":true,"tpm_ready":true,"tpm_version":"2.0","min_password_length":0,"password_complexity":false,"lockout_threshold":0,
 "local_admins":["COLLECTION-PC-001\\Administrator","COLLECTION-PC-001\\agent"],"guest_enabled":false,"rdp_enabled":false,
 "time_service_running":true,"eventlog_running":true,"security_log_max_mb":20,
-"software":[{"name":"Mozilla Firefox (x64 en-US)","publisher":"Mozilla","version":"133.0"}],"collected_at":"2026-12-09T05:00:00Z"}`
+"software":[{"name":"Mozilla Firefox (x64 en-US)","publisher":"Mozilla","version":"133.0"},{"name":"Opera Stable 115.0","publisher":"Opera Software","version":"115.0"}],"collected_at":"2026-12-09T05:00:00Z"}`
 
 func TestAssessFixture(t *testing.T) {
 	var f Facts
