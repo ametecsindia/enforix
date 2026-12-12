@@ -91,6 +91,15 @@ func TestDeleteCustomer(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
+	// accounts made before the temporary e-mail check are flagged in Central
+	db.Exec(ctx, `INSERT INTO customers(id,name) VALUES('cus_tmp','Temp Mail Co')`)
+	db.Exec(ctx, `INSERT INTO portal_users(id,customer_id,email,name,pw_hash) VALUES('usr_tmp','cus_tmp','x@temp-mail.org','X','x')`)
+	if b := owner("/customers?status=tempmail", nil); !strings.Contains(b, "Temp Mail Co") || strings.Contains(b, "Test Demo Ltd") || !strings.Contains(b, "Temporary e-mail") {
+		t.Fatal("temporary e-mail filter wrong")
+	}
+	if b := owner("/customers/cus_tmp", nil); !strings.Contains(b, "temporary e-mail") {
+		t.Fatal("portal user not flagged")
+	}
 	// trial pool shows the per-PC length, not the pool's 5-year bucket
 	if b := owner("/licences", nil); !strings.Contains(b, "3 days per PC") || strings.Contains(b, "days left") {
 		t.Fatal("trial pool validity still shows the bucket dates")

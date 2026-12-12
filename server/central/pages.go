@@ -170,9 +170,11 @@ func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess,
 	rows, err := c.DB.Query(r.Context(), `SELECT c.id, c.name, coalesce(c.gstin,''), c.status, c.created_at,
 		(SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=c.id AND a.state='active'),
 		(SELECT coalesce(sum(seats),0) FROM subscriptions s WHERE s.customer_id=c.id AND s.state='paid' AND NOT s.trial AND s.term_end>now())
-		FROM customers c WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR c.gstin ILIKE '%'||$1||'%' OR c.id=$1) AND (($2='' AND c.status<>'deleted') OR c.status=$2) ORDER BY c.created_at DESC LIMIT 200`, q, status)
+		, coalesce(c.email,''), coalesce((SELECT string_agg(u.email, ' ') FROM portal_users u WHERE u.customer_id=c.id),'')
+		FROM customers c WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR c.gstin ILIKE '%'||$1||'%' OR c.id=$1) AND ((($2='' OR $2='tempmail') AND c.status<>'deleted') OR c.status=$2) ORDER BY c.created_at DESC LIMIT 1000`, q, status)
+	isTemp := portal.TempMailChecker(r.Context(), c.DB)
 	opts := ""
-	for _, o := range [][2]string{{"", "All statuses"}, {"active", "Active"}, {"suspended", "Suspended"}, {"closed", "Closed"}, {"deleted", "Deleted"}} {
+	for _, o := range [][2]string{{"", "All statuses"}, {"active", "Active"}, {"suspended", "Suspended"}, {"closed", "Closed"}, {"deleted", "Deleted"}, {"tempmail", "Temporary e-mail"}} {
 		sel := ""
 		if o[0] == status {
 			sel = " selected"
@@ -185,11 +187,20 @@ func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess,
 <div class="card"><table><tr><th>Customer</th><th>GSTIN</th><th>Status</th><th>PCs in use of paid</th><th>Customer since</th><th></th></tr>`
 	if err == nil {
 		for rows.Next() {
-			var id, name, gstin, st string
+			var id, name, gstin, st, bill, users string
 			var created time.Time
 			var active, seats int
-			rows.Scan(&id, &name, &gstin, &st, &created, &active, &seats)
-			body += `<tr><td><a href="/customers/` + e(id) + `"><b>` + e(name) + `</b></a></td><td class="mono">` + gstOr(gstin) + `</td><td>` + badge(st) + `</td><td>` + meter(active, seats) + `</td><td>` + day(created) + `</td><td class="ra"><a class="btn" href="/customers/` + e(id) + `">Open</a></td></tr>`
+			rows.Scan(&id, &name, &gstin, &st, &created, &active, &seats, &bill, &users)
+			temp := ""
+			for _, m := range append(strings.Fields(users), bill) {
+				if isTemp(m) {
+					temp = ` <span class="tag bad" title="` + e(m) + `">Temporary e-mail</span>`
+				}
+			}
+			if status == "tempmail" && temp == "" {
+				continue
+			}
+			body += `<tr><td><a href="/customers/` + e(id) + `"><b>` + e(name) + `</b></a></td><td class="mono">` + gstOr(gstin) + `</td><td>` + badge(st) + temp + `</td><td>` + meter(active, seats) + `</td><td>` + day(created) + `</td><td class="ra"><a class="btn" href="/customers/` + e(id) + `">Open</a></td></tr>`
 		}
 		rows.Close()
 	}

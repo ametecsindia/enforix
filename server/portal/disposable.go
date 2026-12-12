@@ -7,6 +7,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Temporary e-mail addresses (temp-mail.org, mailinator, 10minutemail ...)
@@ -53,26 +55,8 @@ func (p *Portal) CheckEmailDomain(ctx context.Context, email string) error {
 	}
 	var cfg DisposableSettings
 	p.DB.QueryRow(ctx, `SELECT value FROM settings WHERE key='disposable'`).Scan(&cfg)
-	in := func(list []string, d string) bool {
-		for _, x := range list {
-			if strings.EqualFold(strings.TrimSpace(x), d) {
-				return true
-			}
-		}
-		return false
-	}
-	for d := dom; d != ""; {
-		if in(cfg.Allow, d) {
-			return nil
-		}
-		if disposableList[d] || in(cfg.Block, d) {
-			return ErrTempMail
-		}
-		i := strings.IndexByte(d, '.')
-		if i < 0 || !strings.Contains(d[i+1:], ".") {
-			break
-		}
-		d = d[i+1:]
+	if tempDomain(dom, cfg) {
+		return ErrTempMail
 	}
 	// ponytail: only a definite "no such domain / no MX" refuses; a slow or
 	// failing DNS lets the sign-up through (verification mail still has to arrive).
@@ -88,3 +72,44 @@ func (p *Portal) CheckEmailDomain(ctx context.Context, email string) error {
 
 // DisposableCount is the size of the embedded list (shown in Central).
 func DisposableCount() int { return len(disposableList) }
+
+func inList(list []string, d string) bool {
+	for _, x := range list {
+		if strings.EqualFold(strings.TrimSpace(x), d) {
+			return true
+		}
+	}
+	return false
+}
+
+// tempDomain: Central's allow list wins, then Central's block list and the
+// embedded list, for the domain or any parent (x.mailinator.com).
+func tempDomain(dom string, cfg DisposableSettings) bool {
+	for d := strings.ToLower(dom); d != ""; {
+		if inList(cfg.Allow, d) {
+			return false
+		}
+		if disposableList[d] || inList(cfg.Block, d) {
+			return true
+		}
+		i := strings.IndexByte(d, '.')
+		if i < 0 || !strings.Contains(d[i+1:], ".") {
+			return false
+		}
+		d = d[i+1:]
+	}
+	return false
+}
+
+// TempMailChecker flags existing e-mail addresses in Central (list only, no
+// DNS lookups), so accounts made before the check can be found.
+func TempMailChecker(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) func(email string) bool {
+	var cfg DisposableSettings
+	db.QueryRow(ctx, `SELECT value FROM settings WHERE key='disposable'`).Scan(&cfg)
+	return func(email string) bool {
+		i := strings.LastIndex(email, "@")
+		return i >= 0 && !freeMail[strings.ToLower(email[i+1:])] && tempDomain(email[i+1:], cfg)
+	}
+}

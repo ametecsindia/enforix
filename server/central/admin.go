@@ -206,6 +206,7 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 	}
 
 	b += `<div class="card"><h2>Customer portal users</h2><table><tr><th>Name</th><th>E-mail</th><th>Status</th><th>Since</th><th></th></tr>`
+	isTemp := portal.TempMailChecker(ctx, c.DB)
 	rows, _ := c.DB.Query(ctx, `SELECT id, name, email, verified, disabled, locked_until, created_at FROM portal_users WHERE customer_id=$1 ORDER BY created_at`, id)
 	for rows != nil && rows.Next() {
 		var uid, n, em string
@@ -219,6 +220,9 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 		}
 		if !ver {
 			st = append(st, "e-mail not verified")
+		}
+		if isTemp(em) {
+			st = append(st, "temporary e-mail")
 		}
 		if lock != nil && lock.After(c.now()) {
 			st = append(st, "locked")
@@ -1327,7 +1331,7 @@ func errPage(w http.ResponseWriter, code int, msg string) {
 func badge(state string) string {
 	tone := map[string]string{"active": "ok", "paid": "ok", "running": "ok", "answered": "info", "trial pool": "info", "transferred": "info", "released": "",
 		"expiring soon": "warn", "in grace period": "warn", "created": "warn", "payment_pending": "warn", "open": "warn", "e-mail not verified": "warn", "locked": "warn",
-		"expired": "bad", "revoked": "bad", "cancelled": "bad", "refunded": "bad", "failed": "bad", "suspended": "bad", "deleted": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
+		"expired": "bad", "revoked": "bad", "cancelled": "bad", "refunded": "bad", "failed": "bad", "suspended": "bad", "deleted": "bad", "temporary": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
 	if t, ok := map[string]string{"expiring soon": "warn", "in grace period": "warn", "trial pool": "info", "e-mail not verified": "warn"}[state]; ok {
 		tone = t
 	}
