@@ -234,7 +234,6 @@ function WebVisit($exe, [string[]]$args2, $proc, $want, [int]$limit) {
   Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
   if (-not $script:wtsType) { $script:wtsType = Add-Type -PassThru -Name Wts -Namespace Qa -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();' }
   $me = (Get-Process -Id $PID).SessionId; $con = [Qa.Wts]::WTSGetActiveConsoleSessionId(); $script:sessInfo = "runner session $me, console session $con"
-  if ($me -ne $con -and -not $script:tsconDone) { $script:tsconDone = $true; $r = (& tscon.exe $me /dest:console 2>&1) -join ' '; Start-Sleep 3; $script:sessInfo += "; tscon $me /dest:console exit $LASTEXITCODE $r -> console session now $([Qa.Wts]::WTSGetActiveConsoleSessionId())" }
   $t0 = Get-Date; Start-Process $exe -ArgumentList $args2 | Out-Null
   $e = $null; $sw = [Diagnostics.Stopwatch]::StartNew()
   while (-not $e -and $sw.Elapsed.TotalSeconds -lt $limit) { Start-Sleep 1; $e = @(NewEvents 'security' $t0 | Where-Object { $_.type -eq 'web.blocked' -and "$($_.detail | ConvertTo-Json -Compress)" -match $want }) | Select-Object -First 1 }
