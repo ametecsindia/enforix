@@ -253,6 +253,8 @@ async function loadVerify(force) {
   return S.verify;
 }
 const results = () => ((S.verify && S.verify.controls) || []);
+// What a rule is about, in words (never its internal ID), for "Settings saved: ..." lines.
+const ruleName = (id) => { const r = ((S.current && S.current.policy.rules) || []).find((x) => x.id === id) || {}; const t = r.target || {}; return t.domain || r.title || targetText(t) || 'rule'; };
 const rulesFor = (cat) => ((S.current && S.current.policy.rules) || []).filter((r) => r.category === cat);
 // Customer-facing: controls ENFORIX cannot enforce in this version show "Not available yet" and no choice;
 // internal development statuses ("implemented, not yet verified") are not shown (tester 2026-12-10).
@@ -890,8 +892,8 @@ function bind(page) {
       p.rules = (p.rules || []).filter((r) => !(r.category === 'web_category' && r.target.web_category === s.dataset.webcat));
       if (s.value !== 'allow') addItem(p, 'web_category', { web_category: s.dataset.webcat }, s.value, 'Website category: ' + s.dataset.webcat); }, `category ${s.dataset.webcat} → ${s.value}`);
   });
-  document.querySelectorAll('[data-ruleact]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => { const r = p.rules.find((x) => x.id === s.dataset.ruleact); if (r) r.action = s.value; }, `${s.dataset.ruleact} → ${actionLabel[s.value]}`));
-  document.querySelectorAll('[data-delrule]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => { p.rules = p.rules.filter((r) => r.id !== b.dataset.delrule); }, 'remove ' + b.dataset.delrule));
+  document.querySelectorAll('[data-ruleact]').forEach((s) => s.onchange = () => applyPolicyEdit((p) => { const r = p.rules.find((x) => x.id === s.dataset.ruleact); if (r) r.action = s.value; }, `${ruleName(s.dataset.ruleact)} → ${actionLabel[s.value]}`));
+  document.querySelectorAll('[data-delrule]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => { p.rules = p.rules.filter((r) => r.id !== b.dataset.delrule); }, 'remove ' + ruleName(b.dataset.delrule)));
   const devCat = (cls, id) => { const c = deviceCategory({ class: cls, instance_id: id }); if (!c) throw new Error('ENFORIX cannot control this kind of device'); return c; };
   document.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.approve), { instance_id: b.dataset.approve }, 'allow', 'Approved device'), 'approve device'));
   document.querySelectorAll('[data-blockdev]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.blockdev), { instance_id: b.dataset.blockdev }, 'block', 'Blocked device'), 'block device'));

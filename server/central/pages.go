@@ -122,10 +122,10 @@ func passwordForm(s *sess, msg string) string {
 func (c *Central) dashboard(w http.ResponseWriter, r *http.Request, s *sess) {
 	var customers, activePCs, trialPCs, paidSeats, expiring int
 	ctx := r.Context()
-	c.DB.QueryRow(ctx, `SELECT count(*) FROM customers`).Scan(&customers)
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM customers WHERE status<>'deleted'`).Scan(&customers)
 	c.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT s.trial), count(*) FILTER (WHERE s.trial) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE a.state='active'`).Scan(&activePCs, &trialPCs)
-	c.DB.QueryRow(ctx, `SELECT coalesce(sum(seats),0) FROM subscriptions WHERE state='paid' AND NOT trial AND term_end>now()`).Scan(&paidSeats)
-	c.DB.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE state='paid' AND NOT trial AND term_end BETWEEN now() AND now()+interval '30 days'`).Scan(&expiring)
+	c.DB.QueryRow(ctx, `SELECT coalesce(sum(seats),0) FROM subscriptions WHERE state='paid' AND NOT trial AND term_end>now() AND customer_id NOT IN (SELECT id FROM customers WHERE status='deleted')`).Scan(&paidSeats)
+	c.DB.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE state='paid' AND NOT trial AND term_end BETWEEN now() AND now()+interval '30 days' AND customer_id NOT IN (SELECT id FROM customers WHERE status='deleted')`).Scan(&expiring)
 	kpi := func(v int, l, tone string) string { return tile(tone, e(v), l, "") }
 	var openTickets, unpaid, stale int
 	c.DB.QueryRow(ctx, `SELECT count(*) FROM activations WHERE state='active' AND coalesce(last_refresh_at, activated_at) < now()-interval '14 days'`).Scan(&stale)
@@ -183,7 +183,7 @@ func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess,
 		opts += `<option value="` + o[0] + `"` + sel + `>` + o[1] + `</option>`
 	}
 	body := flash + c.sumBar(r.Context(), status, `SELECT status, count(*) FROM customers GROUP BY 1`,
-		sumItem{"ok", "active", "Active customers", "/customers?status=active"}, sumItem{"bad", "suspended", "Suspended", "/customers?status=suspended"}, sumItem{"info", "closed", "Closed", "/customers?status=closed"}) +
+		sumItem{"ok", "active", "Active customers", "/customers?status=active"}, sumItem{"bad", "suspended", "Suspended", "/customers?status=suspended"}, sumItem{"info", "closed", "Closed", "/customers?status=closed"}, sumItem{"bad", "deleted", "Deleted", "/customers?status=deleted"}) +
 		`<div class="card filters"><form class="row" method="get"><input name="q" value="` + e(q) + `" placeholder="Search name, GSTIN or ID" style="flex:1"><select name="status">` + opts + `</select><button>Search</button></form></div>
 <div class="card"><table><tr><th>Customer</th><th>GSTIN</th><th>Status</th><th>PCs in use of paid</th><th>Customer since</th><th></th></tr>`
 	if err == nil {
