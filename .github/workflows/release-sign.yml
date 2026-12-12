@@ -18,6 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       version: { description: 'Version, e.g. 0.1.15', required: true }
+      commit: { description: 'Release commit to build (default: the branch chosen above)', required: false }
       sandbox: { description: 'Test with SSL.com demo account (not a real signature)', type: boolean, default: true }
 permissions:
   contents: read
@@ -31,8 +32,16 @@ jobs:
       SANDBOX: ${{ github.event_name != 'workflow_dispatch' || inputs.sandbox }}
     steps:
       - uses: actions/checkout@v4
+      - name: Release source (the chosen commit, in src/; signing scripts come from this workflow's branch)
+        env: { COMMIT: '${{ inputs.commit }}' }
+        run: |
+          if [ -n "$COMMIT" ]; then
+            echo "$COMMIT" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "bad commit: $COMMIT"; exit 1; }
+            git fetch -q --no-tags origin "$COMMIT" && git worktree add -q src FETCH_HEAD
+          else git worktree add -q src HEAD; fi
+          echo "release commit $(git -C src rev-parse HEAD)"
       - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
+        with: { go-version-file: src/go.mod, cache-dependency-path: src/go.sum }
       - name: Tools (wixl, osslsigncode, jsign 7.4 pinned by SHA-256)
         run: |
           echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "bad version: $V"; exit 1; }
@@ -62,9 +71,9 @@ jobs:
           { echo "ES_PASS=$U|$P"; echo "ES_TOTP=$T"; echo "ES_CRED=$C"; } >> "$GITHUB_ENV"
       - name: Programs
         run: |
-          mkdir -p dist/bin
+          mkdir -p dist/bin && cd src
           for c in enforix-service enforixctl enforix-consolidator enforix-desktop; do
-            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w $([ $c = enforix-service ] || [ $c = enforix-desktop ] && echo -H windowsgui) -X main.Version=$V" -o dist/bin/ ./cmd/$c
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w $([ $c = enforix-service ] || [ $c = enforix-desktop ] && echo -H windowsgui) -X main.Version=$V" -o ../dist/bin/ ./cmd/$c
           done
       - name: Sign programs
         run: |
@@ -74,14 +83,14 @@ jobs:
           sh packaging/sign/check.sh dist/bin/*.exe
       - name: MSI from the signed programs, then sign it
         run: |
-          bash packaging/msi/build.sh "$V" dist/bin
+          (cd src && mkdir -p dist && bash packaging/msi/build.sh "$V" ../dist/bin) && mv "src/dist/ENFORIX-$V-x64.msi" dist/
           java -jar "$RUNNER_TEMP/jsign.jar" --storetype ESIGNER --keystore "$ESIGNER_KEYSTORE" --alias "$ES_CRED" \
             --storepass "$ES_PASS" --keypass "$ES_TOTP" --alg SHA-256 --tsaurl http://ts.ssl.com --tsmode RFC3161 \
             --name ENFORIX --url https://enforix.in "dist/ENFORIX-$V-x64.msi"
           sh packaging/sign/check.sh "dist/ENFORIX-$V-x64.msi" dist/bin/enforix-consolidator.exe
           mkdir -p out && cp "dist/ENFORIX-$V-x64.msi" dist/bin/enforix-consolidator.exe out/
           (cd out && sha256sum * | tee SHA256SUMS.txt)
-          echo "commit $(git rev-parse HEAD)" >> out/SHA256SUMS.txt
+          echo "commit $(git -C src rev-parse HEAD)" >> out/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ENFORIX-${{ env.V }}-${{ env.SANDBOX == 'true' && 'sandbox-NOT-TRUSTED' || 'signed' }}
