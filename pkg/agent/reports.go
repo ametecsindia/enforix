@@ -91,20 +91,17 @@ func (a *Agent) eventRows(kind string, keep func(store.Event) bool) [][]string {
 		if keep != nil && !keep(e) {
 			continue
 		}
-		d := ""
-		if len(e.Detail) > 0 {
-			b, _ := json.Marshal(e.Detail)
-			d = string(b)
-			if len(d) > 300 {
-				d = d[:300] + "..."
-			}
+		v := Describe(e)
+		var refs []string
+		for _, r := range v.Refs {
+			refs = append(refs, r[0]+": "+r[1])
 		}
-		rows = append(rows, []string{istTime(e.TS), e.Type, strings.TrimSpace(e.ControlID + " " + e.Outcome), e.Actor, d})
+		rows = append(rows, []string{istTime(e.TS), v.Title, v.Summary, v.By, strings.Join(refs, "; ")})
 	}
 	return rows
 }
 
-var eventCols = []string{"Time (IST)", "Event", "Control / outcome", "By", "Detail"}
+var eventCols = []string{"Time (IST)", "Event", "What happened", "By", "Reference"}
 
 // focus turns a full assessment into one of the focused report kinds.
 func (a *Agent) focus(r *evidence.Report, kind string) {

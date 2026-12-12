@@ -200,10 +200,10 @@ func TestRecoveryRemovesOnlyOurValuesAndRollback(t *testing.T) {
 	if v, _ := r.Values(usbKey); v["Deny_Read"] == winreg.DWORD(1) || v["Deny_Write"] != winreg.DWORD(1) {
 		t.Fatalf("accounts-finance should be read-only: %v", v)
 	}
-	if err := e.EnterRecovery("admin", ""); err == nil {
+	if err := e.EnterRecovery("admin", "", time.Now().Add(time.Hour)); err == nil {
 		t.Fatal("recovery without reason accepted")
 	}
-	if err := e.EnterRecovery("admin", "line-of-business app blocked"); err != nil {
+	if err := e.EnterRecovery("admin", "line-of-business app blocked", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := r.Values(usbKey); len(v) != 0 {
@@ -227,5 +227,29 @@ func TestAuditModeWritesNothing(t *testing.T) {
 	res, _ := e.Apply(tmpl("audit-only"), "admin")
 	if res.Status != "applied" || len(r.Dump()) != 0 {
 		t.Fatalf("audit mode changed registry: %v", r.Dump())
+	}
+}
+
+// "Only allowed websites" = web_domain blocked category-wide + allowed sites;
+// browser_upload Block turns off the file chooser in both browsers.
+func TestOnlyAllowedWebsitesAndUploadBlock(t *testing.T) {
+	r := winreg.NewMem()
+	e := newEngine(t, r)
+	p := tmpl("custom")
+	p.Mode = policy.ModeEnforce
+	p.Rules = append(p.Rules,
+		policy.Rule{ID: "ENFX-WEB-101", Category: "web_domain", Target: policy.Target{Any: true}, Action: policy.Block, Priority: 100},
+		policy.Rule{ID: "ENFX-WEB-102", Category: "web_domain", Target: policy.Target{Domain: "yourbank.com"}, Action: policy.Allow, Priority: 100},
+		policy.Rule{ID: "ENFX-WEB-103", Category: "browser_upload", Target: policy.Target{Any: true}, Action: policy.Block, Priority: 100})
+	if res, err := e.Apply(p, "admin"); err != nil || res.Status != "applied" {
+		t.Fatalf("%v %+v", err, res)
+	}
+	for _, root := range []string{`SOFTWARE\Policies\Google\Chrome`, `SOFTWARE\Policies\Microsoft\Edge`} {
+		bl, _ := r.Values(root + `\URLBlocklist`)
+		al, _ := r.Values(root + `\URLAllowlist`)
+		v, _ := r.Values(root)
+		if bl["1"].S != "*" || len(bl) != 1 || al["1"].S != "yourbank.com" || v["AllowFileSelectionDialogs"] != winreg.DWORD(0) {
+			t.Fatalf("%s: block=%v allow=%v root=%v", root, bl, al, v)
+		}
 	}
 }

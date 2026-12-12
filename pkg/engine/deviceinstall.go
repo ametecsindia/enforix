@@ -46,6 +46,11 @@ func (DeviceInstall) Scopes() []Scope {
 	return s
 }
 
+// USBDiskParts returns, for an approved USB device (hardware ID USB\VID_x&PID_y, or an instance
+// ID), the IDs of the USB disk parts Windows has seen under it: their most specific hardware ID
+// for a hardware-ID approval, their instance IDs for an instance approval. Set on Windows.
+var USBDiskParts func(id string, instance bool) []string
+
 // HardwareID renders a target as a Windows device/instance ID.
 func HardwareID(t policy.Target) (id string, instance bool) {
 	switch {
@@ -73,7 +78,7 @@ func (a DeviceInstall) Desired(states map[string]*policy.CategoryState) (Desired
 		}
 	}
 	allowTargets := func(cat string, st *policy.CategoryState) {
-		for _, t := range st.Allowed {
+		for _, t := range append(append([]policy.Target{}, st.Allowed...), st.ReadOnly...) {
 			id, inst := HardwareID(t)
 			switch {
 			case id == "":
@@ -82,6 +87,18 @@ func (a DeviceInstall) Desired(states map[string]*policy.CategoryState) (Desired
 				add("AllowInstanceIDs", id)
 			default:
 				add("AllowDeviceIDs", id)
+			}
+			// A pen drive is two devices: the USB device and its USB disk part (USBSTOR), which the
+			// USBSTOR\Disk denial matches. Approving the USB device must approve its disk part too
+			// (QA 2026-12-11: a drive approved by USB ID stayed blocked).
+			if id != "" && cat == "usb_storage" && USBDiskParts != nil {
+				for _, c := range USBDiskParts(id, inst) {
+					if inst {
+						add("AllowInstanceIDs", c)
+					} else {
+						add("AllowDeviceIDs", c)
+					}
+				}
 			}
 		}
 	}
@@ -93,7 +110,7 @@ func (a DeviceInstall) Desired(states map[string]*policy.CategoryState) (Desired
 		block := st.Action == policy.Block
 		switch cat {
 		case "usb_storage":
-			if block && len(st.Allowed) > 0 {
+			if block && len(st.Allowed)+len(st.ReadOnly) > 0 {
 				add("DenyDeviceIDs", idsUSBDisk...)
 				retro["DenyDeviceIDs"] = true
 				allowTargets(cat, st)
@@ -185,4 +202,27 @@ func (Privacy) Desired(states map[string]*policy.CategoryState) (Desired, []stri
 		notes = append(notes, cat+": blocking breaks Google Meet, Teams, Zoom and SmartDCM calls on this PC")
 	}
 	return d, notes
+}
+
+type usbDisk struct {
+	Instance, HardwareID, Parent string
+	problem                      bool
+}
+
+// diskPartsOf picks the disk parts whose parent is the approved device: the same instance, or for
+// a hardware ID (USB\VID_x&PID_y) any instance of it (USB\VID_x&PID_y\serial).
+func diskPartsOf(disks []usbDisk, id string, instance bool) []string {
+	id = strings.ToUpper(id)
+	var out []string
+	for _, d := range disks {
+		if !(d.Parent == id || (!instance && strings.HasPrefix(d.Parent, id+`\`))) {
+			continue
+		}
+		if instance {
+			out = append(out, d.Instance)
+		} else {
+			out = append(out, d.HardwareID)
+		}
+	}
+	return out
 }

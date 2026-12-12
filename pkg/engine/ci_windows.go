@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -46,6 +48,23 @@ func ps(script string) (string, error) {
 	return run(2*time.Minute, sys32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", base64.StdEncoding.EncodeToString(b))
 }
 
+var reTags = regexp.MustCompile(`<[^>]*>|#< CLIXML|_x000D_|_x000A_|\s+`)
+
+// short turns PowerShell/CiTool output (often CLIXML) into one readable line for support.
+func short(out string, err error) string {
+	t := strings.TrimSpace(reTags.ReplaceAllString(out, " "))
+	if i := strings.Index(t, " At line"); i > 0 {
+		t = t[:i]
+	}
+	if len(t) > 160 {
+		t = t[:160] + "…"
+	}
+	if t == "" {
+		return err.Error()
+	}
+	return t
+}
+
 func q(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func hasCiTool() bool { _, err := os.Stat(sys32("CiTool.exe")); return err == nil }
@@ -55,6 +74,7 @@ func activeFile(id string) string {
 }
 
 func (winCI) Activate(id, xml string) error {
+	defer clearActiveCache()
 	dir := filepath.Join(os.Getenv("ProgramData"), "ENFORIX", "appcontrol")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -64,11 +84,16 @@ func (winCI) Activate(id, xml string) error {
 		return err
 	}
 	if out, err := ps("Import-Module ConfigCI; ConvertFrom-CIPolicy -XmlFilePath " + q(x) + " -BinaryFilePath " + q(bin) + " | Out-Null"); err != nil {
-		return fmt.Errorf("compiling the App Control policy failed (the ConfigCI module may be missing on this Windows edition): %v: %s", err, strings.TrimSpace(out))
+		// Some Windows 11 editions ship without the ConfigCI module (tester 2026-12-11):
+		// the service then blocks programs itself (watch.go) instead of failing the whole apply.
+		if strings.Contains(out, "ModuleNotFound") || strings.Contains(out, "'ConfigCI' was not loaded") {
+			return ErrNoAppControl
+		}
+		return fmt.Errorf("Windows could not prepare the application blocking policy (%s)", short(out, err))
 	}
 	if hasCiTool() {
 		if out, err := run(time.Minute, sys32("CiTool.exe"), "--update-policy", bin, "-json"); err != nil {
-			return fmt.Errorf("CiTool --update-policy: %v: %s", err, strings.TrimSpace(out))
+			return fmt.Errorf("Windows did not accept the application blocking policy (%s)", short(out, err))
 		}
 		return nil
 	}
@@ -80,16 +105,18 @@ func (winCI) Activate(id, xml string) error {
 		return err
 	}
 	if out, err := ps("Invoke-CimMethod -Namespace root\\Microsoft\\Windows\\CI -ClassName PS_UpdateAndCompareCIPolicy -MethodName Update -Arguments @{FilePath = " + q(activeFile(id)) + "} | Out-Null"); err != nil {
-		return fmt.Errorf("activating the App Control policy failed: %v: %s", err, strings.TrimSpace(out))
+		return fmt.Errorf("Windows did not accept the application blocking policy (%s)", short(out, err))
 	}
 	return nil
 }
 
 func (winCI) Remove(id string) error {
+	defer clearActiveCache()
 	if hasCiTool() {
 		out, err := run(time.Minute, sys32("CiTool.exe"), "--remove-policy", id, "-json")
-		if err != nil && !strings.Contains(strings.ToLower(out), "not found") {
-			return fmt.Errorf("CiTool --remove-policy: %v: %s", err, strings.TrimSpace(out))
+		// -2147024894 = 0x80070002: no such policy (for example after the service-blocking fallback).
+		if err != nil && !strings.Contains(strings.ToLower(out), "not found") && !strings.Contains(out, "-2147024894") {
+			return fmt.Errorf("Windows did not remove the application blocking policy (%s)", short(out, err))
 		}
 		return nil
 	}
@@ -100,6 +127,27 @@ func (winCI) Remove(id string) error {
 	return nil
 }
 
+// CiTool takes seconds to start and every page of the app verifies, so its list of policies is reused
+// for a minute (tester 2026-12-10: "every tab is slow"). Activate and Remove clear it.
+var listCache struct {
+	sync.Mutex
+	out string
+	err error
+	at  time.Time
+}
+
+func listPolicies() (string, error) {
+	listCache.Lock()
+	defer listCache.Unlock()
+	if time.Since(listCache.at) > time.Minute {
+		listCache.out, listCache.err = run(time.Minute, sys32("CiTool.exe"), "--list-policies", "-json")
+		listCache.at = time.Now()
+	}
+	return listCache.out, listCache.err
+}
+
+func clearActiveCache() { listCache.Lock(); listCache.at = time.Time{}; listCache.Unlock() }
+
 func (winCI) Active(id string) (bool, string) {
 	if !hasCiTool() {
 		if _, err := os.Stat(activeFile(id)); err != nil {
@@ -107,7 +155,7 @@ func (winCI) Active(id string) (bool, string) {
 		}
 		return true, "policy file active (Windows 10: refreshed without restart; confirm with a test application)"
 	}
-	out, err := run(time.Minute, sys32("CiTool.exe"), "--list-policies", "-json")
+	out, err := listPolicies()
 	if err != nil {
 		return false, "CiTool --list-policies failed: " + err.Error()
 	}

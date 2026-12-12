@@ -46,6 +46,11 @@ func adminCmd(sub string) {
 		u := prompt("ENFORIX administrator user name: ", true)
 		e := prompt("Recovery e-mail: ", true)
 		printKey(do("admin.create", map[string]string{"user": u, "email": e, "password": newPassword()}))
+	case "change":
+		old := prompt("Current password: ", false)
+		u := prompt("New ENFORIX administrator user name: ", true)
+		e := prompt("Recovery e-mail: ", true)
+		printKey(do("admin.change", map[string]string{"password": old, "user": u, "email": e, "new_password": newPassword()}))
 	case "password":
 		do("admin.state", nil)
 		old := prompt("Current password: ", false)

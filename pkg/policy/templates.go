@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -72,7 +73,14 @@ func (b *tb) rule(cat string, t Target, a Action, title string, refs ...string) 
 func (b *tb) webCat(cat string, a Action) *tb {
 	b.p.WebCategories[cat] = WebCategories[cat]
 	mod := "web_category"
-	return b.rule(mod, Target{WebCategory: cat}, a, "Website category: "+cat, isoWebFilter)
+	return b.rule(mod, Target{WebCategory: cat}, a, "Website category: "+strings.ReplaceAll(cat, "_", " "), isoWebFilter)
+}
+
+func (b *tb) apps(names []string, a Action) *tb {
+	for _, n := range names {
+		b.rule("app_execution", Target{Path: n}, a, "Torrent program: "+n, isoSWInstall)
+	}
+	return b
 }
 
 func (b *tb) storage(a Action) *tb {
@@ -82,13 +90,17 @@ func (b *tb) storage(a Action) *tb {
 	return b.rule("cd_dvd", Target{Any: true}, a, "CD/DVD", isoStorageMedia, isoDLP)
 }
 
+// Customer-facing notes shown under "Things to know" on each template (plain words, no internal
+// development status: tester 2026-12-10).
 var commonLimits = []string{
-	"Device and browser controls are machine-wide; per-user scope is not enforced by these mechanisms.",
-	"Website controls cover managed Google Chrome and Microsoft Edge only. Other browsers must be restricted by application control, which is not yet implemented in this build.",
-	"Bluetooth file transfer (OBEX) and virtual printer rules are recorded and reported as NOT VERIFIED until their enforcement adapters are implemented and validated.",
-	"Google Meet, Teams, Zoom, Webex, SmartDCM and banking portals are not blocked by any category list; their shared Google/Microsoft domains are deliberately excluded.",
-	"No template has been validated against a specific bank's checklist.",
+	"Rules apply to everyone who uses this PC; different rules for different Windows users are not available.",
+	"Website rules work in Google Chrome and Microsoft Edge. To stop other browsers (Firefox, Opera, Brave), add them as blocked applications in this template, or remove them from the PC.",
+	"Google Meet, Teams, Zoom, Webex and banking websites are never blocked by a website category, because they share addresses with Google and Microsoft sign-in.",
+	"Check the template against your bank's or auditor's own checklist, and add or change websites and applications with \"View and edit\" before you apply it.",
 }
+
+// Programs blocked by name through Windows App Control in the stricter templates.
+var torrentApps = []string{"uTorrent.exe", "BitTorrent.exe", "qbittorrent.exe"} // original file names
 
 // Templates returns the built-in templates (fresh copies).
 func Templates() []Template {
@@ -99,13 +111,14 @@ func Templates() []Template {
 		}
 		b.webCat("generative_ai", genAI)
 		b.rule("encrypted_dns", Target{Any: true}, Block, "Browser DNS-over-HTTPS (filter bypass)", isoWebFilter)
-		b.rule("remote_access_apps", Target{Any: true}, Audit, "Unauthorised remote-access tools", isoSWInstall)
+		b.rule("remote_access_apps", Target{Any: true}, Block, "Remote-access tools (AnyDesk, TeamViewer, RustDesk and similar)", isoSWInstall)
 		b.rule("app_installers", Target{Any: true}, Audit, "Unauthorised software installation", isoSWInstall)
+		b.apps(torrentApps, Block)
 		return b
 	}
 	bra := agency("banking-recovery-agency", "Banking Recovery Agency", ModeEnforce, Block)
 	bhs := agency("banking-high-security", "Banking High Security", ModeEnforce, Block)
-	bhs.p.Rules = append(bhs.p.Rules, Rule{ID: "ENFX-APP-900", Category: "app_execution", Title: "Allow approved applications only (pending WDAC adapter)", Target: Target{Any: true}, Action: Audit, Priority: 100, Audit: true, RegRefs: []string{isoSWInstall}, CreatedBy: "template"})
+	bhs.p.Rules = append(bhs.p.Rules, Rule{ID: "ENFX-APP-900", Category: "app_execution", Title: "Record programs that are not approved (audit)", Target: Target{Any: true}, Action: Audit, Priority: 100, Audit: true, RegRefs: []string{isoSWInstall}, CreatedBy: "template"})
 	nbfc := agency("nbfc-recovery-agency", "NBFC Recovery Agency", ModeEnforce, Audit)
 
 	bpo := newTB("bpo-security", "BPO Security", "bpo-security", ModeEnforce).storage(Block)
@@ -113,12 +126,17 @@ func Templates() []Template {
 		bpo.webCat(c, Block)
 	}
 	bpo.rule("encrypted_dns", Target{Any: true}, Block, "Browser DNS-over-HTTPS", isoWebFilter)
+	bpo.rule("remote_access_apps", Target{Any: true}, Block, "Remote-access tools (AnyDesk, TeamViewer, RustDesk and similar)", isoSWInstall)
+	bpo.rule("app_installers", Target{Any: true}, Audit, "Unauthorised software installation", isoSWInstall)
+	bpo.apps(torrentApps, Block)
 
 	corp := newTB("corporate-security", "Corporate Security", "corporate-security", ModeEnforce).storage(Audit)
 	for _, c := range []string{"gambling", "proxy_anonymiser"} {
 		corp.webCat(c, Block)
 	}
 	corp.webCat("streaming", Audit)
+	corp.rule("remote_access_apps", Target{Any: true}, Audit, "Remote-access tools (AnyDesk, TeamViewer, RustDesk and similar)", isoSWInstall)
+	corp.apps(torrentApps, Block)
 
 	fin := newTB("accounts-finance", "Accounts & Finance", "accounts-finance", ModeEnforce)
 	fin.rule("usb_storage", Target{Any: true}, ReadOnly, "USB storage read-only", isoStorageMedia, isoDLP).
@@ -127,6 +145,9 @@ func Templates() []Template {
 	for _, c := range []string{"cloud_storage", "file_sharing", "personal_webmail", "gambling", "proxy_anonymiser"} {
 		fin.webCat(c, Block)
 	}
+	fin.rule("remote_access_apps", Target{Any: true}, Block, "Remote-access tools (AnyDesk, TeamViewer, RustDesk and similar)", isoSWInstall)
+	fin.rule("app_installers", Target{Any: true}, Audit, "Unauthorised software installation", isoSWInstall)
+	fin.apps(torrentApps, Block)
 
 	custom := newTB("custom", "Custom Security Policy", "custom", ModeAudit)
 
@@ -137,7 +158,7 @@ func Templates() []Template {
 	}
 	return []Template{
 		mk(bra, "Agencies handling bank customer data for collections/recovery. Blocks removable storage and non-business web categories; generative AI blocked."),
-		mk(bhs, "Strictest baseline for agencies whose bank contract requires allow-listed endpoints.", "The application allow-list rule is in audit until the App Control for Business adapter is validated."),
+		mk(bhs, "Strictest baseline for agencies whose bank contract requires allow-listed endpoints.", "Programs that are not approved are recorded, not stopped. To stop a program, add it as a blocked application with \"View and edit\"."),
 		mk(nbfc, "NBFC collection agencies; as Banking Recovery Agency but generative AI is audited, not blocked."),
 		mk(bpo, "BPOs and call centres: removable storage and distracting/exfiltration web categories blocked."),
 		mk(corp, "General offices: logs removable storage use, blocks gambling and anonymisers."),

@@ -57,3 +57,8 @@ Only the ENFORIX administrator can uninstall:
 Without the app: `msiexec /x ENFORIX-<version>-x64.msi UNINSTALLKEY=<recovery key>`. If no ENFORIX administrator was ever created, any Windows administrator can uninstall.
 Uninstall first leaves enforcement (so the PC is never left locked), then removes the program. Data in `C:\ProgramData\ENFORIX` stays unless `REMOVEDATA=1` is passed.
 A Windows administrator with full control can still stop or delete ENFORIX by hand; give staff standard accounts.
+
+## Logs for checking and troubleshooting
+
+- **Security Events** and **Audit Logs** (Evidence): search by words the entry contains, choose From and To (date and time), then **Search**. **Export CSV** saves what the search shows; **Export to PDF** saves the signed report. **Verify log integrity** checks the hash chain.
+- **Help & Support → Application log** (auditors and the ENFORIX administrator): what the ENFORIX service on this PC did: start and stop, every change and who made it (OK / ERROR lines), security events (EVENT lines), licence and update checks, warnings and slow actions. Choose 100–1000 lines, Everything / Warnings and errors / Errors only, and text to search, then **Load log**, then **Copy for developer** and paste it into the support ticket. The file is `C:\ProgramData\ENFORIX\logs\enforix.log` (2 MB, one older copy kept); from the command line: `enforixctl logs -lines 200 -level WARN -find policy`. It never contains browsing, documents or employee activity and is never sent anywhere by ENFORIX.

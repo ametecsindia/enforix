@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -64,6 +65,9 @@ func main() {
 			log.Printf("ENFORIX desktop %s starting (args %q)", Version, os.Args[1:])
 		}
 	}
+	if len(os.Args) > 1 && os.Args[1] == "-remove" { // uninstaller: ask for the ENFORIX administrator
+		os.Exit(removePrompt())
+	}
 	browser := len(os.Args) > 1 && os.Args[1] == "-browser" // fallback: open the UI in the default browser
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -77,7 +81,7 @@ func main() {
 		os.Exit(1)
 	}
 	host := ln.Addr().String()
-	page, scripts := ui.External(k, bridge)
+	page, scripts := ui.External(k, bridge+";window.ENFX_APP_VERSION="+strconv.Quote(Version)+";")
 	if u, pw := os.Getenv("ENFX_DESKTOP_SELFTEST_USER"), os.Getenv("ENFX_DESKTOP_SELFTEST_PASSWORD"); u != "" && pw != "" {
 		page = ui.WithSelfTest(page, scripts, u, pw) // CI only: clicks through sign-in and the setup wizard
 		log.Printf("CI first-run self-test enabled")

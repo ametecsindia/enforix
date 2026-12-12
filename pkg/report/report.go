@@ -315,6 +315,9 @@ func (d *Doc) Bullets(items []string) {
 	}
 }
 
+// NewPage starts a new page (one PC per page in combined reports).
+func (d *Doc) NewPage() { d.pdf.AddPage() }
+
 func (d *Doc) Write(w io.Writer) error { return d.pdf.Output(w) }
 
 // EndpointPDF renders a single endpoint assessment. docHash is the SHA-256

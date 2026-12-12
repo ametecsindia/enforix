@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/engine"
 	"enforix.in/enforix/pkg/hwid"
 	"enforix.in/enforix/pkg/ipc"
@@ -65,10 +66,21 @@ func start(ctx context.Context, elog func(string)) error {
 	if err := secureDir(dir); err != nil {
 		return fmt.Errorf("secure data dir: %w", err)
 	}
+	// Application log (Help & Support): the service's own messages, not employee activity.
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0700); err == nil {
+		if w, err := applog.Open(agent.LogPath(dir)); err == nil {
+			log.SetOutput(w)
+		}
+	}
+	log.Printf("ENFORIX service %s starting", Version)
+	engine.USBDiskFile = filepath.Join(dir, "usb-disks.json")
+	engine.BrowserChanged = restartChrome // user decision 2026-12-11
+	warn := elog
+	elog = func(m string) { log.Print("WARNING ", m); warn(m) }
 	a, err := agent.New(agent.Config{DataDir: dir, Version: Version, IssuerKeysPEM: issuerKeys, LicenceURL: licenceURL, Reg: winreg.HKLM{},
 		Probes:         map[string]engine.Probe{"usb_storage": removableProbe, "sd_card": removableProbe},
 		CollectPosture: posture.Collect, HardwareID: hwid.Get, SaveForUser: saveForUser,
-		UpdateKeysPEM: updateKeys, UpdateURL: updateURL, RunInstaller: runInstaller})
+		UpdateKeysPEM: updateKeys, UpdateURL: updateURL, RunInstaller: runInstaller, Firewall: lanFirewall, Watchers: watchers})
 	if err != nil {
 		return fmt.Errorf("start ENFORIX agent (data folder %s): %w", dir, err)
 	}
@@ -108,6 +120,7 @@ func (s *service) Execute(args []string, r <-chan svc.ChangeRequest, st chan<- s
 		select {
 		case err := <-done:
 			if err != nil {
+				log.Print("ERROR ENFORIX service failed: " + err.Error())
 				if s.elog != nil {
 					s.elog.Error(1, "ENFORIX service failed: "+err.Error())
 				}
@@ -120,6 +133,7 @@ func (s *service) Execute(args []string, r <-chan svc.ChangeRequest, st chan<- s
 				st <- c.CurrentStatus
 			case svc.Stop, svc.Shutdown:
 				st <- svc.Status{State: svc.StopPending}
+				log.Print("ENFORIX service stopping (Windows asked it to stop or the PC is shutting down)")
 				cancel()
 				select {
 				case <-done:
@@ -144,6 +158,7 @@ func main() {
 	checkUninstall := flag.Bool("check-uninstall", false, "installer action: refuse uninstall unless the ENFORIX administrator authorised it")
 	uninstallKey := flag.String("recovery-key", "", "with -check-uninstall: the PC's ENFORIX recovery key")
 	msi := flag.String("msi", "", "with -setup: path of the MSI; a licence file next to it is used at first start")
+	installerSID := flag.String("installer-sid", "", "with -setup: Windows SID of the person running the installer (signed in to the first-run wizard once)")
 	flag.Parse()
 	if *checkUninstall {
 		if err := agent.UninstallAllowed(dataDir(), *uninstallKey, time.Now()); err != nil {
@@ -165,7 +180,7 @@ func main() {
 					el.Close()
 				}
 			}
-			err = setup(*code, *licFile, *msi, [3]string{*admUser, *admEmail, *admPass})
+			err = setup(*code, *licFile, *msi, [3]string{*admUser, *admEmail, *admPass}, *installerSID)
 		} else {
 			err = teardown(*removeData == "1")
 		}

@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/devkey"
 	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
@@ -104,12 +106,13 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	a.registerAdmin(d)
 	a.registerUpdates(d)
 	a.registerUninstall(d)
+	a.registerLAN(d)
 
 	d.Register("status", E, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		p, pv, _ := a.Engine.Current()
 		ls := a.LicenceStatus()
-		out := map[string]any{"version": a.cfg.Version, "caller": c.User, "role": c.Role.String(), "licence_state": ls.State,
-			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "plan_features": ls.PlanFeatures(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
+		out := map[string]any{"version": a.cfg.Version, "caller": strings.SplitN(c.User, " [", 2)[0], "role": c.Role.String(), "licence_state": ls.State,
+			"licence_days_remaining": ls.DaysRemaining, "recovery_mode": a.Engine.InRecovery(), "recovery_until": optTime(a.Engine.RecoveryUntil()), "recovery_scheduled": a.recoverySchedule(), "plan_features": ls.PlanFeatures(), "device_key": devkey.Kind, "installation_id": sign.InstallationID(a.EndpointID())}
 		if ls.Licence != nil {
 			out["plan"] = licence.PlanNames[ls.Licence.EffectivePlan()]
 		}
@@ -175,7 +178,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	d.Register("policy.current", A, func(ipc.Caller, json.RawMessage) (any, error) {
 		p, pv, err := a.Engine.Current()
 		if err != nil || p == nil {
-			return nil, errors.New("no policy applied")
+			return nil, ipc.Quiet("no policy applied")
 		}
 		return map[string]any{"policy": p, "seq": pv.Seq, "status": pv.Status, "verification": pv.Verify, "next_change": p.NextChange(a.now())}, nil
 	})
@@ -244,6 +247,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		return a.Engine.Apply(p, c.User)
 	})
 	d.Register("policy.rollback", S, func(c ipc.Caller, _ json.RawMessage) (any, error) { return a.Engine.Rollback(c.User) })
+	d.Register("policy.sample", A, func(ipc.Caller, json.RawMessage) (any, error) { return SamplePolicy(a.now()), nil })
 	d.Register("policy.export", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		if err := a.planError(licence.FeatCustomTemplates, "Saving the policy as your own template"); err != nil {
 			return nil, err
@@ -261,7 +265,12 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			return nil, errors.New("apply a policy before adding exceptions")
 		}
 		now := a.now()
-		ex := policy.Exception{ID: fmt.Sprintf("EXC-%s", now.Format("20060102150405")), Category: x.Category, Target: x.Target, Action: x.Action,
+		// IDs are per-second timestamps; two exceptions in the same second get -2, -3, ...
+		id := fmt.Sprintf("EXC-%s", now.Format("20060102150405"))
+		for n, base := 2, id; slices.ContainsFunc(p.Exceptions, func(e policy.Exception) bool { return e.ID == id }); n++ {
+			id = fmt.Sprintf("%s-%d", base, n)
+		}
+		ex := policy.Exception{ID: id, Category: x.Category, Target: x.Target, Action: x.Action,
 			Reason: x.Reason, ApprovedBy: c.User, ApprovedAt: now, Scope: policy.Scope{Users: x.Users}}
 		if ex.Action == "" {
 			ex.Action = policy.Allow
@@ -325,7 +334,12 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		if x.Limit <= 0 || x.Limit > 5000 {
 			x.Limit = 500
 		}
-		return a.Store.Events(x.Kind, time.Now().AddDate(0, 0, -x.Days), x.Limit)
+		evs, err := a.Store.Events(x.Kind, time.Now().AddDate(0, 0, -x.Days), x.Limit)
+		out := make([]EventView, 0, len(evs))
+		for _, e := range evs {
+			out = append(out, Describe(e))
+		}
+		return out, err
 	})
 	d.Register("verify.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		cs, err := a.Engine.Verify()
@@ -343,6 +357,28 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		}
 		return r, err
 	})
+	// "All reports": one assessment, every report type.
+	d.Register("report.generate_all", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		var kinds []string
+		for _, k := range evidence.Kinds {
+			kinds = append(kinds, k.ID)
+		}
+		rs, err := a.GenerateReports(context.Background(), c.User, kinds)
+		if err == nil && !a.LicenceStatus().PlanAllows(licence.FeatConsolidator) {
+			for _, r := range rs {
+				r.Evidence = nil
+			}
+		}
+		return rs, err
+	})
+	d.Register("logs.tail", A, func(_ ipc.Caller, raw json.RawMessage) (any, error) {
+		var q struct {
+			Lines        int
+			Level, Query string
+		}
+		json.Unmarshal(raw, &q)
+		return applog.Tail(LogPath(a.cfg.DataDir), q.Lines, q.Level, q.Query), nil
+	})
 	d.Register("diagnostics", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.Diagnostics(), nil })
 	d.Register("report.kinds", E, func(ipc.Caller, json.RawMessage) (any, error) { return evidence.Kinds, nil })
 	d.Register("posture.run", A, func(c ipc.Caller, _ json.RawMessage) (any, error) {
@@ -359,6 +395,15 @@ func (a *Agent) commands() *ipc.Dispatcher {
 			a.Store.Set("posture.os", fmt.Sprintf("%s (build %d.%d)", f.OSCaption, f.OSBuild, f.OSUBR))
 		}
 		return map[string]any{"results": posture.Assess(f, a.now()), "facts": f}, nil
+	})
+	// The last saved assessment, so System Security is not blank after the app or PC restarts.
+	d.Register("posture.last", A, func(ipc.Caller, json.RawMessage) (any, error) {
+		v, _ := a.Store.Get("posture.facts")
+		var f posture.Facts
+		if v == "" || json.Unmarshal([]byte(v), &f) != nil {
+			return nil, nil
+		}
+		return map[string]any{"results": posture.Assess(&f, a.now()), "facts": &f}, nil
 	})
 	d.Register("inventory.get", A, func(ipc.Caller, json.RawMessage) (any, error) {
 		v, _ := a.Store.Get("posture.facts")
@@ -382,6 +427,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	})
 	d.Register("setup.complete", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		a.Store.Set("setup.completed_at", a.now().Format(time.RFC3339))
+		a.Store.Set("admin.firstrun", "")
 		a.logAdmin(c, "setup.completed", "ok", nil)
 		pdf, saved, err := a.InstallationCertificate(context.Background(), c)
 		if err != nil {
@@ -393,7 +439,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		pdf, saved, err := a.InstallationCertificate(context.Background(), c)
 		return map[string]any{"certificate": pdf, "saved": saved}, err
 	})
-	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { return a.LicenceStatus(), nil })
+	d.Register("licence.status", E, func(ipc.Caller, json.RawMessage) (any, error) { a.refreshIfIdle(); return a.LicenceStatus(), nil })
 	d.Register("licence.activate", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
 		x, err := parse[struct {
 			Code string `json:"code"`
@@ -467,15 +513,18 @@ func (a *Agent) commands() *ipc.Dispatcher {
 		return map[string]any{"receipt": rcpt, "submitted_online": perr == nil, "note": "if not submitted online, upload the receipt in the customer portal to free the seat"}, nil
 	})
 	d.Register("recovery.enter", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
-		x, err := parse[struct {
-			Reason string `json:"reason"`
-		}](raw)
+		x, err := parse[recoveryArgs](raw)
 		if err != nil {
 			return nil, err
 		}
-		return "recovery mode active: ENFORIX restrictions removed until recovery.exit", a.Engine.EnterRecovery(c.User, x.Reason)
+		return a.recoveryEnter(c, x)
 	})
 	d.Register("recovery.exit", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		if !a.Engine.InRecovery() && a.recoverySchedule() != nil { // "Cancel" on a scheduled recovery
+			a.Store.Set("recovery.scheduled", "")
+			a.logAdmin(c, "recovery.schedule_cancelled", "ok", nil)
+			return "scheduled emergency recovery cancelled", nil
+		}
 		return "enforcement resumed", a.Engine.ExitRecovery(c.User)
 	})
 	d.Register("org.set", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {

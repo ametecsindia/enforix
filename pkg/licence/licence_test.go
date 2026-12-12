@@ -99,28 +99,18 @@ func TestUnboundEvaluation(t *testing.T) {
 
 func TestPlans(t *testing.T) {
 	st := func(l Licence) Status { return Status{Licence: &l} }
-	cases := []struct {
-		l    Licence
-		f    Feature
-		want bool
-	}{
-		{Licence{Plan: "starter"}, FeatAppControl, false},
-		{Licence{Trial: true}, FeatAppControl, true}, // trials get business
-		{Licence{}, FeatConsolidator, true},          // pre-plan licences are business
-		{Licence{}, FeatCustomTemplates, false},
-		{Licence{Plan: "business"}, FeatOfflineActivation, true},
-		{Licence{Plan: "enterprise"}, FeatCustomTemplates, true},
-		{Licence{Plan: "gold"}, FeatAppControl, false}, // unknown = starter
-	}
-	for _, c := range cases {
-		if got := st(c.l).PlanAllows(c.f); got != c.want {
-			t.Errorf("%+v %s = %v, want %v", c.l, c.f, got, c.want)
+	// every old or unknown plan value is Standard with every feature
+	for _, p := range []string{"", "starter", "business", "enterprise", "standard", "gold"} {
+		for _, f := range []Feature{FeatAppControl, FeatBankingTemplates, FeatConsolidator, FeatOfflineActivation, FeatCustomTemplates} {
+			if !st(Licence{Plan: p}).PlanAllows(f) {
+				t.Errorf("plan %q lacks %s", p, f)
+			}
+		}
+		if l := (Licence{Plan: p}); l.EffectivePlan() != PlanStandard {
+			t.Errorf("plan %q -> %q", p, l.EffectivePlan())
 		}
 	}
 	if !(Status{}).PlanAllows(FeatOfflineActivation) {
-		t.Error("no licence must not block offline activation")
-	}
-	if LowestPlanWith(FeatAppControl) != "Business" || LowestPlanWith(FeatCustomTemplates) != "Enterprise" {
-		t.Error("lowest plan names")
+		t.Error("no licence must not be plan-locked")
 	}
 }

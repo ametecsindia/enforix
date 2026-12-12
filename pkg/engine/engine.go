@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -99,6 +100,24 @@ func (e *Engine) Preview(p *policy.Policy) (*Preview, error) {
 	return pv, nil
 }
 
+// logPreview writes the technical detail of a policy change to the Application log
+// (Help & Support), not to the screen: users see only "Settings saved" (tester 2026-12-12).
+func logPreview(p *policy.Policy, actor string, pv *Preview) {
+	log.Printf("policy %q version %s (%s) by %s: %d Windows/browser setting change(s), %d conflict(s)", p.Name, p.Version, p.Mode, actor, len(pv.Changes), len(pv.Conflicts))
+	for _, c := range pv.Changes {
+		log.Printf("  change: %s", c)
+	}
+	for _, c := range pv.Conflicts {
+		log.Printf("  conflict (left untouched): %s", c)
+	}
+	for _, n := range pv.Notes {
+		log.Printf("  note: %s", n)
+	}
+	for _, i := range pv.Issues {
+		log.Printf("  %s: %s: %s", i.Severity, i.Ref, i.Message)
+	}
+}
+
 // Apply runs the full pipeline for a new policy version.
 func (e *Engine) Apply(p *policy.Policy, actor string) (*Result, error) {
 	e.mu.Lock()
@@ -111,6 +130,7 @@ func (e *Engine) Apply(p *policy.Policy, actor string) (*Result, error) {
 		return nil, err
 	}
 	res := &Result{Preview: pv}
+	logPreview(p, actor, pv)
 	if policy.HasErrors(pv.Issues) {
 		res.Status = "rejected"
 		e.log("admin", "policy.rejected", "", p.Version, actor, "rejected", map[string]any{"policy_id": p.ID, "issues": pv.Issues})
@@ -161,6 +181,16 @@ func (e *Engine) Apply(p *policy.Policy, actor string) (*Result, error) {
 }
 
 func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error {
+	enf, aud, _ := rulesFor(compiled)
+	watched.Lock()
+	watched.rules, watched.audit = enf, aud
+	watched.Unlock()
+	changed, devices := false, false
+	defer func() {
+		if changed {
+			refreshPolicy(devices) // browsers and Windows re-read policy now, not at the next 15-90 minute refresh
+		}
+	}()
 	for _, a := range e.Adapters {
 		want, _ := a.Desired(compiled)
 		ch, _, err := plan(e.Reg, a.Scopes(), want, e.regState(a))
@@ -168,11 +198,21 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 			return err
 		}
 		st, err := apply(e.Reg, ch, want)
+		if len(ch) > 0 {
+			changed = true
+			devices = devices || a.Name() == "device-install" || a.Name() == "removable-storage"
+		}
 		if err != nil {
 			return err
 		}
 		if err := e.Store.Set("regstate."+a.Name(), string(mustJSON(st))); err != nil {
 			return err
+		}
+	}
+	if e.syncBrowserGPO() {
+		changed = true
+		if BrowserChanged != nil {
+			go BrowserChanged()
 		}
 	}
 	for _, d := range e.Deployers {
@@ -181,6 +221,33 @@ func (e *Engine) applyAdapters(compiled map[string]*policy.CategoryState) error 
 		}
 	}
 	return nil
+}
+
+// BrowserChanged runs after the Chrome/Edge website rules changed (Windows: restarts an open
+// Chrome with its tabs, which ignores Group Policy notices on PCs without a domain).
+var BrowserChanged func()
+
+// syncBrowserGPO copies the Chrome/Edge values now in the registry into the Local Group Policy
+// object (regpol.go), on every path that changes them (apply, check, rollback, recovery), so
+// Group Policy never puts back values ENFORIX removed. True when the file changed.
+func (e *Engine) syncBrowserGPO() bool {
+	cur := Desired{}
+	for _, sc := range (BrowserPolicy{}).Scopes() {
+		vals, err := e.Reg.Values(sc.Key)
+		if err != nil {
+			continue
+		}
+		for n, v := range vals {
+			if sc.Name == "*" || strings.EqualFold(sc.Name, n) {
+				cur.set(sc.Key, n, v)
+			}
+		}
+	}
+	changed, err := syncBrowserGPO(cur)
+	if err != nil {
+		e.log("security", "policy.browser_notify_failed", "", "", "service", "error", map[string]any{"error": err.Error()})
+	}
+	return changed
 }
 
 func (e *Engine) rollbackTo(snaps map[string]Snapshot) {
@@ -194,6 +261,9 @@ func (e *Engine) rollbackTo(snaps map[string]Snapshot) {
 	// policies removed); the previous version's rules return on the next apply.
 	for _, d := range e.Deployers {
 		_ = d.Deploy(map[string]*policy.CategoryState{})
+	}
+	if e.syncBrowserGPO() {
+		refreshPolicy(false)
 	}
 }
 
@@ -315,7 +385,7 @@ func (e *Engine) verify(p *policy.Policy, compiled map[string]*policy.CategorySt
 			}
 		}
 		if c.Limitation != "" {
-			r.Detail += " Limitation: " + c.Limitation
+			r.Detail += " Note: " + c.Limitation
 		}
 		out = append(out, r)
 	}
@@ -327,7 +397,11 @@ func (e *Engine) verify(p *policy.Policy, compiled map[string]*policy.CategorySt
 		if ex.ExpiresAt != nil {
 			exp = "until " + ex.ExpiresAt.Format(time.RFC3339)
 		}
-		out = append(out, evidence.ControlResult{ID: ex.ID, Title: "Approved exception: " + ex.Category, Module: "exception", Status: evidence.Exception,
+		title := ex.Category
+		if c, ok := policy.LookupCategory(ex.Category); ok {
+			title = c.Title
+		}
+		out = append(out, evidence.ControlResult{ID: ex.ID, Title: "Approved exception: " + title, Module: "exception", Status: evidence.Exception,
 			Detail: fmt.Sprintf("%s approved by %s at %s (%s)", ex.Reason, ex.ApprovedBy, ex.ApprovedAt.Format(time.RFC3339), exp), CheckedAt: now})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -430,24 +504,39 @@ func (e *Engine) Rollback(actor string) (*Result, error) {
 	return nil, errors.New("no previous approved policy version")
 }
 
+// RecoveryUntil is when emergency recovery ends by itself (the agent's
+// background loop resumes enforcement then). Zero: no end time (recovery
+// switched on before 0.1.14, which had no time limit).
+func (e *Engine) RecoveryUntil() time.Time {
+	v, _ := e.Store.Get("recovery.until")
+	t, _ := time.Parse(time.RFC3339Nano, v)
+	return t
+}
+
 // EnterRecovery removes every value ENFORIX wrote (other software's
-// settings are untouched) and suspends enforcement until ExitRecovery.
-func (e *Engine) EnterRecovery(actor, reason string) error {
+// settings are untouched) and suspends enforcement until `until`
+// (resumed automatically) or ExitRecovery, whichever is first.
+func (e *Engine) EnterRecovery(actor, reason string, until time.Time) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if strings.TrimSpace(reason) == "" {
 		return errors.New("reason required")
 	}
+	if until.IsZero() {
+		return errors.New("choose how long emergency recovery lasts")
+	}
 	if err := e.applyAdapters(map[string]*policy.CategoryState{}); err != nil {
 		return err
 	}
 	e.Store.Set("recovery.active", "1")
-	e.log("admin", "recovery.entered", "", "", actor, "enforcement_suspended", map[string]any{"reason": reason})
+	e.Store.Set("recovery.until", until.UTC().Format(time.RFC3339Nano))
+	e.log("admin", "recovery.entered", "", "", actor, "enforcement_suspended", map[string]any{"reason": reason, "until": until.UTC()})
 	return nil
 }
 
 func (e *Engine) ExitRecovery(actor string) error {
 	e.Store.Set("recovery.active", "")
+	e.Store.Set("recovery.until", "")
 	e.log("admin", "recovery.exited", "", "", actor, "enforcement_resumed", nil)
 	_, err := e.Reconcile()
 	return err

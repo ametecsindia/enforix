@@ -52,3 +52,18 @@ ul.clean{margin:6px 0;padding-left:18px}ul.clean li{margin:3px 0}
 small.ah{display:block;max-width:220px;margin-top:4px;color:var(--muted,#5b6b7c)}
 td details summary{cursor:pointer;margin-top:4px}
 td details summary small{display:inline}
+[hidden]{display:none!important}
+/* on-screen help (0.1.8) */
+.info{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:6px;border-radius:50%;background:#e6eef7;color:#1f5fa8;font:italic 700 11px/1 Georgia,serif;cursor:help;vertical-align:middle;text-transform:none;letter-spacing:0;flex:none}
+.info:hover,.info:focus{background:var(--teal);color:#fff;outline:none}
+h1 .info{width:20px;height:20px;font-size:13px}
+.tipbox{position:fixed;z-index:9999;max-width:380px;background:#0f2742;color:#f2f6fa;padding:10px 12px;border-radius:8px;font:13px/1.45 inherit;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none;white-space:normal;text-transform:none;letter-spacing:0;font-weight:400}
+.card h3 .info{margin-right:auto}
+.refs{margin:4px 0 0;font-size:12px}.refs td{padding:2px 10px 2px 0;border:0}
+
+.logbox{background:#0b1220;color:#d6e2f0;border-radius:10px;padding:12px;font:11px/1.55 Consolas,"Cascadia Mono",monospace;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin:10px 0 4px}
+
+.savebar{position:sticky;top:0;z-index:6;margin:0 28px 12px;padding:12px 16px;border-radius:8px;font-weight:600;font-size:15px;box-shadow:0 4px 14px rgba(16,42,67,.18);animation:sbin .25s ease-out}@keyframes sbin{from{opacity:0;transform:translateY(-6px)}}
+.savebar.ok{background:#14804a;color:#fff;border:1px solid #11703f}
+.savebar.e{background:#fdecec;color:#a11b1b;border:1px solid #f1b1b1}
+tr.newrow td{background:#fff7d6;transition:background 2s}

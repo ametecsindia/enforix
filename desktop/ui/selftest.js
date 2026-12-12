@@ -19,9 +19,11 @@
   };
   const text = (el) => (el ? el.innerText : '').replace(/\s+/g, ' ').trim();
   try {
-    await until(() => $('#sigo'), 'the sign-in dialog');
-    L('sign-in dialog: ' + text($('.modal')).slice(0, 120));
-    $('#siu').value = window.ENFX_SELFTEST.user; $('#sip').value = window.ENFX_SELFTEST.password; $('#sigo').click();
+    await until(() => $('#sigo') || $('#rkdone') || $('#wnext'), 'the sign-in dialog or the wizard');
+    if ($('#sigo')) {
+      L('sign-in dialog: ' + text($('.modal')).slice(0, 120));
+      $('#siu').value = window.ENFX_SELFTEST.user; $('#sip').value = window.ENFX_SELFTEST.password; $('#sigo').click();
+    } else L('no second sign-in: signed in as the administrator typed in the installer');
     await until(() => $('#rkdone') || $('#wnext'), 'recovery key or wizard after sign-in');
     if ($('#rkdone')) {
       const key = text($('.printkey .mono[style*="26px"]'));
@@ -40,11 +42,11 @@
       const err = $('#wbody .note.e'); if (err) throw new Error(`${title}: ${text(err)}`);
       if ($('#eula') && !$('#eula').checked) $('#eula').checked = true;
       if ($('#worg') && !$('#worg').value.trim()) $('#worg').value = 'CI Test Bank';
-      if ($('#wapply') && !/Result:/.test(text($('#wres')))) {
-        $('#wapply').click(); await until(() => /Result:/.test(text($('#wres'))) || errToast(), 'apply result', 180000);
+      if ($('#wapply') && !/Applied\.|Not applied/.test(text($('#wres')))) {
+        $('#wapply').click(); await until(() => /Applied\.|Not applied/.test(text($('#wres'))) || errToast(), 'apply result', 180000);
         if (errToast()) throw new Error('apply: ' + errToast());
         L('apply: ' + text($('#wres')));
-        if (!/applied/.test(text($('#wres')))) throw new Error('policy not applied: ' + text($('#wres')));
+        if (!/Applied\. Click/.test(text($('#wres')))) throw new Error('policy not applied: ' + text($('#wres')));
       }
       if ($('#wrep') && !$('#wrepout li')) {
         $('#wrep').click(); await until(() => $('#wrepout li') || errToast(), 'report', 180000);

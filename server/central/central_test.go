@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -33,7 +34,11 @@ func TestCentralSignInAndLicences(t *testing.T) {
 	Migrate(ctx, db)
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	lic := licensing.New(db, priv, "admintoken-admintoken-admintoken-1")
-	c := &Central{DB: db, Lic: lic, API: lic.Handler(), AdminToken: "admintoken-admintoken-admintoken-1"}
+	ring := NewDBLog()
+	lctx, stopLog := context.WithCancel(ctx)
+	defer stopLog()
+	go ring.Run(lctx, db)
+	c := &Central{DB: db, Lic: lic, API: lic.Handler(), AdminToken: "admintoken-admintoken-admintoken-1", Log: ring}
 	ts := httptest.NewServer(c.Handler())
 	defer ts.Close()
 
@@ -140,6 +145,23 @@ func TestCentralSignInAndLicences(t *testing.T) {
 	}
 	if _, b := sdo("/staff", nil); !strings.Contains(b, "cannot open") {
 		t.Fatal("support opened staff page")
+	}
+	if _, b := sdo("/logs", nil); !strings.Contains(b, "cannot open") {
+		t.Fatal("support opened the application log")
+	}
+	if _, b := do("/audit?verify=1", nil); !strings.Contains(b, "Intact") {
+		t.Fatal("audit trail not verified as intact")
+	}
+	fmt.Fprintln(ring, `level=WARN msg="reminder e-mail failed" err="<smtp down>"`)
+	time.Sleep(300 * time.Millisecond) // written in the background
+	if _, b := do("/logs?lines=100&level=ERROR", nil); strings.Contains(b, "reminder e-mail failed") {
+		t.Fatal("level filter shows a warning under Errors only")
+	}
+	if _, b := do("/logs?lines=100&q=nothing-like-this", nil); !strings.Contains(b, "No messages match") {
+		t.Fatal("search filter")
+	}
+	if _, b := do("/logs?lines=100", nil); !strings.Contains(b, "reminder e-mail failed") || !strings.Contains(b, "&lt;smtp down&gt;") || !strings.Contains(b, "Copy for developer") {
+		t.Fatal("application log not shown (or not escaped) to the owner")
 	}
 	// unauthenticated
 	res, _ := http.Get(ts.URL + "/customers")

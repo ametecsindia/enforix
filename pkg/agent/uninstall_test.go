@@ -14,12 +14,21 @@ func TestUninstallAllowed(t *testing.T) {
 	if err := UninstallAllowed(dir, "", now); err != nil {
 		t.Fatal("no data must allow uninstall", err)
 	}
+	if AdminExists(dir) {
+		t.Fatal("no data: no administrator")
+	}
 	st, _ := store.Open(filepath.Join(dir, "enforix.db"))
+	if AdminExists(dir) {
+		t.Fatal("empty data: no administrator")
+	}
 	if err := UninstallAllowed(dir, "", now); err != nil {
 		t.Fatal("no administrator must allow uninstall", err)
 	}
 	key := NewRecoveryKey()
 	st.Set("admin", `{"user":"it","hash":"`+hashSecret("Long-Password-1")+`","recovery_hash":"`+hashSecret(normKey(key))+`"}`)
+	if !AdminExists(dir) {
+		t.Fatal("administrator not detected")
+	}
 	if UninstallAllowed(dir, "", now) == nil || UninstallAllowed(dir, "WRONG-KEY", now) == nil {
 		t.Fatal("uninstall allowed without authorisation")
 	}

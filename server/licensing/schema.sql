@@ -97,6 +97,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_one_trial ON subscriptions(custo
 -- one customer account per legal entity (GSTIN), so a second account cannot claim a second trial
 CREATE UNIQUE INDEX IF NOT EXISTS customers_gstin_unique ON customers(gstin) WHERE gstin IS NOT NULL;
 INSERT INTO schema_migrations(version) VALUES (2) ON CONFLICT DO NOTHING;
+-- plan, signed into every licence. One edition since 2026-12-10: every
+-- subscription is 'standard'. The constraint still accepts the old values so
+-- an older Licence Manager binary can start on this database (rollback).
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT 'standard';
+ALTER TABLE subscriptions ALTER COLUMN plan SET DEFAULT 'standard';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='subscriptions_plan_check' AND pg_get_constraintdef(oid) LIKE '%standard%') THEN
+    ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_plan_check;
+    ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_plan_check CHECK (plan IN ('','starter','business','enterprise','standard'));
+  END IF;
+END $$;
+UPDATE subscriptions SET plan='standard' WHERE plan<>'standard';
 
 -- Fixed-window rate limits, shared by every Licence Manager instance.
 CREATE UNLOGGED TABLE IF NOT EXISTS rate_limits (
@@ -104,3 +116,23 @@ CREATE UNLOGGED TABLE IF NOT EXISTS rate_limits (
   window_start timestamptz NOT NULL,
   n int NOT NULL
 );
+-- Tamper-evident audit trail (like SmartEPT's "Verify audit trail"): every new
+-- row stores the hash of the row before it and its own hash, so a changed,
+-- removed or inserted row breaks the chain. Central > Audit log > Verify.
+-- Rows written before this migration have no hash; the chain starts after them.
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS prev_hash text;
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS hash text;
+CREATE OR REPLACE FUNCTION audit_log_chain() RETURNS trigger AS $$
+BEGIN
+  -- the row lock on the tip makes writers take turns, so the chain never forks
+  SELECT coalesce(value->>'hash', '') INTO NEW.prev_hash FROM settings WHERE key = 'audit_tip' FOR UPDATE;
+  NEW.hash := encode(sha256(convert_to(concat_ws(chr(31), NEW.prev_hash, NEW.id::text,
+    ((extract(epoch FROM NEW.ts) * 1000000)::bigint)::text, NEW.actor, NEW.action, NEW.entity, NEW.entity_id, coalesce(NEW.detail::text, '')), 'UTF8')), 'hex');
+  UPDATE settings SET value = jsonb_build_object('hash', NEW.hash, 'id', NEW.id), updated_at = now() WHERE key = 'audit_tip';
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+INSERT INTO settings(key, value) VALUES ('audit_tip', '{"hash": ""}') ON CONFLICT DO NOTHING;
+CREATE OR REPLACE TRIGGER audit_log_chain BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_log_chain();
+-- Central "Delete customer" (2026-12-12) is a soft delete: status 'deleted'.
+ALTER TABLE customers DROP CONSTRAINT IF EXISTS customers_status_check;
+ALTER TABLE customers ADD CONSTRAINT customers_status_check CHECK (status IN ('active','suspended','closed','deleted'));

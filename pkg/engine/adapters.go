@@ -55,6 +55,16 @@ func (a RemovableStorage) Desired(states map[string]*policy.CategoryState) (Desi
 	d := Desired{}
 	var notes []string
 	level := map[string]int{} // guid -> 0 none, 1 readonly, 2 block
+	// "Allow approved devices only": usb_storage blocked with approved devices
+	// (full or read-only). Removable Storage Access cannot exempt individual
+	// devices, so the device-install adapter denies other USB disks and allows
+	// the approved IDs; here the Removable Disks class only gets write
+	// protection when an approved device is read-only. sd_card shares that
+	// class, so its block must not deny reading the approved drives.
+	approvedOnly := false
+	if u := states["usb_storage"]; u != nil && u.Action == policy.Block && len(u.Allowed)+len(u.ReadOnly) > 0 {
+		approvedOnly = true
+	}
 	for _, cat := range a.Categories() {
 		st := states[cat]
 		if st == nil {
@@ -67,13 +77,22 @@ func (a RemovableStorage) Desired(states map[string]*policy.CategoryState) (Desi
 		case policy.ReadOnly:
 			l = 1
 		}
-		if l == 2 && cat == "usb_storage" && len(st.Allowed) > 0 {
-			// "allow approved devices only": handled by the device-install
-			// adapter (deny USB disks, allow approved IDs), because Removable
-			// Storage Access cannot exempt individual devices.
-			continue
+		if approvedOnly && (cat == "usb_storage" || cat == "sd_card") {
+			max := 0 // approved drives must stay readable; write-protect only if one is read-only
+			if len(states["usb_storage"].ReadOnly) > 0 {
+				max = 1
+			}
+			if cat == "usb_storage" && max == 1 && len(st.Allowed) > 0 {
+				notes = append(notes, "usb_storage: read-only applies to every approved device because one approved device is read-only")
+			}
+			if cat == "sd_card" && l > max {
+				notes = append(notes, "sd_card: shares the Windows device class of the approved pen drives, so built-in card readers follow the approved-drive setting; USB card readers stay blocked")
+			}
+			if cat == "usb_storage" || l > max {
+				l = max
+			}
 		}
-		if l == 1 && len(st.Allowed) > 0 {
+		if !approvedOnly && l == 1 && len(st.Allowed) > 0 {
 			notes = append(notes, fmt.Sprintf("%s: read-only applies to all devices including %d approved device(s)", cat, len(st.Allowed)))
 		}
 		for _, g := range rsaClasses[cat] {
@@ -105,41 +124,46 @@ type BrowserPolicy struct{}
 
 func (BrowserPolicy) Name() string { return "browser-policy" }
 func (BrowserPolicy) Categories() []string {
-	return []string{"web_domain", "web_category", "media_streaming", "personal_cloud", "encrypted_dns"}
+	return []string{"web_domain", "web_category", "media_streaming", "personal_cloud", "encrypted_dns", "browser_upload"}
 }
 
 func (BrowserPolicy) Scopes() []Scope {
 	var s []Scope
 	for _, r := range browserRoots {
-		s = append(s, Scope{r + `\URLBlocklist`, "*", nil}, Scope{r + `\URLAllowlist`, "*", nil}, Scope{r, "DnsOverHttpsMode", nil})
+		s = append(s, Scope{r + `\URLBlocklist`, "*", nil}, Scope{r + `\URLAllowlist`, "*", nil}, Scope{r, "DnsOverHttpsMode", nil}, Scope{r, "AllowFileSelectionDialogs", nil})
 	}
 	return s
 }
 
-// urlPattern converts a target to Chrome's URL filter format: "example.com"
-// matches the domain and all subdomains; ".example.com" matches exactly.
-func urlPattern(t policy.Target) string {
-	d := strings.ToLower(strings.TrimSpace(t.Domain))
-	if d == "" {
-		return ""
+// urlPatterns converts a target to Chrome's URL filter format: "example.com"
+// matches the domain and all subdomains; ".example.com" matches exactly; a bare
+// name ("youtube") becomes one entry per common ending (policy.AnyEndings).
+func urlPatterns(t policy.Target) []string {
+	if strings.TrimSpace(t.Domain) == "" {
+		return nil
 	}
+	ds := policy.ExpandDomain(t.Domain)
 	if t.ExactDomain {
-		return "." + d
+		for i := range ds {
+			ds[i] = "." + ds[i]
+		}
 	}
-	return d
+	return ds
 }
 
 func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired, []string) {
 	var block, allow []string
 	seenB, seenA := map[string]bool{}, map[string]bool{}
-	add := func(list *[]string, seen map[string]bool, p string) {
-		if p != "" && !seen[p] {
-			seen[p] = true
-			*list = append(*list, p)
+	add := func(list *[]string, seen map[string]bool, ps ...string) {
+		for _, p := range ps {
+			if p != "" && !seen[p] {
+				seen[p] = true
+				*list = append(*list, p)
+			}
 		}
 	}
 	var notes []string
-	dohOff := false
+	dohOff, noUpload := false, false
 	for _, cat := range a.Categories() {
 		st := states[cat]
 		if st == nil {
@@ -149,18 +173,25 @@ func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired
 			dohOff = st.Action == policy.Block
 			continue
 		}
+		if cat == "browser_upload" {
+			noUpload = st.Action == policy.Block
+			continue
+		}
 		if st.Action == policy.Block {
 			add(&block, seenB, "*") // allow-approved-only mode
 		}
 		for _, t := range st.Blocked {
-			add(&block, seenB, urlPattern(t))
+			add(&block, seenB, urlPatterns(t)...)
 		}
 		for _, t := range st.Allowed {
-			add(&allow, seenA, urlPattern(t))
+			add(&allow, seenA, urlPatterns(t)...)
 		}
 		if len(st.ReadOnly) > 0 {
 			notes = append(notes, cat+": read-only has no meaning for websites; ignored")
 		}
+	}
+	if len(block) > 1000 || len(allow) > 1000 {
+		notes = append(notes, fmt.Sprintf("Chrome and Edge read only the first 1000 website entries (blocked %d, allowed %d); each website name without an ending counts %d", len(block), len(allow), len(policy.AnyEndings)))
 	}
 	d := Desired{}
 	for _, r := range browserRoots {
@@ -172,6 +203,9 @@ func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired
 		}
 		if dohOff {
 			d.set(r, "DnsOverHttpsMode", winreg.SZ("off"))
+		}
+		if noUpload {
+			d.set(r, "AllowFileSelectionDialogs", winreg.DWORD(0))
 		}
 	}
 	return d, notes

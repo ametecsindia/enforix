@@ -70,6 +70,9 @@ func TestAdminAccount(t *testing.T) {
 	}
 	must(t, as(win, "", "catalog", nil))
 	var lg map[string]any
+	// sign in with the recovery e-mail, or the name with odd case/spaces (user, 2026-12-12)
+	must(t, as(std, "", "admin.login", map[string]string{"user": " IT@abc.example ", "password": "Correct-Horse-9"}))
+	must(t, as(std, "", "admin.login", map[string]string{"user": "  itadmin ", "password": "Correct-Horse-9"}))
 	json.Unmarshal(must(t, as(std, "", "admin.login", map[string]string{"user": "ITADMIN", "password": "Correct-Horse-9"})), &lg)
 	tok := lg["token"].(string)
 	must(t, as(std, tok, "org.set", map[string]string{"organisation": "ABC Ltd"}))
@@ -192,4 +195,42 @@ func TestAdminAccount(t *testing.T) {
 
 	// SYSTEM (installer/uninstaller) keeps admin rights.
 	must(t, as(ipc.Caller{User: `NT AUTHORITY\SYSTEM`, SID: "S-1-5-18", Role: ipc.RoleAdmin}, "", "recovery.enter", map[string]string{"reason": "uninstall"}))
+}
+
+// Change administrator: the signed-in admin hands the PC to another person.
+func TestAdminChange(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	pemb, _ := sign.MarshalPublicPEM(pub)
+	pc, _ := newAgent(t, pemb, "")
+	win := ipc.Caller{User: `PC\itadmin`, SID: "S-1-5-21-1-1001", Role: ipc.RoleAdmin}
+	as := func(tok, cmd string, args any) ipc.Response {
+		raw, _ := json.Marshal(args)
+		return pc.Disp.Handle(win, ipc.Request{Cmd: cmd, Args: raw, Token: tok})
+	}
+	var cr map[string]string
+	json.Unmarshal(must(t, as("", "admin.create", map[string]string{"user": "Altaf", "email": "a@abc.example", "password": "Correct-Horse-9"})), &cr)
+	tok := cr["token"]
+	if r := as("", "admin.change", map[string]string{"password": "Correct-Horse-9", "user": "Ejaz", "email": "e@abc.example", "new_password": "Battery-Staple-7"}); r.OK {
+		t.Fatal("change allowed without an ENFORIX session")
+	}
+	if r := as(tok, "admin.change", map[string]string{"password": "wrong-pass-123", "user": "Ejaz", "email": "e@abc.example", "new_password": "Battery-Staple-7"}); r.OK || !strings.Contains(r.Error, "current password") {
+		t.Fatalf("wrong current password: %+v", r)
+	}
+	var ch map[string]string
+	json.Unmarshal(must(t, as(tok, "admin.change", map[string]string{"password": "Correct-Horse-9", "user": "Ejaz", "email": "e@abc.example", "new_password": "Battery-Staple-7"})), &ch)
+	if ch["user"] != "Ejaz" || ch["recovery_key"] == "" || ch["token"] == "" {
+		t.Fatalf("change result %+v", ch)
+	}
+	if r := as(tok, "org.set", map[string]string{"organisation": "X"}); r.OK {
+		t.Fatal("old session survived the change")
+	}
+	if r := as("", "admin.login", map[string]string{"user": "Altaf", "password": "Correct-Horse-9"}); r.OK {
+		t.Fatal("old administrator still signs in")
+	}
+	must(t, as("", "admin.login", map[string]string{"user": "Ejaz", "password": "Battery-Staple-7"}))
+	var st map[string]any
+	json.Unmarshal(must(t, as("", "admin.state", nil)), &st)
+	if st["user"] != "Ejaz" {
+		t.Fatalf("state %+v", st)
+	}
 }

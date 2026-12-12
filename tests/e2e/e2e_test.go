@@ -142,6 +142,20 @@ func TestEndToEnd(t *testing.T) {
 	if len(al) != 1 {
 		t.Fatalf("allowlist %v", al)
 	}
+	// a second exception in the same second gets its own id (was "exception id missing or duplicate")
+	r2 := call(t, pc1, admin, "exception.add", map[string]any{"category": "web_category", "target": map[string]string{"domain": "khanacademy.org"}, "reason": "Training", "minutes": 15})
+	if !r2.OK {
+		t.Fatal("second exception in the same second:", r2.Error)
+	}
+	var cur struct {
+		Policy struct{ Exceptions []struct{ ID string } } `json:"policy"`
+	}
+	json.Unmarshal(must(t, call(t, pc1, admin, "policy.current", nil)), &cur)
+	ex := cur.Policy.Exceptions
+	if len(ex) != 2 || ex[0].ID == ex[1].ID {
+		t.Fatalf("exception ids %+v", ex)
+	}
+	must(t, call(t, pc1, admin, "exception.remove", map[string]any{"id": ex[1].ID, "reason": "test done"}))
 
 	// report: signed evidence + PDF
 	var rf agent.ReportFiles
@@ -185,11 +199,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// policy export from pc1, import on pc2 (same org) and pc3 (other org).
-	// Policy import/export is an Enterprise plan feature: refused on the
-	// Business licence, then the PCs get an Enterprise licence (an upgrade).
-	if r := call(t, pc1, admin, "policy.export", nil); r.OK || !strings.Contains(r.Error, "Enterprise plan") {
-		t.Fatalf("export on Business plan: %+v", r)
-	}
+	// The PCs get a renewed licence carrying an old plan value; it is Standard.
 	for _, pc := range []*agent.Agent{pc1, pc2, pc3} {
 		l := *pc.LicenceStatus().Licence
 		l.Plan, l.IssuedAt = "enterprise", l.IssuedAt.Add(time.Minute)

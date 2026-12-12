@@ -132,9 +132,25 @@ func (a *Agent) importAdminInit() {
 		return
 	}
 	var acc AdminAccount
+	var by struct {
+		InstallerSID string `json:"installer_sid"`
+	}
+	json.Unmarshal(b, &by)
+	if cur := a.admin(); cur != nil && json.Unmarshal(b, &acc) == nil && acc.User != "" {
+		// Reinstall after an uninstall that kept ProgramData: the earlier administrator stays and the
+		// details typed in the installer are not used. Say so instead of a bare "incorrect" later (2026-12-12).
+		note := fmt.Sprintf("This PC kept its ENFORIX administrator %q from the earlier installation (created %s). Use that password, or Forgot password?. The details typed in the installer were not used.",
+			cur.User, cur.CreatedAt.In(time.FixedZone("IST", 19800)).Format("2 Jan 2006"))
+		a.Store.Set("admin.kept_note", note)
+		a.logAdmin(ipc.Caller{User: "installer"}, "admin.created", "ignored", map[string]any{"via": "installer", "kept_user": cur.User, "typed_user": acc.User})
+	}
 	if a.admin() == nil && json.Unmarshal(b, &acc) == nil && acc.User != "" && strings.HasPrefix(acc.Hash, "pbkdf2-sha256$") {
 		if a.saveAdmin(&acc) == nil {
 			a.logAdmin(ipc.Caller{User: "installer"}, "admin.created", "ok", map[string]any{"user": acc.User, "via": "installer"})
+			if by.InstallerSID != "" { // the person who just typed the password in the installer is not asked again
+				fr, _ := json.Marshal(firstRun{SID: by.InstallerSID, Until: a.now().Add(firstRunWindow)})
+				a.Store.Set("admin.firstrun", string(fr))
+			}
 		}
 	}
 	os.Remove(f)
@@ -166,6 +182,38 @@ func (a *Agent) sessionOK(token, sid string) bool {
 	}
 	s.seen = time.Now()
 	return true
+}
+
+// The administrator typed in the installer signs the same Windows user in to
+// the first-run wizard without a second password prompt (tester 2026-12-11:
+// "ask only once"). Only that Windows user, only until setup is finished,
+// and for at most firstRunWindow after the install.
+type firstRun struct {
+	SID   string    `json:"sid"`
+	Until time.Time `json:"until"`
+}
+
+const firstRunWindow = 2 * time.Hour
+
+// A recovery key that was shown but not confirmed as saved (the app was closed on the key page)
+// is shown again, as a new key, at the next sign-in.
+const keyPending = "admin.recovery_key_pending"
+
+func (a *Agent) needsKey(acc *AdminAccount) bool {
+	p, _ := a.Store.Get(keyPending)
+	return acc.RecoveryKey == "" || p == "1"
+}
+
+func (a *Agent) firstRunSession(c ipc.Caller) (map[string]any, error) {
+	var fr firstRun
+	s, _ := a.Store.Get("admin.firstrun")
+	done, _ := a.Store.Get("setup.completed_at")
+	acc := a.admin()
+	if s == "" || done != "" || acc == nil || json.Unmarshal([]byte(s), &fr) != nil || fr.SID == "" || !strings.EqualFold(fr.SID, c.SID) || !a.now().Before(fr.Until) {
+		return nil, ipc.Quiet("sign in as the ENFORIX administrator")
+	}
+	a.logAdmin(c, "admin.login", "ok", map[string]any{"user": acc.User, "via": "installer"})
+	return map[string]any{"token": a.newSession(c.SID), "needs_recovery_key": a.needsKey(acc)}, nil
 }
 
 func (a *Agent) newSession(sid string) string {
@@ -313,6 +361,9 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 			out["user"] = acc.User
 			out["email"] = maskEmail(acc.Email)
 			out["has_recovery_key"] = acc.RecoveryKey != ""
+			if n, _ := a.Store.Get("admin.kept_note"); n != "" {
+				out["kept_note"] = n
+			}
 		} else if p, _ := a.Store.Get("admin.installer_problem"); p != "" {
 			out["installer_problem"] = p
 		}
@@ -337,6 +388,7 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 			return nil, err
 		}
 		a.logAdmin(c, "admin.created", "ok", map[string]any{"user": acc.User})
+		a.Store.Set(keyPending, "1")
 		return map[string]any{"token": a.newSession(c.SID), "recovery_key": key}, nil
 	})
 	d.Register("admin.login", E, func(c ipc.Caller, raw json.RawMessage) (any, error) {
@@ -351,15 +403,26 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		if l := a.lockedFor(); l > 0 {
 			return nil, errLocked(l)
 		}
-		if !strings.EqualFold(strings.TrimSpace(x.User), acc.User) || !checkSecret(acc.Hash, x.Password) {
+		if !adminNameMatches(x.User, acc) {
 			a.recordFail()
-			a.logAdmin(c, "admin.login", "denied", nil)
+			a.logAdmin(c, "admin.login", "denied", map[string]any{"tried_user": strings.TrimSpace(x.User)})
+			// The name is not secret (admin.state shows it to everyone); say which one to use.
+			return nil, fmt.Errorf("the ENFORIX administrator on this PC is %q: type that user name or its recovery e-mail", acc.User)
+		}
+		if !checkSecret(acc.Hash, x.Password) {
+			a.recordFail()
+			a.logAdmin(c, "admin.login", "denied", map[string]any{"tried_user": strings.TrimSpace(x.User)})
+			if n, _ := a.Store.Get("admin.kept_note"); n != "" {
+				return nil, errors.New("password is incorrect. " + n)
+			}
 			return nil, errors.New("user name or password is incorrect")
 		}
 		a.clearFails()
+		a.Store.Set("admin.kept_note", "") // shown until the administrator signs in once
 		a.logAdmin(c, "admin.login", "ok", map[string]any{"user": acc.User})
-		return map[string]any{"token": a.newSession(c.SID), "needs_recovery_key": acc.RecoveryKey == ""}, nil
+		return map[string]any{"token": a.newSession(c.SID), "needs_recovery_key": a.needsKey(acc)}, nil
 	})
+	d.Register("admin.firstrun_session", E, func(c ipc.Caller, _ json.RawMessage) (any, error) { return a.firstRunSession(c) })
 	d.Register("admin.logout", E, func(c ipc.Caller, raw json.RawMessage) (any, error) {
 		var x struct {
 			Token string `json:"token"`
@@ -403,6 +466,43 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		a.logAdmin(c, "admin.email_changed", "ok", nil)
 		return "ok", a.saveAdmin(acc)
 	})
+	// Hand the PC over to another ENFORIX administrator: new name, password,
+	// recovery e-mail and recovery key. Still one administrator per PC; the old
+	// password, key, pending e-mailed code and every session stop working.
+	d.Register("admin.change", S, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		old := a.admin()
+		if old == nil {
+			return nil, errors.New("no ENFORIX administrator")
+		}
+		if l := a.lockedFor(); l > 0 {
+			return nil, errLocked(l)
+		}
+		if !checkSecret(old.Hash, x.Password) {
+			a.recordFail()
+			a.logAdmin(c, "admin.changed", "denied", map[string]any{"user": old.User})
+			return nil, errors.New("current password is incorrect")
+		}
+		acc, err := NewAdminAccount(x.User, x.Email, x.NewPassword)
+		if err != nil {
+			return nil, err
+		}
+		a.clearFails()
+		key := NewRecoveryKey()
+		acc.RecoveryKey = hashSecret(normKey(key))
+		if err := a.saveAdmin(acc); err != nil {
+			return nil, err
+		}
+		a.Store.Set("admin.reset", "")
+		a.Store.Set("admin.kept_note", "")
+		a.Store.Set(keyPending, "1")
+		a.dropSessions()
+		a.logAdmin(c, "admin.changed", "ok", map[string]any{"from_user": old.User, "to_user": acc.User})
+		return map[string]any{"user": acc.User, "token": a.newSession(c.SID), "recovery_key": key}, nil
+	})
 	// New printable recovery key (replaces the old one). Shown once.
 	d.Register("admin.recovery_key", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		acc := a.admin()
@@ -412,7 +512,12 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		key := NewRecoveryKey()
 		acc.RecoveryKey = hashSecret(normKey(key))
 		a.logAdmin(c, "admin.recovery_key_created", "ok", nil)
+		a.Store.Set(keyPending, "1")
 		return map[string]any{"recovery_key": key}, a.saveAdmin(acc)
+	})
+	// The administrator ticked "I have printed or saved the recovery key" and clicked Done.
+	d.Register("admin.recovery_saved", S, func(c ipc.Caller, _ json.RawMessage) (any, error) {
+		return "ok", a.Store.Set(keyPending, "")
 	})
 	reset := func(c ipc.Caller, x creds, ok func(*AdminAccount) bool, via string) (any, error) {
 		acc := a.admin()
@@ -475,4 +580,12 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		}
 		return reset(c, x, func(*AdminAccount) bool { return a.checkResetCode(x.Code) }, "e-mailed code")
 	})
+}
+
+// adminNameMatches: sign in with the user name or the recovery e-mail
+// (user, 2026-12-12: names get misspelt). Case and extra spaces are ignored.
+func adminNameMatches(typed string, acc *AdminAccount) bool {
+	norm := func(v string) string { return strings.ToLower(strings.Join(strings.Fields(v), " ")) }
+	t := norm(typed)
+	return t != "" && (t == norm(acc.User) || (acc.Email != "" && t == norm(acc.Email)))
 }

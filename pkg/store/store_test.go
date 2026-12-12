@@ -65,3 +65,21 @@ func TestTrustedClockIgnoresRollback(t *testing.T) {
 		t.Fatal("rollback not reported")
 	}
 }
+
+// A detail holding typed values (policy.rejected stores []policy.Issue, whose
+// fields are not in alphabetical order) must not break the chain when read back.
+func TestChainWithTypedDetail(t *testing.T) {
+	s := open(t)
+	type issue struct {
+		Severity, Ref, Message string
+	}
+	s.Append(Event{Kind: "admin", Type: "policy.rejected", Detail: map[string]any{"issues": []issue{{"error", "ENFX-1", "bad"}}}})
+	s.Append(Event{Kind: "admin", Type: "x"})
+	if _, n, broken, err := s.VerifyChain(); err != nil || n != 2 || broken != 0 {
+		t.Fatalf("n=%d broken=%d err=%v", n, broken, err)
+	}
+	s.db.Exec(`UPDATE log SET detail=replace(detail,'bad','ok') WHERE seq=1`)
+	if _, _, broken, _ := s.VerifyChain(); broken != 1 {
+		t.Fatalf("detail edit not detected, broken=%d", broken)
+	}
+}

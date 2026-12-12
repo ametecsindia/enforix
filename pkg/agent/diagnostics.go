@@ -21,7 +21,7 @@ func (a *Agent) Diagnostics() map[string]any {
 	}
 	out := map[string]any{"generated_at": time.Now().UTC(), "version": a.cfg.Version, "installation_id": sign.InstallationID(a.EndpointID()),
 		"device_key": devkey.Kind, "licence": lic, "recovery_mode": a.Engine.InRecovery(), "clock_rollback": a.Store.ClockRollback().String(),
-		"admin_configured": a.admin() != nil, "licence_server_configured": a.cfg.LicenceURL != ""}
+		"admin_configured": a.admin() != nil, "licence_server_configured": a.cfg.LicenceURL != "", "slow_commands": a.Disp.Slow()}
 	if v, _ := a.Store.Get("posture.os"); v != "" {
 		out["os"] = v
 	}

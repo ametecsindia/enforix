@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +13,8 @@ import (
 	"golang.org/x/sys/windows"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/winreg"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
@@ -23,7 +24,7 @@ import (
 // registered and before it starts. Everything here is idempotent so repair
 // and upgrade re-run it safely. The MSI itself installs files, the service,
 // shortcuts and the Add/Remove Programs entry.
-func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
+func setup(activationCode, licenceFile, msiPath string, adm [3]string, installerSID string) error {
 	// A portal download ships enforix-trial.json or enforix-licence.json next to the MSI.
 	if activationCode == "" && licenceFile == "" && msiPath != "" {
 		for _, n := range []string{"enforix-licence.json", "enforix-activation.json", "enforix-trial.json"} {
@@ -40,7 +41,7 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 		return fmt.Errorf("event source: %w", err)
 	}
 	// Local group for read-only evidence access (net.exe: no netapi32 binding in x/sys).
-	if out, err := exec.Command(filepath.Join(windowsDir(), "System32", "net.exe"), "localgroup", "ENFORIX Auditors", "/add", "/comment:Read-only access to ENFORIX evidence").CombinedOutput(); err != nil && !strings.Contains(string(out), "1379") {
+	if out, err := hiddenCmd(filepath.Join(windowsDir(), "System32", "net.exe"), "localgroup", "ENFORIX Auditors", "/add", "/comment:Read-only access to ENFORIX evidence").CombinedOutput(); err != nil && !strings.Contains(string(out), "1379") {
 		return fmt.Errorf("auditors group: %s", strings.TrimSpace(string(out)))
 	}
 	m, err := mgr.Connect()
@@ -81,13 +82,34 @@ func setup(activationCode, licenceFile, msiPath string, adm [3]string) error {
 			// The app tells the person why at first start (never the password itself).
 			os.WriteFile(agent.AdminInitFile(dataDir())+".rejected", []byte(err.Error()), 0600)
 		} else {
-			b, _ := json.Marshal(acc)
+			b, _ := json.Marshal(struct {
+				*agent.AdminAccount
+				InstallerSID string `json:"installer_sid,omitempty"`
+			}{acc, installerSID})
 			if err := os.WriteFile(agent.AdminInitFile(dataDir()), b, 0600); err != nil {
 				return err
 			}
 		}
 	}
+	markAdmin(agent.AdminExists(dataDir()) || fileExists(agent.AdminInitFile(dataDir())))
 	return writeProvision(activationCode, licenceFile)
+}
+
+// markAdmin records in HKLM\SOFTWARE\AMETECS\ENFORIX (readable by the MSI UI)
+// that this PC already has an ENFORIX administrator, so a later install, upgrade
+// or reinstall skips the installer's "ENFORIX administrator" page. The value
+// survives an uninstall that keeps the data; REMOVEDATA=1 clears it.
+func markAdmin(on bool) {
+	k, _, err := registry.CreateKey(registry.LOCAL_MACHINE, `SOFTWARE\AMETECS\ENFORIX`, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	if on {
+		k.SetStringValue("AdminConfigured", "1")
+	} else {
+		k.DeleteValue("AdminConfigured")
+	}
 }
 
 // writeProvision stores what the agent activates at first start
@@ -116,12 +138,28 @@ func writeProvision(code, file string) error {
 func teardown(removeData bool) error {
 	exe, _ := os.Executable()
 	ctl := filepath.Join(filepath.Dir(exe), "enforixctl.exe")
-	out, err := exec.Command(ctl, "recovery", "enter", "-reason", "uninstall").CombinedOutput()
+	out, err := hiddenCmd(ctl, "recovery", "enter", "-reason", "uninstall", "-for", "00:30:00").CombinedOutput() // ends by itself if the uninstall stops halfway
 	if err != nil {
 		// Service may already be stopped: the MSI still removes it; report but do not block uninstall.
 		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)
 	}
+	// Recovery emptied ENFORIX's Chrome/Edge records in the Local Group Policy. Apply that now and
+	// remove the empty keys Group Policy leaves, so a later Group Policy refresh has nothing to bring back.
+	gp := hiddenCmd(filepath.Join(os.Getenv("SystemRoot"), "System32", "gpupdate.exe"), "/target:computer", "/force")
+	if gp.Start() == nil {
+		done := make(chan struct{})
+		go func() { gp.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(90 * time.Second):
+			gp.Process.Kill()
+		}
+	}
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\Google\Chrome`)
+	winreg.PruneEmptyTree(`SOFTWARE\Policies\Microsoft\Edge`)
 	_ = eventlog.Remove(ServiceName)
+	_ = lanFirewall(false)
+	markAdmin(!removeData && agent.AdminExists(dataDir()))
 	if removeData {
 		// The service still holds enforix.db open here (the MSI stops services
 		// later), so stop it first or the delete fails on locked files.

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ENFORIX | Windows endpoint security and audit evidence by Ametecs</title>
+<meta name="description" content="ENFORIX locks down Windows PCs with USB, device and website control, checks security posture and produces audit evidence. No server to run. Start a 3-day free trial.">
+<meta name="theme-color" content="#0b2033">
+<link rel="icon" href="assets/shield.png">
+<style>
+:root{--navy:#102a43;--deep:#0b2033;--teal:#24c7ad;--teal-d:#087e6d;--ink:#18344b;--muted:#5a7184;--line:#dce6ec;--pale:#f3f7f9;--red:#c2413b;--amber:#b7791f}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#fff;-webkit-font-smoothing:antialiased}
+a{color:inherit}img{max-width:100%;display:block}h1,h2,h3{line-height:1.15;margin:0 0 .5em;color:var(--navy)}h2{font-size:clamp(28px,3.4vw,42px);letter-spacing:-.02em}h3{font-size:19px}
+p{margin:0 0 1em}.wrap{max-width:1180px;margin:auto;padding:0 24px}.sr{position:absolute;left:-9999px}.skip:focus{left:12px;top:12px;z-index:99;background:#fff;padding:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 22px;border-radius:10px;font-weight:700;font-size:15px;text-decoration:none;border:1.5px solid transparent;cursor:pointer;transition:transform .15s,background .15s}
+.btn:hover{transform:translateY(-1px)}.btn.primary{background:var(--teal);color:#05302b}.btn.primary:hover{background:#3fd6bd}.btn.ghost{border-color:#ffffff55;color:#fff}.btn.ghost:hover{background:#ffffff14}.btn.dark{background:var(--navy);color:#fff}.btn.line{border-color:var(--line);color:var(--navy);background:#fff}.btn.line:hover{border-color:var(--navy)}
+.eyebrow{font-size:12px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--teal-d);margin-bottom:12px}.dark .eyebrow,.hero .eyebrow{color:#6fe3cf}
+.lead{font-size:18px;color:var(--muted);max-width:640px}.center{text-align:center}.center .lead{margin-inline:auto}
+section{padding:96px 0}.pale{background:var(--pale)}.dark{background:var(--deep);color:#c6d6e0}.dark h2,.dark h3{color:#fff}
+/* header */
+header{position:sticky;top:0;z-index:20;background:#0b2033f2;backdrop-filter:blur(10px);border-bottom:1px solid #ffffff14}
+.nav{display:flex;align-items:center;gap:28px;height:72px}.nav>.brand{height:72px}.brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font-weight:800;letter-spacing:.1em;font-size:19px;line-height:1}.brand img{width:38px;height:42px;object-fit:contain;background:#fff;border-radius:9px;padding:4px}.brand small{display:block;font-size:9px;letter-spacing:.18em;color:#8fb0c2;margin-top:4px}
+.links{display:flex;gap:24px;margin-left:auto;font-size:14.5px;font-weight:600}.links a{color:#c6d6e0;text-decoration:none}.links a:hover{color:#fff}.nav .cta{display:flex;gap:10px}.nav .btn{padding:10px 16px;font-size:14px}
+#menu{display:none;margin-left:auto;background:none;border:0;color:#fff;font-size:26px;cursor:pointer}
+/* hero */
+.hero{background:radial-gradient(900px 500px at 85% 20%,#1b4a5c 0,transparent 60%),var(--deep);color:#c6d6e0;padding:80px 0 72px;overflow:hidden}
+.hero .wrap{display:grid;grid-template-columns:1.08fr 1fr;gap:44px;align-items:center}
+.hero h1{color:#fff;font-size:clamp(34px,4.1vw,52px);letter-spacing:-.03em}.hero h1 span{color:var(--teal)}.hero .lead{color:#b4c8d4;font-size:19px}
+.hero .btns{display:flex;gap:12px;flex-wrap:wrap;margin:28px 0 26px}
+.checks{display:flex;flex-wrap:wrap;gap:8px 20px;padding:0;margin:0;list-style:none;font-size:14px;color:#a9bfcc}.checks li:before{content:"✓";color:var(--teal);font-weight:800;margin-right:7px}
+/* app mock: modelled on the real ENFORIX desktop app */
+.tag{font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:20px;background:#e3f6f1;color:var(--teal-d);letter-spacing:.03em}.tag.block{background:#fdecea;color:var(--red)}.tag.review{background:#fdf0dc;color:#b45309}
+.row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #eef2f5}.row:last-child{border:0}
+.stage{position:relative;padding:26px 0 30px}.stage:before{content:"";position:absolute;inset:8% 4% 4% 10%;background:radial-gradient(closest-side,#24c7ad55,transparent);filter:blur(30px)}
+.win{position:relative;border-radius:12px;overflow:hidden;background:#f3f6f9;box-shadow:0 0 0 1px #ffffff1f,0 40px 90px #000a;color:var(--ink);font-size:12px;transform:perspective(1800px) rotateY(-4deg) rotateX(1deg);transform-origin:left center}
+.wbar{display:flex;align-items:center;height:30px;background:#0d2236;color:#9fb6c4;font-size:11px;padding-left:12px;gap:8px}.wbar img{width:13px}.wbar img{background:#fff;border-radius:3px;padding:1px}.wbar .ctl{margin-left:auto;display:flex}.wbar .ctl i{width:38px;height:30px;display:grid;place-items:center;font-style:normal;font-size:12px}
+.wbody{display:grid;grid-template-columns:138px 1fr}
+.side{background:linear-gradient(#102a43,#0e2539);padding:12px 8px;color:#9fb6c4;font-size:11.5px}.side .lg{display:flex;align-items:center;gap:8px;color:#fff;font-weight:800;letter-spacing:.08em;padding:2px 6px 12px;border-bottom:1px solid #ffffff14;margin-bottom:8px}.side .lg img{width:22px;background:#fff;border-radius:5px;padding:2px}
+.side b{display:block;font-size:9px;letter-spacing:.14em;color:#6f8da0;margin:10px 8px 4px}.side span{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px}.side span:before{content:"";width:6px;height:6px;border-radius:2px;background:#ffffff30}.side span.on{background:#ffffff14;color:#fff;box-shadow:inset 2px 0 var(--teal)}.side span.on:before{background:var(--teal)}
+.pane{padding:14px 16px;overflow:hidden}.pane h4{margin:0;font-size:15px;color:var(--navy)}.pane .subt{color:var(--muted);font-size:10.5px;margin-bottom:10px}
+.banner{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;background:linear-gradient(110deg,#0f3b45,#14506a);color:#cfe3ea;margin-bottom:10px}.banner .sh{width:34px;height:34px;border-radius:9px;background:#24c7ad26;display:grid;place-items:center}.banner .sh svg{width:20px;height:20px;fill:none;stroke:#6fe3cf;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.banner b{display:block;color:#fff;font-size:13px}.banner small{font-size:10.5px}.banner .live{margin-left:auto;font-size:10px;font-weight:800;color:#6fe3cf;display:flex;align-items:center;gap:6px}.banner .live:before{content:"";width:7px;height:7px;border-radius:50%;background:#24c7ad;box-shadow:0 0 0 4px #24c7ad33;animation:pulse 2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 7px #24c7ad11}}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:10px}.kpis div{background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 9px}.kpis b{display:block;font-size:17px;color:var(--navy);line-height:1.2}.kpis small{color:var(--muted);font-size:9.5px}.kpis .g b{color:var(--teal-d)}.kpis .r b{color:var(--red)}
+.tbl{background:#fff;border:1px solid var(--line);border-radius:9px;padding:4px 11px}.tbl .row{font-size:11px;padding:6px 0}.tbl .row code{font:700 10px ui-monospace,Consolas,monospace;color:var(--navy);margin-right:8px}.tbl .row em{font-style:normal;color:var(--muted)}
+.float{position:absolute;background:#fff;border-radius:11px;box-shadow:0 18px 40px #0007;color:var(--ink);font-size:11.5px;display:flex;align-items:center;gap:10px;padding:10px 13px;z-index:2}.float b{display:block;color:var(--navy);font-size:12px}.float .fi{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;flex:none}.float svg{width:17px;height:17px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.f1{left:-40px;bottom:2px;animation:bob 6s ease-in-out infinite}.f1 .fi{background:#fdecea}.f1 svg{stroke:var(--red)}
+.f2{right:-18px;top:0;animation:bob 6s ease-in-out -3s infinite}.f2 .fi{background:#e6f7f3}.f2 svg{stroke:var(--teal-d)}
+@keyframes bob{50%{transform:translateY(-6px)}}
+.mocknote{text-align:right;font-size:11px;color:#7f9aab;margin-top:14px}
+/* audience strip */
+.strip{padding:30px 0;border-bottom:1px solid var(--line)}.strip .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:14px 34px;justify-content:center;color:var(--muted);font-weight:600;font-size:15px}.strip b{color:var(--navy);font-size:13px;letter-spacing:.12em;text-transform:uppercase}
+/* pillars */
+.pillars{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:44px}.pillar{border:1px solid var(--line);border-radius:16px;padding:28px;background:#fff}.pillar .num{font-size:13px;font-weight:800;color:var(--teal-d);letter-spacing:.12em}
+.ico{width:46px;height:46px;border-radius:12px;background:#e6f7f3;display:grid;place-items:center;margin-bottom:16px}.ico svg{width:24px;height:24px;fill:none;stroke:var(--teal-d);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+/* features */
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:44px}.feature{background:#fff;border-radius:14px;padding:24px;border:1px solid var(--line)}.feature p{color:var(--muted);font-size:15px;margin:0}
+.feature ul{margin:12px 0 0;padding:0;list-style:none;font-size:14px}.feature li{padding:3px 0 3px 20px;position:relative}.feature li:before{content:"";position:absolute;left:2px;top:11px;width:8px;height:8px;border-radius:50%;background:var(--teal)}
+/* split */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center}.list{list-style:none;padding:0;margin:20px 0 28px}.list li{padding:8px 0 8px 32px;position:relative}.list li:before{content:"✓";position:absolute;left:0;top:8px;width:22px;height:22px;border-radius:50%;background:#e6f7f3;color:var(--teal-d);font-weight:900;font-size:12px;display:grid;place-items:center}
+.dark .list li:before{background:#ffffff14;color:var(--teal)}
+.report{background:#fff;color:var(--ink);border-radius:16px;padding:24px;box-shadow:0 24px 60px #0006}.report header{all:unset;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:14px}.report header img{width:26px}.report header b{display:block;color:var(--navy)}.report header small{color:var(--muted)}
+.score{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;text-align:center}.score div{border-radius:10px;padding:10px;background:#e6f7f3}.score div:nth-child(2){background:#fdecea}.score div:nth-child(3){background:#fdf3e1}.score b{display:block;font-size:24px;color:var(--navy)}.score small{font-size:12px;color:var(--muted)}
+/* steps */
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:44px;counter-reset:s}.step{position:relative;padding:26px 22px;border-radius:14px;background:#fff;border:1px solid var(--line)}.step:before{counter-increment:s;content:"0" counter(s);font-weight:800;color:var(--teal-d);font-size:14px;letter-spacing:.1em;display:block;margin-bottom:10px}.step p{color:var(--muted);font-size:15px;margin:0}
+/* privacy */
+.privacy{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:44px}.card{border-radius:16px;padding:28px;border:1px solid var(--line);background:#fff}.card ul{padding-left:20px;margin:10px 0 0}.card li{margin:4px 0}.card.local{border-color:#9fe3d6;background:#f2fbf9}
+/* pricing */
+.pricebox{background:#fff;border:1px solid #9fe3d6;border-radius:18px;padding:30px;box-shadow:0 18px 50px #10294314}.price{font-size:44px;font-weight:800;color:var(--navy);letter-spacing:-.02em;margin:4px 0 0}.price small{font-size:15px;font-weight:600;color:var(--muted);letter-spacing:0}.per{font-size:14.5px;color:var(--muted);margin:4px 0 18px}
+.pcalc{background:var(--pale);border:1px solid var(--line);border-radius:12px;padding:6px 18px}.pcalc .qty,.pcalc .rowx{display:flex;justify-content:space-between;align-items:center;padding:12px 0;font-size:14px}.pcalc .rowx{border-top:1px solid var(--line)}.pcalc .qty label{font-weight:700;color:var(--navy)}.pcalc input{width:90px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}.pcalc b{color:var(--navy)}.pcalc .total{font-size:24px;color:var(--teal-d)}
+.fine{font-size:13.5px;color:var(--muted);margin-top:16px}
+/* trial band */
+.band{background:linear-gradient(120deg,var(--navy),#14506a);border-radius:22px;padding:48px;color:#c6d6e0;display:grid;grid-template-columns:1.4fr 1fr;gap:36px;align-items:center}.band h2{color:#fff}.band ol{margin:0;padding-left:20px}.band li{margin:6px 0}.band .btns{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}
+/* faq */
+.faq{max-width:840px;margin:40px auto 0}details{border-bottom:1px solid var(--line);padding:18px 0}summary{cursor:pointer;font-weight:700;color:var(--navy);font-size:17px;list-style:none;display:flex;justify-content:space-between;gap:20px}summary::-webkit-details-marker{display:none}summary:after{content:"+";font-size:22px;line-height:1;color:var(--teal-d)}details[open] summary:after{content:"–"}details p{margin:12px 0 0;color:var(--muted)}
+/* contact */
+.contact .split{align-items:start}.form{background:#fff;border-radius:18px;padding:30px;color:var(--ink);box-shadow:0 24px 60px #0005}.form label{display:block;font-size:13.5px;font-weight:700;margin:12px 0 5px;color:var(--navy)}.form input,.form select,.form textarea{width:100%;padding:11px 12px;border:1px solid #c9d6de;border-radius:9px;font:inherit;font-size:15px}.form .two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}.form .btn{width:100%;margin-top:18px;background:#1fae5b;color:#fff}.form small{display:block;margin-top:10px;color:var(--muted);font-size:12.5px}
+.addr{margin-top:26px;font-size:15px;line-height:1.7}.addr b{color:#fff}
+/* footer */
+footer{background:#081a2a;color:#8fa9b9;padding:64px 0 28px;font-size:14.5px}footer .cols{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;gap:36px}footer h4{color:#fff;font-size:13px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 14px}footer a{display:block;text-decoration:none;padding:3px 0}footer a:hover{color:#fff}footer .brand{margin-bottom:16px}
+footer .base{border-top:1px solid #ffffff14;margin-top:44px;padding-top:22px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;font-size:13px}
+@media(max-width:980px){.hero .wrap,.split,.band,.privacy{grid-template-columns:1fr}.features,.pillars{grid-template-columns:1fr 1fr}.steps{grid-template-columns:1fr 1fr}footer .cols{grid-template-columns:1fr 1fr}.links,.nav .cta{display:none}#menu{display:block}
+ header.open .nav{flex-wrap:wrap;height:auto;min-height:72px;padding-bottom:18px}header.open .links{display:flex;flex-direction:column;width:100%;gap:14px;margin:0;order:3}header.open .cta{display:flex;width:100%;order:4}}
+@media(max-width:640px){section{padding:68px 0}.win{transform:none}.wbody{grid-template-columns:1fr;height:auto}.side{display:none}.kpis{grid-template-columns:1fr 1fr}.f1{left:6px;bottom:44px}.f2{right:6px;top:-6px}.features,.pillars,.steps,footer .cols{grid-template-columns:1fr}.mock .body{grid-template-columns:1fr}.mock nav{display:none}.band{padding:30px}.form .two{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}.float,.banner .live:before{animation:none}}
+</style>
+</head>
+<body>
+<a class="sr skip" href="#main">Skip to content</a>
+<header id="top">
+ <div class="wrap nav">
+  <a class="brand" href="#top" aria-label="ENFORIX home"><img src="assets/shield.png" alt=""><span>ENFORIX<small>BY AMETECS</small></span></a>
+  <nav class="links" aria-label="Main">
+   <a href="#features">Features</a><a href="#how">How it works</a><a href="#privacy">Privacy</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a><a href="#contact">Contact</a>
+  </nav>
+  <div class="cta"><a class="btn ghost" href="https://portal.enforix.in/signin">Sign in</a><a class="btn primary" href="https://portal.enforix.in/signup">Start free trial</a></div>
+  <button id="menu" aria-label="Open menu" aria-expanded="false">☰</button>
+ </div>
+</header>
+
+<main id="main">
+<section class="hero">
+ <div class="wrap">
+  <div>
+   <div class="eyebrow">Windows endpoint security · Built for India</div>
+   <h1>Lock down every PC.<br><span>Pass every audit.</span></h1>
+   <p class="lead">ENFORIX blocks USB storage, unapproved devices and risky websites on your Windows PCs, checks each PC's security posture and produces signed audit evidence your auditor can verify. No server to buy or run.</p>
+   <div class="btns"><a class="btn primary" href="https://portal.enforix.in/signup">Start 3-day free trial →</a><a class="btn ghost" href="#pricing">See pricing</a></div>
+   <ul class="checks"><li>No payment to start</li><li>Up to 10 PCs on trial</li><li>Windows 10 and 11</li><li>Works offline</li></ul>
+  </div>
+  <div class="stage" role="img" aria-label="Illustration of the ENFORIX desktop application with sample data">
+   <div class="float f2"><span class="fi"><svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6zM14 2v6h5M9 14l2 2 5-5"/></svg></span><div><b>Audit report ready</b>Signed PDF · 28 of 30 passed</div></div>
+   <div class="win" aria-hidden="true">
+    <div class="wbar"><img src="assets/shield.png" alt="">ENFORIX · ACCOUNTS-PC-04<span class="ctl"><i>–</i><i>▢</i><i>✕</i></span></div>
+    <div class="wbody">
+     <div class="side">
+      <div class="lg"><img src="assets/shield.png" alt="">ENFORIX</div>
+      <b>PROTECTION</b><span class="on">Overview</span><span>Device Control</span><span>Web &amp; Internet</span><span>Applications</span>
+      <b>POLICY</b><span>Security Policies</span><span>Exceptions</span>
+      <b>EVIDENCE</b><span>Audit Reports</span>
+     </div>
+     <div class="pane">
+      <h4>Overview</h4><div class="subt">Current protection status of this computer</div>
+      <div class="banner"><span class="sh"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg></span><div><b>Protection active, enforcing</b><small>Banking Recovery Agency policy</small></div><span class="live">LIVE</span></div>
+      <div class="kpis"><div class="g"><b>28</b><small>Passed</small></div><div class="r"><b>1</b><small>Failed</small></div><div><b>3</b><small>Exceptions</small></div><div><b>321</b><small>Days left</small></div></div>
+      <div class="tbl">
+       <div class="row"><span><code>ENFX-DEV-001</code><em>USB mass storage</em></span><span class="tag">PASS</span></div>
+       <div class="row"><span><code>ENFX-DEV-003</code><em>Mobile phone file transfer</em></span><span class="tag">PASS</span></div>
+       <div class="row"><span><code>ENFX-WEB-001</code><em>Social media websites</em></span><span class="tag">PASS</span></div>
+       <div class="row"><span><code>ENFX-APP-001</code><em>Remote-access tools</em></span><span class="tag">PASS</span></div>
+       <div class="row"><span><code>ENFX-SYS-004</code><em>BitLocker disk encryption</em></span><span class="tag block">FAIL</span></div>
+      </div>
+     </div>
+    </div>
+   </div>
+   <div class="float f1"><span class="fi"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4"/><circle cx="12" cy="20" r="2"/><path d="M5 5l14 14"/></svg></span><div><b>USB drive blocked</b>SanDisk Ultra · 2 seconds ago</div></div>
+   <div class="mocknote">Illustration with sample data</div>
+  </div>
+ </div>
+</section>
+
+<div class="strip"><div class="wrap"><b>Made for</b><span>Banking recovery agencies</span><span>NBFC service providers</span><span>BPOs and call centres</span><span>Any business handling customer data</span></div></div>
+
+<section id="why">
+ <div class="wrap center">
+  <div class="eyebrow">Enforce · Protect · Comply</div>
+  <h2>One small app does three jobs.</h2>
+  <p class="lead">Most small offices do not have an IT team or a management server. ENFORIX runs on each PC by itself, so the controls keep working even without internet.</p>
+  <div class="pillars" style="text-align:left">
+   <div class="pillar"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg></div><div class="num">ENFORCE</div><h3>Stop data leaving by the side door</h3><p>Block or make USB drives, SD cards and phones read-only. Block websites and categories in Chrome and Edge, while approved business sites keep working.</p></div>
+   <div class="pillar"><div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5m-5 0h10M9 9l2 2 4-4"/></svg></div><div class="num">PROTECT</div><h3>Know which PCs are weak</h3><p>Check Windows updates, antivirus, firewall, BitLocker, Secure Boot and password policy on every PC, with a clear fix for anything that fails.</p></div>
+   <div class="pillar"><div class="ico"><svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6zM14 2v6h5M9 14l2 2 5-5"/></svg></div><div class="num">COMPLY</div><h3>Hand your auditor real evidence</h3><p>Signed evidence files and PDF reports for each PC, combined into one organisation report by the free Audit Consolidator.</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="pale" id="features">
+ <div class="wrap">
+  <div class="eyebrow">Features</div>
+  <h2>Everything a compliance checklist asks for.</h2>
+  <p class="lead">Every control is verified after it is applied, and rolled back if verification fails.</p>
+  <div class="features" id="featuregrid"></div>
+ </div>
+</section>
+
+<section id="how">
+ <div class="wrap">
+  <div class="eyebrow">How it works</div>
+  <h2>From install to audit report in an afternoon.</h2>
+  <div class="steps">
+   <div class="step"><h3>Install</h3><p>Run the installer as administrator on each Windows 10 or 11 PC and create the ENFORIX administrator.</p></div>
+   <div class="step"><h3>Watch first</h3><p>Start in audit mode. ENFORIX records what your policy would block, without blocking anything yet.</p></div>
+   <div class="step"><h3>Enforce</h3><p>Pick a template, approve your exceptions, preview the impact and apply. Every change is backed up.</p></div>
+   <div class="step"><h3>Report</h3><p>Export the assessment report and evidence file per PC, then combine them with the Audit Consolidator.</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="dark" id="audit">
+ <div class="wrap split">
+  <div>
+   <div class="eyebrow">Audit evidence</div>
+   <h2>Walk into your next audit prepared.</h2>
+   <p>ENFORIX does not just change settings. It checks that each control is really in effect and records the result, so your report shows what is true on the PC today.</p>
+   <ul class="list"><li>Pass, fail and review results for every control</li><li>Approved exceptions listed with reason and expiry</li><li>Policy changes and security events in a tamper-evident log</li><li>Signed evidence files your auditor can verify</li><li>One combined report across all your PCs</li></ul>
+   <p style="font-size:14px;color:#8fa9b9">ENFORIX reports are technical evidence of configuration. They are not RBI certification or a guarantee of passing an audit.</p>
+  </div>
+  <div class="report" aria-label="Illustration of an ENFORIX assessment report">
+   <header><img src="assets/shield.png" alt=""><div><b>Endpoint assessment</b><small>ACCOUNTS-PC-04 · Sample report</small></div></header>
+   <div class="score"><div><b>28</b><small>Passed</small></div><div><b>1</b><small>Failed</small></div><div><b>1</b><small>Review</small></div></div>
+   <div id="reportrows"></div>
+  </div>
+ </div>
+</section>
+
+<section class="pale" id="privacy">
+ <div class="wrap">
+  <div class="eyebrow">Privacy by design</div>
+  <h2>No screenshots. No keylogging. No surveillance.</h2>
+  <p class="lead">ENFORIX is a security tool, not an employee monitoring tool. Your asset and employee details stay on your own PCs.</p>
+  <div class="privacy">
+   <div class="card local"><h3>Stays on your PCs</h3><p>Never sent to Ametecs:</p><ul><li>Employee names, IDs, departments and contacts</li><li>Asset register details</li><li>Policies, exceptions and security event logs</li><li>Assessment reports and evidence files</li></ul></div>
+   <div class="card"><h3>What our licence server sees</h3><p>Only what is needed to activate and update ENFORIX:</p><ul><li>Company name and licence key</li><li>PC name, Windows and ENFORIX versions</li><li>A one-way hashed hardware ID (not your serial number)</li></ul><p style="margin-top:12px;font-size:14px;color:var(--muted)">Read our <a href="privacy-policy.html">Privacy Policy</a> for details.</p></div>
+  </div>
+ </div>
+</section>
+
+<section id="pricing">
+ <div class="wrap split">
+  <div>
+   <div class="eyebrow">Simple Indian pricing</div>
+   <h2>One PC. One annual licence.</h2>
+   <p class="lead">No complicated plans. No dedicated customer server. All validated security capabilities included during the active licence period.</p>
+   <ul class="list"><li>Standalone Windows endpoint protection</li><li>Built-in policy templates and local configuration</li><li>Online and offline activation</li><li>Security updates and compliance reports</li><li>Annual renewal without reinstallation</li></ul>
+  </div>
+  <div class="pricebox">
+   <div class="eyebrow">ENFORIX annual licence</div>
+   <div class="price"><span id="unit"></span><small> / PC / year</small></div>
+   <p class="per" id="permonth"></p>
+   <div class="pcalc">
+    <div class="qty"><label for="qty">Number of PCs</label><input id="qty" type="number" min="1" max="100000" value="1"></div>
+    <div class="rowx"><span>Annual subtotal</span><b id="sub"></b></div>
+    <div class="rowx"><span>GST (18%)</span><b id="gst"></b></div>
+    <div class="rowx"><span>Total annual payment</span><b id="tot" class="total" aria-live="polite"></b></div>
+   </div>
+   <a class="btn dark" style="width:100%;margin-top:16px" id="buy" href="https://portal.enforix.in/buy">Buy licences ↗</a>
+   <a class="btn line" style="width:100%;margin-top:10px" id="quote" href="#contact">Request a quotation ↗</a>
+   <p class="fine">Price per PC per year, plus GST at 18% (CGST + SGST within Telangana, IGST elsewhere), shown on your GST invoice. Every licence starts with a 3-day free trial. Pay by card, UPI or netbanking through Razorpay; the portal shows the final amount before you pay. See the <a href="subscription-billing-policy.html">Subscription and Billing Policy</a> and <a href="refund-policy.html">Refund and Cancellation Policy</a>.</p>
+  </div>
+ </div>
+</section>
+
+<section class="pale" id="trial">
+ <div class="wrap">
+  <div class="band">
+   <div>
+    <div class="eyebrow">Free trial</div>
+    <h2>Try ENFORIX free for 3 days.</h2>
+    <ol><li>Sign up on the customer portal with your e-mail and verify the code we send.</li><li>Open “Download &amp; free trial” to get the installer and your trial file.</li><li>Install on up to 10 Windows PCs. Buy before the trial ends and your settings stay in place.</li></ol>
+    <div class="btns"><a class="btn primary" href="https://portal.enforix.in/signup">Start free trial →</a><a class="btn ghost" href="https://portal.enforix.in/signin">Already signed up? Sign in</a></div>
+   </div>
+   <p style="margin:0;font-size:14.5px">Any e-mail address works, including Gmail, Yahoo and Outlook. Each account and each PC gets one trial. No payment details are needed.</p>
+  </div>
+ </div>
+</section>
+
+<section id="faq">
+ <div class="wrap">
+  <div class="center"><div class="eyebrow">FAQ</div><h2>Questions we get asked.</h2></div>
+  <div class="faq" id="faqs"></div>
+ </div>
+</section>
+
+<section class="dark contact" id="contact">
+ <div class="wrap split">
+  <div>
+   <div class="eyebrow">Talk to us</div>
+   <h2>Get a demo or a quotation.</h2>
+   <p>Tell us about your organisation, how many PCs you have and what your bank or auditor asks for. Your enquiry opens as a pre-filled WhatsApp message to our sales team.</p>
+   <p class="mail">E-mail us at <a href="mailto:sales@ametecsindia.com" style="color:var(--teal);font-weight:700">sales@ametecsindia.com</a></p>
+   <p>Existing customers can raise a support ticket from the <a href="https://portal.enforix.in/signin" style="color:var(--teal)">customer portal</a>.</p>
+   <div class="addr"><b>Ametecs India Private Limited</b><br>Modern Profound Techpark, Ground Floor, HIVE Business Space,<br>opposite Google, Whitefields, Kondapur,<br>Hyderabad, Telangana 500084, India</div>
+  </div>
+  <form class="form" id="enquiry">
+   <h3>Send an enquiry</h3>
+   <div class="two"><div><label for="f-name">Full name *</label><input id="f-name" required autocomplete="name"></div><div><label for="f-org">Organisation *</label><input id="f-org" required autocomplete="organization"></div></div>
+   <div class="two"><div><label for="f-email">Business e-mail *</label><input id="f-email" type="email" required autocomplete="email"></div><div><label for="f-pcs">Number of PCs *</label><input id="f-pcs" type="number" min="1" required></div></div>
+   <label for="f-ind">Industry</label><select id="f-ind"><option>Banking recovery agency</option><option>NBFC service provider</option><option>BPO / call centre</option><option>Other business</option></select>
+   <label for="f-msg">What do you need?</label><textarea id="f-msg" rows="3"></textarea>
+   <button class="btn" type="submit">Send Enquiry on WhatsApp</button>
+   <small>Opens WhatsApp with your message filled in. Review it and tap Send. Nothing is stored on this website.</small>
+  </form>
+ </div>
+</section>
+</main>
+
+<footer>
+ <div class="wrap">
+  <div class="cols">
+   <div><a class="brand" href="#top"><img src="assets/shield.png" alt=""><span>ENFORIX<small>BY AMETECS</small></span></a><p>Windows endpoint security and audit evidence for Indian businesses.</p><p style="font-size:13px">Ametecs India Private Limited<br>Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084</p></div>
+   <div><h4>Product</h4><a href="#features">Features</a><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#trial">Free trial</a><a href="assets/brochure.pdf">Brochure</a></div>
+   <div><h4>Customers</h4><a href="https://portal.enforix.in/signup">Start free trial</a><a href="https://portal.enforix.in/signin">Customer portal</a><a href="#faq">FAQ</a><a href="contact.html">Contact us</a><a href="mailto:sales@ametecsindia.com">sales@ametecsindia.com</a></div>
+   <div><h4>Legal</h4><a href="privacy-policy.html">Privacy Policy</a><a href="terms.html">Terms and Conditions</a><a href="refund-policy.html">Refund and Cancellation</a><a href="subscription-billing-policy.html">Subscription and Billing</a><a href="shipping-delivery-policy.html">Shipping and Delivery</a></div>
+  </div>
+  <div class="base"><span>© <span id="yr">2026</span> Ametecs India Private Limited. All rights reserved. · <a href="mailto:sales@ametecsindia.com" style="display:inline">sales@ametecsindia.com</a></span><span>Windows is a trademark of Microsoft Corporation.</span></div>
+ </div>
+</footer>
+
+<script>
+// ---- PRICING: edit only this line. Price per PC per year, in rupees, before GST. ----
+// Keep in step with the Standard licence price in Central → Plans & pricing (the portal charges what Central says).
+const PRICE = 999;
+// ---- end of pricing block ----
+const WA='https://wa.me/919000098877?text=';
+const inr=(n,d=0)=>'₹'+n.toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d});
+const qty=document.getElementById('qty');
+document.getElementById('unit').textContent=inr(PRICE);
+document.getElementById('permonth').textContent='Equivalent to '+inr(Math.floor(PRICE*100/12)/100,PRICE%12?2:0)+' per month, billed annually.';
+function calc(){
+ const n=Math.min(100000,Math.max(1,Math.floor(+qty.value||1))),s=n*PRICE,g=Math.round(s*18)/100,d=g%1?2:0;
+ document.getElementById('sub').textContent=inr(s);document.getElementById('gst').textContent=inr(g,d);document.getElementById('tot').textContent=inr(s+g,d);
+ document.getElementById('buy').href='https://portal.enforix.in/buy?seats='+n;
+}
+qty.oninput=calc;calc();
+document.getElementById('quote').onclick=()=>{const f=document.getElementById('f-pcs');if(f)f.value=Math.max(1,Math.floor(+qty.value||1))};
+
+const I={usb:'<path d="M12 3v15m-4-4 4 4 5-5M12 3l-3 3m3-3 3 3M8 14V9m9 4V8"/><circle cx="12" cy="20" r="2"/>',globe:'<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',app:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',monitor:'<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5m-5 0h10"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2m10-10 2-2"/>',file:'<path d="M6 2h8l5 5v15H6zM14 2v6h5M9 14l2 2 5-5"/>',lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',key:'<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3"/>',layers:'<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/>'};
+const F=[['usb','Device control','Control what plugs into each PC.',['Block or read-only USB drives and SD cards','Block phone file transfer','Allow approved devices by ID']],
+['globe','Website control','Keep browsing to what work needs.',['Block sites and categories in Chrome and Edge','Allow bank portals and Google Meet','Same rules on every PC']],
+['app','Application rules','Stop risky tools before they run.',['Block remote-access tools','Block unapproved installers and scripts','Approved remote support allowed']],
+['monitor','Security posture','See the real state of every PC.',['Windows updates and antivirus','Firewall, BitLocker and Secure Boot','Password and screen-lock policy']],
+['settings','Templates and exceptions','Configure once, approve what is needed.',['Banking and NBFC templates','Permanent or time-limited exceptions','Preview impact before applying']],
+['layers','Audit mode and rollback','Change safely, even on busy PCs.',['Watch-only audit mode first','Every change backed up','Automatic rollback if checks fail']],
+['file','Reports and evidence','Proof your auditor can check.',['PDF assessment report per PC','Signed evidence file','Tamper-evident event log']],
+['lock','Tamper protection','Employees cannot just switch it off.',['Separate ENFORIX administrator','Recovery key for lost passwords','Protected background service']],
+['key','Licences and updates','Simple to buy, renew and update.',['Online or offline activation','Renew without reinstalling','Signed automatic updates']]];
+document.getElementById('featuregrid').innerHTML=F.map(([i,t,d,l])=>`<article class="feature"><div class="ico"><svg viewBox="0 0 24 24">${I[i]}</svg></div><h3>${t}</h3><p>${d}</p><ul>${l.map(x=>`<li>${x}</li>`).join('')}</ul></article>`).join('');
+document.getElementById('reportrows').innerHTML=[['USB storage restriction','PASS'],['Website control','PASS'],['Antivirus protection','PASS'],['Windows Firewall','PASS'],['Disk encryption','FAIL','block'],['Security updates','REVIEW','review']].map(([a,b,c])=>`<div class="row">${a}<span class="tag ${c||''}">${b}</span></div>`).join('');
+const Q=[['Do I need a server?','No. ENFORIX runs on each Windows PC on its own. Ametecs hosts the licence and update service, so you have nothing to install or maintain centrally.'],
+['Which Windows versions are supported?','Windows 11 and Windows 10 22H2 (including LTSC 2021), 64-bit, Pro, Enterprise or Education editions. Windows Home editions do not support all device controls.'],
+['Will Google Meet, Teams and our bank portals keep working?','Yes. Approved websites and devices are part of every policy. You choose what is allowed, and audit mode shows what would be blocked before you enforce anything.'],
+['Does ENFORIX monitor employees?','No. It does not take screenshots, record the screen, log keystrokes, use the camera or microphone, or track productivity.'],
+['Does it replace our antivirus?','No. ENFORIX works alongside your antivirus. It checks that the antivirus is running and up to date, and adds device, website and policy controls.'],
+['Is ENFORIX RBI certified?','No. ENFORIX helps you apply endpoint controls and produce evidence of them. What your bank or auditor requires, and your own responsibilities, must be checked separately.'],
+['How does the licence work?','One annual licence per PC, with every feature included. Buy and renew in the customer portal; renewal needs no reinstallation. You get a GST invoice for every payment.'],
+['What happens when the trial or subscription ends?','You are reminded before it ends. If you renew in time nothing changes. If it lapses, enforcement stops until you renew, and your settings are kept.'],
+['Can we use it on PCs without internet?','Yes. Controls are enforced locally, and PCs without internet can be activated with an offline activation file from the portal.']];
+document.getElementById('faqs').innerHTML=Q.map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('');
+document.getElementById('enquiry').onsubmit=e=>{e.preventDefault();const v=id=>document.getElementById(id).value.trim();
+ const t=`Hello Ametecs, I would like to know more about ENFORIX.\nName: ${v('f-name')}\nOrganisation: ${v('f-org')}\nE-mail: ${v('f-email')}\nPCs: ${v('f-pcs')}\nIndustry: ${v('f-ind')}\nRequirements: ${v('f-msg')||'-'}`;
+ window.open(WA+encodeURIComponent(t),'_blank','noopener')};
+const h=document.getElementById('top'),m=document.getElementById('menu');m.onclick=()=>{const o=h.classList.toggle('open');m.setAttribute('aria-expanded',o)};h.querySelectorAll('.links a,.cta a').forEach(a=>a.onclick=()=>h.classList.remove('open'));
+document.getElementById('yr').textContent=new Date().getFullYear();
+</script>
+</body>
+</html>

@@ -47,6 +47,11 @@ const (
 	StateExpiringSoon State = "expiring_soon"
 	StateGrace        State = "grace_period"
 	StateExpired      State = "expired"
+	// Set by the PC from the licence server's answer (not from dates): Central
+	// revoked, released or moved this PC's licence. Treated like expired.
+	StateRevoked     State = "revoked"
+	StateReleased    State = "released"
+	StateTransferred State = "transferred"
 )
 
 type Status struct {
@@ -56,6 +61,7 @@ type Status struct {
 	GraceEnds     time.Time `json:"grace_ends,omitempty"`
 	Reason        string    `json:"reason,omitempty"`
 	ReminderDue   int       `json:"reminder_due,omitempty"` // which reminder threshold (30/15/7/3/1/0) is current
+	CheckedAt     time.Time `json:"checked_at,omitempty"`   // last answer from the licence server (set by the agent)
 }
 
 // Reminders (days before expiry). Configurable in Central; defaults per brief.
@@ -95,9 +101,11 @@ func Verify(env *sign.Envelope, issuers sign.Keyring, device crypto.PublicKey, n
 
 func Classify(l *Licence, now time.Time) Status {
 	s := Status{Licence: l, GraceEnds: l.ValidUntil.AddDate(0, 0, l.GraceDays)}
-	days := int(l.ValidUntil.Sub(now).Hours() / 24)
-	if l.ValidUntil.After(now) && l.ValidUntil.Sub(now) < 24*time.Hour {
-		days = 0
+	// Whole days left, rounded up: 2 days 23 hours is 3 days (a 3-day trial
+	// read "2" an hour after it started). 0 once the end has passed.
+	days := 0
+	if left := l.ValidUntil.Sub(now); left > 0 {
+		days = int((left + 24*time.Hour - 1) / (24 * time.Hour))
 	}
 	s.DaysRemaining = days
 	switch {
@@ -143,7 +151,7 @@ func (s Status) Entitled(f Feature) bool {
 	switch s.State {
 	case StateActive, StateExpiringSoon, StateGrace:
 		return true
-	case StateExpired:
+	case StateExpired, StateRevoked, StateReleased, StateTransferred:
 		return f == FeatSignedEvidence
 	}
 	return false

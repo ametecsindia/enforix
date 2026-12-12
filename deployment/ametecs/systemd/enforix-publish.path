@@ -1,0 +1,8 @@
+[Unit]
+Description=ENFORIX: sign automatic updates published from Central
+
+[Path]
+PathExists=/srv/enforix/updates/v1/stable/publish-request.json
+
+[Install]
+WantedBy=multi-user.target

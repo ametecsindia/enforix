@@ -1,0 +1,13 @@
+[Unit]
+Description=ENFORIX: sign the automatic update requested in Central
+# Runs as root only to read /root/enforix-keys/update.key; the web service never reads the key.
+
+[Service]
+Type=oneshot
+ExecStart=/opt/enforix/bin/enfx-keytool publish -key /root/enforix-keys/update.key -dir /srv/enforix/updates/v1/stable -url https://updates.enforix.in/v1/stable/
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/enforix/updates/v1/stable
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes

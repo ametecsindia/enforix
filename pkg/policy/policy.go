@@ -104,7 +104,38 @@ func domainMatch(rule, host string, exact bool) bool {
 	if host == rule {
 		return true
 	}
+	if !strings.Contains(rule, ".") { // bare name: the same name with any ending
+		for _, d := range ExpandDomain(rule) {
+			if domainMatch(d, host, exact) {
+				return true
+			}
+		}
+		return false
+	}
 	return !exact && strings.HasSuffix(host, "."+rule)
+}
+
+// AnyEndings are the endings a bare website name ("youtube", no dot) covers: user ask 2026-12-12,
+// "once any name is entered, it should block all its extensions". Chrome and Edge URL lists have no
+// wildcard for the ending, so each name is written once per ending.
+// ponytail: fixed list of common endings (incl. India and neighbours); Chrome reads at most 1000 list
+// entries, so ~16 bare names fit. Upgrade path: a browser extension that matches any ending.
+var AnyEndings = strings.Fields(`com net org info biz co io ai app me tv xyz online site live club store shop
+	in co.in net.in org.in us uk co.uk org.uk ca au com.au de fr it es nl ru jp co.jp cn com.cn br com.br
+	ae sg com.sg pk com.pk bd com.bd lk np id co.id my com.my ph com.ph tr kr eu ch se pl be ie nz co.nz za co.za`)
+
+// ExpandDomain returns the domains a website entry stands for: a bare name gives one per ending,
+// anything with a dot is itself.
+func ExpandDomain(d string) []string {
+	d = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
+	if d == "" || strings.Contains(d, ".") {
+		return []string{d}
+	}
+	out := make([]string, len(AnyEndings))
+	for i, e := range AnyEndings {
+		out[i] = d + "." + e
+	}
+	return out
 }
 
 // Scope restricts which Windows users a rule/exception applies to. Empty
@@ -348,7 +379,7 @@ func (p *Policy) Validate() []Issue {
 			add("error", r.ID, "expiry before effective date")
 		}
 		if c.Status != Implemented && c.Status != Verified && r.Action != Allow {
-			add("warning", r.ID, "%s enforcement is %s in this build; rule will be reported UNSUPPORTED/NOT VERIFIED", r.Category, c.Status)
+			add("warning", r.ID, "%s is not available in this version of ENFORIX: the rule is kept, but nothing is blocked", c.Title)
 		}
 		if r.Scope.userSpecific() && c.Method != BrowserPolicy && c.Module == ModDevice {
 			add("warning", r.ID, "%s is enforced machine-wide; user scope cannot be honoured", r.Category)

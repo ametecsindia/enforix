@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"enforix.in/enforix/pkg/agent"
+	"enforix.in/enforix/pkg/applog"
 	"enforix.in/enforix/pkg/diag"
 	"enforix.in/enforix/pkg/evidence"
 	"enforix.in/enforix/pkg/ipc"
@@ -32,16 +34,18 @@ const usage = `ENFORIX by AMETECS - enforixctl
   exception remove -id ID -reason R
   events   [-kind security|admin] [-days N]
   verify                                   re-verify enforcement and log integrity
-  report   [-out DIR]                      endpoint assessment: PDF, CSV and signed .enfxevidence
+  report   [-out DIR] [-type T|all]          endpoint assessment: PDF, CSV and signed .enfxevidence
   org      -name N [-branch B] [-asset A]
   asset    [-assigned_user U] [-employee_id E] [-designation D] [-department D] [-location L]
            [-email E] [-phone P] [-manager M] [-manager_email E] [-remarks R]   PC assignment details
   assess                                   run the Windows security assessment now
   licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
-  recovery enter -reason R | exit
+  recovery enter -reason R [-for HH:MM:SS|2d|90m] [-from T -until T] | exit
+  logs [-lines N] [-level WARN|ERROR] [-find TEXT]  Application log: newest service messages
   diagnostics [-out DIR]                   support zip (no personal data); default: current folder
   uninstall-authorize         allow uninstalling ENFORIX for 15 minutes (ENFORIX administrator)
-  admin    status | create | password | recovery-key | reset-key | reset-email
+  lan      status | share COLLECTOR-ID | stop | collect [-out DIR] PC...   office network reports
+  admin    status | create | password | change | recovery-key | reset-key | reset-email
            ENFORIX administrator account (separate from Windows accounts)
 `
 
@@ -88,6 +92,8 @@ func main() {
 		show(do("templates.list", nil))
 	case "preview":
 		show(do("policy.preview", source(args)))
+	case "current":
+		show(do("policy.current", nil))
 	case "apply":
 		fs := flag.NewFlagSet("apply", flag.ExitOnError)
 		audit := fs.Bool("audit", false, "audit mode")
@@ -122,22 +128,45 @@ func main() {
 		days := fs.Int("days", 7, "days")
 		fs.Parse(args)
 		show(do("events.list", map[string]any{"kind": *kind, "days": *days}))
+	case "logs":
+		fs := flag.NewFlagSet("logs", flag.ExitOnError)
+		n := fs.Int("lines", 200, "lines")
+		lv := fs.String("level", "", "WARN (warnings and errors) or ERROR")
+		q := fs.String("find", "", "only lines containing this text")
+		fs.Parse(args)
+		var r applog.Result
+		json.Unmarshal(do("logs.tail", map[string]any{"lines": *n, "level": *lv, "query": *q}), &r)
+		if !r.Exists {
+			fmt.Println(r.Note)
+		}
+		fmt.Println(r.Text)
 	case "verify":
 		show(do("verify.run", nil))
 	case "report":
 		fs := flag.NewFlagSet("report", flag.ExitOnError)
 		out := fs.String("out", ".", "output directory")
-		kind := fs.String("type", "endpoint-assessment", "report type: "+kindList())
+		kind := fs.String("type", "endpoint-assessment", "report type: all, "+kindList())
 		fs.Parse(args)
-		var r agent.ReportFiles
-		if err := json.Unmarshal(do("report.generate", map[string]string{"kind": *kind}), &r); err != nil || r.ReportID == "" {
-			fail("unexpected report response from the ENFORIX service")
+		var rs []agent.ReportFiles
+		if *kind == "all" {
+			json.Unmarshal(do("report.generate_all", nil), &rs)
+		} else {
+			var r agent.ReportFiles
+			json.Unmarshal(do("report.generate", map[string]string{"kind": *kind}), &r)
+			rs = append(rs, r)
 		}
-		base := r.ReportID + "-" + *kind
-		write(filepath.Join(*out, base+".pdf"), r.PDF)
-		write(filepath.Join(*out, base+".csv"), r.CSV)
-		write(filepath.Join(*out, base+".enfxevidence"), r.Evidence)
-		fmt.Println("evidence SHA-256:", r.SHA256)
+		for _, r := range rs {
+			if r.ReportID == "" {
+				fail("unexpected report response from the ENFORIX service")
+			}
+			base := r.ReportID + "-" + r.Kind
+			write(filepath.Join(*out, base+".pdf"), r.PDF)
+			write(filepath.Join(*out, base+".csv"), r.CSV)
+			if r.Evidence != nil {
+				write(filepath.Join(*out, base+".enfxevidence"), r.Evidence)
+			}
+			fmt.Println("evidence SHA-256:", r.SHA256)
+		}
 	case "org":
 		fs := flag.NewFlagSet("org", flag.ExitOnError)
 		n, b, a := fs.String("name", "", ""), fs.String("branch", "", ""), fs.String("asset", "", "")
@@ -154,6 +183,8 @@ func main() {
 		}
 	case "admin":
 		adminCmd(arg(args, 0))
+	case "lan":
+		lanCmd(args)
 	case "uninstall-authorize":
 		show(do("uninstall.authorize", nil))
 		fmt.Println("Uninstall is allowed for 15 minutes: Windows Settings > Apps > ENFORIX > Uninstall, or msiexec /x.")
@@ -164,8 +195,20 @@ func main() {
 		}
 		fs := flag.NewFlagSet("recovery", flag.ExitOnError)
 		reason := fs.String("reason", "", "why enforcement must be suspended")
+		dur := fs.String("for", "1h", "how long: HH:MM:SS, a number of days like 2d, or 90m (enforcement resumes by itself)")
+		from := fs.String("from", "", "start later, e.g. 2026-12-20T18:00:00+05:30 (needs -until)")
+		until := fs.String("until", "", "end, e.g. 2026-12-21T09:00:00+05:30 (instead of -for)")
 		fs.Parse(args[min(1, len(args)):])
-		show(do("recovery.enter", map[string]string{"reason": *reason}))
+		in := map[string]any{"reason": *reason, "from": *from, "until": *until}
+		if *until == "" {
+			secs, err := parseFor(*dur)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			in["seconds"] = secs
+		}
+		show(do("recovery.enter", in))
 	default:
 		fmt.Print(usage)
 		os.Exit(2)
@@ -334,4 +377,60 @@ func kindList() string {
 		ks = append(ks, k.ID)
 	}
 	return strings.Join(ks, ", ")
+}
+
+// lanCmd: office network reports (same commands as the Office Network Reports page).
+func lanCmd(args []string) {
+	var cur struct {
+		Settings agent.LANSettings `json:"settings"`
+	}
+	json.Unmarshal(do("lan.get", nil), &cur)
+	s := cur.Settings
+	switch arg(args, 0) {
+	case "status", "":
+		show(do("lan.get", nil))
+	case "share":
+		s.Share, s.Collector = true, arg(args, 1)
+		show(do("lan.set", s))
+	case "stop":
+		s.Share = false
+		show(do("lan.set", s))
+	case "collect":
+		fs := flag.NewFlagSet("lan collect", flag.ExitOnError)
+		out := fs.String("out", ".", "output directory")
+		fs.Parse(args[1:])
+		if fs.NArg() > 0 {
+			s.PCs = fs.Args()
+			do("lan.set", s)
+		}
+		var r agent.LANResult
+		json.Unmarshal(do("lan.collect", nil), &r)
+		base := filepath.Join(*out, "ENFORIX-office-report-"+time.Now().Format("2006-01-02-1504"))
+		write(base+".pdf", r.PDF)
+		write(base+".csv", r.CSV)
+		for _, e := range r.Endpoints {
+			fmt.Printf("%-22s %-18s %s\n", e.Computer, e.State, e.Reason)
+		}
+	default:
+		fail("usage: enforixctl lan status | share COLLECTOR-ID | stop | collect [-out DIR] PC...")
+	}
+}
+
+// parseFor reads -for: HH:MM:SS, "<n>d" days, or a Go duration (90m, 2h30m).
+func parseFor(v string) (int64, error) {
+	var h, m, sec int64
+	if n, _ := fmt.Sscanf(v, "%d:%d:%d", &h, &m, &sec); n == 3 && !strings.ContainsAny(v, "dhms") {
+		return h*3600 + m*60 + sec, nil
+	}
+	if d, ok := strings.CutSuffix(v, "d"); ok {
+		var n int64
+		if _, err := fmt.Sscanf(d, "%d", &n); err == nil && n > 0 {
+			return n * 86400, nil
+		}
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("-for %q: use HH:MM:SS, a number of days like 2d, or 90m", v)
+	}
+	return int64(d / time.Second), nil
 }
