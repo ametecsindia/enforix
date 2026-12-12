@@ -63,7 +63,7 @@ h1 .info{width:20px;height:20px;font-size:13px}
 
 .logbox{background:#0b1220;color:#d6e2f0;border-radius:10px;padding:12px;font:11px/1.55 Consolas,"Cascadia Mono",monospace;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin:10px 0 4px}
 
-.savebar{margin:0 28px 12px;padding:10px 14px;border-radius:8px;font-weight:600}
-.savebar.ok{background:#e7f7ee;color:#11703f;border:1px solid #9fdcb8}
+.savebar{position:sticky;top:0;z-index:6;margin:0 28px 12px;padding:12px 16px;border-radius:8px;font-weight:600;font-size:15px;box-shadow:0 4px 14px rgba(16,42,67,.18);animation:sbin .25s ease-out}@keyframes sbin{from{opacity:0;transform:translateY(-6px)}}
+.savebar.ok{background:#14804a;color:#fff;border:1px solid #11703f}
 .savebar.e{background:#fdecec;color:#a11b1b;border:1px solid #f1b1b1}
 tr.newrow td{background:#fff7d6;transition:background 2s}

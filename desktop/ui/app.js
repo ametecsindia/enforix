@@ -147,8 +147,10 @@ function deviceCategory(d) {
   return null;
 }
 // Domain typed by a person -> plain host name (no https://, www., path or port).
-const normDomain = (v) => String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#:].*$/, '').replace(/^www\./, '').replace(/\.$/, '');
-const validDomain = (d) => /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(d);
+const normDomain = (v) => String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#:].*$/, '').replace(/^www\./, '').replace(/\.\*$/, '').replace(/\.$/, '');
+// A bare name ("youtube") covers every ending: youtube.com, youtube.in, youtube.co.uk… (user ask 2026-12-12).
+const validDomain = (d) => /^[a-z0-9-]+((\.[a-z0-9-]+)*\.[a-z]{2,})?$/.test(d) && !/^-|-$/.test(d);
+const bareName = (d) => !!d && !d.includes('.');
 // Shrinks a logo picture in the page so any size can be chosen (the service accepts up to 512 KB).
 async function shrinkLogo(f) {
   if (f.size <= 500 * 1024) return fileToB64(f);
@@ -285,7 +287,7 @@ function resultFor(cat) {
 }
 // Plain description of what a rule or exception points at (tester 2026-12-10: no "domain: x" style text).
 const targetText = (t) => { t = t || {}; const out = [];
-  if (t.domain) out.push(t.domain); if (t.web_category) out.push('Website category: ' + t.web_category.replace(/_/g, ' '));
+  if (t.domain) out.push(bareName(t.domain) ? t.domain + ' (every ending: .com, .in, .co.uk and more)' : t.domain); if (t.web_category) out.push('Website category: ' + t.web_category.replace(/_/g, ' '));
   if (t.path) out.push(t.path); if (t.product_name) out.push(t.product_name); if (t.publisher) out.push('by ' + t.publisher); if (t.file_hash) out.push('file fingerprint ' + t.file_hash.slice(0, 12) + '…');
   if (t.package_family) out.push(t.package_family);
   if (t.vendor_id) out.push(`USB ID ${t.vendor_id}${t.product_id ? ':' + t.product_id : ''}`); if (t.serial) out.push('serial ' + t.serial);
@@ -338,32 +340,20 @@ function addItem(p, cat, target, action, title) {
   p.rules.push({ id: nextId(p, cat), category: cat, title: title || `${actionLabel[action]}: ${targetText(target)}`, target, action, priority: 100, audit: true });
 }
 
-// Draft -> Validate/Preview -> confirm -> Apply -> Verify result
+// No pop-up (tester 2026-12-12: "users will not understand Windows registry values"): validate, back up,
+// apply and verify in one click; the result is the green "Settings saved" line. The exact Windows and
+// browser values written, conflicts and notes go to Help & Support > Application log (service side).
 async function previewAndApply(src, title) {
   const pv = await api('policy.preview', src);
-  const errs = (pv.issues || []).filter((i) => i.severity === 'error'); const warns = (pv.issues || []).filter((i) => i.severity !== 'error');
-  const list = (a, cls) => a.length ? `<ul class="clean ${cls || ''}">${a.map((x) => `<li>${esc(typeof x === 'string' ? x : `${x.ref}: ${x.message}`)}</li>`).join('')}</ul>` : '<p class="muted">None</p>';
-  const m = modal(`<h3>Policy impact preview — ${esc(title)}</h3>
-    ${errs.length ? `<div class="note e"><b>Validation errors — cannot apply</b>${list(errs)}</div>` : ''}
-    <h4>Windows settings that will change (${(pv.changes || []).length})</h4>${list(pv.changes || [])}
-    <h4>Conflicts with other policy sources (left untouched)</h4>${list(pv.conflicts || [])}
-    <h4>Notes and limitations</h4>${list([...(pv.notes || []), ...warns])}
-    <div class="note">A backup of every affected setting is taken before applying. If verification finds a mismatch the change is rolled back automatically.</div>
-    <div class="row"><button class="p" id="go" ${errs.length ? 'disabled' : ''}>Back up, apply and verify</button><button data-close>Cancel</button></div>`);
-  return new Promise((resolve) => {
-    m.querySelector('#go').onclick = async () => {
-      m.querySelector('#go').disabled = true; m.querySelector('#go').innerHTML = '<span class="spin"></span> Applying…';
-      try {
-        const r = await api('policy.apply', src); m.remove(); showApplyResult(r, title); resolve(r);
-      } catch (e) { m.remove(); toast(e.message, true); resolve(null); }
-    };
-  });
+  const errs = (pv.issues || []).filter((i) => i.severity === 'error');
+  if (errs.length) { flash('Not saved: ' + title + '. ' + errs.map((x) => x.message).join('; '), false); return null; }
+  const r = await api('policy.apply', src); showApplyResult(r, title); return r;
 }
 // No pop-ups for routine changes (tester 2026-12-11): the result is one line at the top of the page,
 // green when saved, red with the reason when Windows did not accept it (the change is then undone).
 function showApplyResult(r, title) {
   S.verify = null; // settings changed: the next page checks them again
-  if (r && r.status === 'applied') S.flash = { ok: true, text: 'Changes saved' + (title ? ': ' + title : '') + '.' };
+  if (r && r.status === 'applied') S.flash = { ok: true, text: 'Settings saved' + (title ? ': ' + title : '') + '. In force on this PC now.' };
   else {
     const bad = ((r && r.controls) || []).filter((c) => c.status === 'FAIL').map((c) => String(c.title).replace(/_/g, ' '));
     S.flash = { ok: false, text: 'Not saved' + (title ? ': ' + title : '') + '. ' + ((r && r.error) || (bad.length ? 'Windows did not accept: ' + bad.join(', ') + '. The change was undone.' : 'The change was undone.')) };
@@ -517,13 +507,13 @@ PAGES.web = modulePage('web', 'Web & Internet Control', 'Which websites open in 
     <div class="card"><h3>Allowed websites (${allowed.length + exc.length})</h3><p class="muted">${onlyAllowed ? 'Only these open. Everything else is blocked.' : 'Always open, even if a blocked category lists them.'} To stop file uploads, use "File uploads from Chrome and Edge" at the top: it applies to all websites, because the browsers cannot block uploads for one website only.</p>
       ${siteRows(allowed, onlyAllowed ? 'No website is allowed yet: in this mode every website is blocked. Add your business websites.' : 'None. Add a website that must always open, for example your bank portal.')}
       ${exc.length ? `<p class="muted" style="margin-top:8px">Also allowed by approved exceptions: ${exc.map((e) => `<span class="mono">${esc(e.target.domain)}</span>${e.expires_at ? ` (until ${IST(e.expires_at)})` : ''}`).join(', ')}</p>` : ''}
-      ${addRow('allow', 'Website to allow, e.g. yourbank.com')}</div>
+      ${addRow('allow', 'Website to allow, e.g. yourbank.com or yourbank')}</div>
     <div class="card"><h3>Blocked websites</h3>${onlyAllowed ? '<p><b>Every website that is not in the Allowed list.</b></p>' : `<p class="muted">These websites do not open in Chrome or Edge.</p>
       ${siteRows(blocked, 'No single website is blocked.')}
       ${blockedCats.length ? `<p style="margin-top:8px"><b>Plus every website in these blocked categories:</b></p><ul class="clean">${blockedCats.map((c) => `<li><b>${esc(c.replace(/_/g, ' '))}</b> (${(lists[c] || []).length} sites)<details><summary class="muted"><small>Show the websites</small></summary><small class="mono">${esc((lists[c] || []).join(', '))}</small></details></li>`).join('')}</ul>` : '<p class="muted">No category is blocked.</p>'}
       ${auditCats.length ? `<p class="muted">Reported but not blocked: ${esc(auditCats.map((c) => c.replace(/_/g, ' ')).join(', '))}.</p>` : ''}
-      ${addRow('block', 'Website to block, e.g. example.com')}`}</div></div>
-  <div class="card" style="margin-top:16px"><h3>Test a website</h3><div class="row"><input id="testsite" placeholder="e.g. youtube.com" style="flex:1"><button id="testgo">Check</button></div><div id="testres" style="margin-top:8px"></div></div>
+      ${addRow('block', 'Website to block, e.g. youtube (every ending) or youtube.com')}`}</div></div>
+  <div class="card" style="margin-top:16px"><h3>Test a website</h3><div class="row"><input id="testsite" placeholder="e.g. youtube or youtube.com" style="flex:1"><button id="testgo">Check</button></div><div id="testres" style="margin-top:8px"></div></div>
   ${isAdmin() ? `<div class="grid g2" style="margin-top:16px">
     <div class="card"><h3>Add common websites</h3><p class="muted">Ready-made lists of well-known websites. Tick the ones you want, then add them to Allowed or Blocked.</p>
       <select id="cgroup" style="width:100%">${Object.keys(COMMON_SITES).map((g) => `<option>${esc(g)}</option>`).join('')}</select>
@@ -564,7 +554,7 @@ PAGES.policies = async () => {
   <div class="card"><h3>Effective policy</h3>${cur ? `<p><b>${esc(cur.name)}</b> v${esc(cur.version)} · mode <b>${esc(cur.mode)}</b> · ${cur.rules.length} rules · ${(cur.exceptions || []).length} exceptions ${S.current.next_change ? `· next scheduled change ${IST(S.current.next_change)}` : ''}</p>` : '<p class="muted">No policy applied.</p>'}</div>
   <div class="grid g2" style="margin-top:16px">${ts.map((t) => `<div class="card"><h3>${esc(t.Name)} <span class="tag">v${esc(t.Version)}</span></h3><p>${esc(t.Applicability)}</p>
     <p class="muted">${t.Rules} rules · default mode ${esc(t.Mode)}</p><details><summary class="muted">Things to know</summary><ul class="clean">${t.Limitations.map((l) => `<li><small>${esc(l)}</small></li>`).join('')}</ul></details>
-    ${t.Locked ? `<div class="row" style="margin-top:10px"><span class="tag plan">Available in the ${esc(t.Locked)} plan</span></div>` : isAdmin() ? `<div class="row" style="margin-top:10px"><button data-tmpledit="${t.ID}">View and edit</button><button data-tmpl="${t.ID}" data-mode="audit">Preview in audit mode</button><button class="p" data-tmpl="${t.ID}" data-mode="enforce">Review and enforce</button></div>` : ''}</div>`).join('')}</div>
+    ${t.Locked ? `<div class="row" style="margin-top:10px"><span class="tag plan">Available in the ${esc(t.Locked)} plan</span></div>` : isAdmin() ? `<div class="row" style="margin-top:10px"><button data-tmpledit="${t.ID}">View and edit</button><button data-tmpl="${t.ID}" data-tname="${esc(t.Name)}" data-mode="audit">Try in audit mode</button><button class="p" data-tmpl="${t.ID}" data-tname="${esc(t.Name)}" data-mode="enforce">Enforce</button></div>` : ''}</div>`).join('')}</div>
   <div class="card" style="margin-top:16px"><h3>Version history</h3><table><tr><th>#</th><th>Policy</th><th>Status</th><th>By</th><th>When</th></tr>${hist.map((h) => `<tr><td>${h.seq}</td><td>${esc(h.policy_id)} v${esc(h.version)}</td><td>${esc(h.status)}</td><td>${esc(h.actor)}</td><td>${IST(h.created_at)}</td></tr>`).join('')}</table></div></div>`;
 };
 // Exceptions (tester 2026-12-10: "the list is completely mixed up"): pick what kind of thing first, then only
@@ -830,15 +820,15 @@ async function editTemplate(id) {
       ${sec('app', 'Applications', 'No applications in this template.')}
       <div class="row"><input id="tapp" placeholder="Program file, e.g. firefox.exe"><select id="taact"><option value="block">Block</option><option value="audit">Record only</option><option value="allow">Allow</option></select><button id="taadd">Add application</button></div>
       <p class="muted"><small>Programs are matched by their original file name (shown in the program's Properties → Details). Blocking uses Windows App Control.</small></p></div>
-      <div class="row" style="margin-top:12px"><button data-tgo="audit">Preview in audit mode</button><button class="p" data-tgo="enforce">Review and enforce</button><button data-close>Cancel</button></div>`;
+      <div class="row" style="margin-top:12px"><button data-tgo="audit">Try in audit mode</button><button class="p" data-tgo="enforce">Enforce</button><button data-close>Cancel</button></div>`;
     m.querySelectorAll('[data-ti]').forEach((s) => s.onchange = () => { p.rules[+s.dataset.ti].action = s.value; });
     m.querySelectorAll('[data-tdel]').forEach((b) => b.onclick = () => { p.rules.splice(+b.dataset.tdel, 1); draw(); });
-    m.querySelector('#tdadd').onclick = () => { const d = normDomain(m.querySelector('#tdom').value); if (!validDomain(d)) return toast('Enter a website like example.com', true);
+    m.querySelector('#tdadd').onclick = () => { const d = normDomain(m.querySelector('#tdom').value); if (!validDomain(d)) return toast('Enter a website name like youtube, or an address like example.com', true);
       try { addItem(p, 'web_domain', { domain: d }, m.querySelector('#tdact').value); draw(); } catch (e) { toast(e.message, true); } };
     m.querySelector('#taadd').onclick = () => { const f = m.querySelector('#tapp').value.trim().replace(/^.*[\\/]/, '');
       if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) return toast('Enter the program file name, for example firefox.exe', true);
       try { addItem(p, 'app_execution', { path: f }, m.querySelector('#taact').value, 'Application: ' + f); draw(); } catch (e) { toast(e.message, true); } };
-    m.querySelectorAll('[data-tgo]').forEach((b) => b.onclick = async () => { m.remove(); await previewAndApply({ policy: p, mode: b.dataset.tgo, keep_exceptions: true }, `${p.name} (edited, ${b.dataset.tgo})`).catch((e) => toast(e.message, true)); });
+    m.querySelectorAll('[data-tgo]').forEach((b) => b.onclick = async () => { m.remove(); await previewAndApply({ policy: p, mode: b.dataset.tgo, keep_exceptions: true }, `${p.name} (${b.dataset.tgo === 'audit' ? 'audit mode' : 'enforced'})`).catch((e) => toast(e.message, true)); });
   };
   draw();
 }
@@ -872,7 +862,7 @@ function bind(page) {
   document.querySelectorAll('[data-blockdev]').forEach((b) => b.onclick = () => applyPolicyEdit((p) => addItem(p, devCat(b.dataset.class, b.dataset.blockdev), { instance_id: b.dataset.blockdev }, 'block', 'Blocked device'), 'block device'));
   document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => location.hash = b.dataset.go);
   document.querySelectorAll('[data-tmpledit]').forEach((b) => b.onclick = () => editTemplate(b.dataset.tmpledit).catch((e) => toast(e.message, true)));
-  document.querySelectorAll('[data-tmpl]').forEach((b) => b.onclick = () => previewAndApply({ template: b.dataset.tmpl, mode: b.dataset.mode, keep_exceptions: true }, `${b.dataset.tmpl} (${b.dataset.mode})`).catch((e) => toast(e.message, true)));
+  document.querySelectorAll('[data-tmpl]').forEach((b) => b.onclick = () => previewAndApply({ template: b.dataset.tmpl, mode: b.dataset.mode, keep_exceptions: true }, `${b.dataset.tname} (${b.dataset.mode === 'audit' ? 'audit mode' : 'enforced'})`).catch((e) => toast(e.message, true)));
   // Revoke asks for the reason on the row itself (QA 2026-12-11: no pop-ups).
   document.querySelectorAll('[data-delexc]').forEach((b) => b.onclick = () => {
     const td = b.parentElement; td.innerHTML = `<div class="row" style="gap:6px"><input placeholder="Reason for revoking" style="min-width:180px"><button class="d">Revoke</button><button>Cancel</button></div>`;
@@ -888,7 +878,7 @@ function bind(page) {
   on('addapp', () => { const f = $('#newapp').value.trim().replace(/^.*[\\/]/, '');
     if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) throw new Error('Enter the program file name, for example anydesk.exe');
     return applyPolicyEdit((p) => addItem(p, 'app_execution', { path: f }, $('#newappact').value, 'Application: ' + f), `${actionLabel[$('#newappact').value]} ${f}`); });
-  document.querySelectorAll('[data-addsite]').forEach((b) => b.onclick = () => { const act = b.dataset.addsite; const d = normDomain($('#add-' + act).value); if (!validDomain(d)) { toast('Enter a website like example.com', true); return; }
+  document.querySelectorAll('[data-addsite]').forEach((b) => b.onclick = () => { const act = b.dataset.addsite; const d = normDomain($('#add-' + act).value); if (!validDomain(d)) { toast('Enter a website name like youtube, or an address like example.com', true); return; }
     return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, act, `${act === 'allow' ? 'Allowed' : 'Blocked'} website: ${d}`), `${act === 'allow' ? 'allow' : 'block'} ${d}`); });
   document.querySelectorAll('[data-webmode]').forEach((b) => b.onclick = () => {
     const only = b.dataset.webmode === 'allowlist';
@@ -912,10 +902,10 @@ function bind(page) {
     m.querySelector('#upallow').onclick = () => { m.remove(); applyPolicyEdit((p) => addSites(p, ok, 'allow'), `allow ${ok.length} websites from ${f.name}`); };
     m.querySelector('#upblock').onclick = () => { m.remove(); applyPolicyEdit((p) => addSites(p, ok, 'block'), `block ${ok.length} websites from ${f.name}`); };
   });
-  on('testgo', async () => { const d = normDomain($('#testsite').value); if (!validDomain(d)) throw new Error('Enter a website like example.com');
+  on('testgo', async () => { const n = normDomain($('#testsite').value); if (!validDomain(n)) throw new Error('Enter a website name like youtube, or an address like example.com'); const d = bareName(n) ? n + '.com' : n;
     const r = await api('policy.evaluate', { category: 'web_domain', item: { domain: d } });
     $('#testres').innerHTML = `<span class="mono">${esc(d)}</span>: ${r.action === 'allow' ? '<span class="b PASS">OPENS</span>' : r.action === 'block' ? '<span class="b FAIL">BLOCKED</span>' : badge(String(r.action).toUpperCase())} <small>${esc(r.reason || '')}</small>`; });
-  on('adddom', () => { const d = normDomain($('#dom').value); if (!validDomain(d)) throw new Error('Enter a domain like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
+  on('adddom', () => { const d = normDomain($('#dom').value); if (!validDomain(d)) throw new Error('Enter a website name like youtube, or an address like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
   on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
   on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });
   on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback'), 'previous policy restored'); });
@@ -935,7 +925,7 @@ function bind(page) {
     if (kind === 'device') { category = $('#edcat').value; action = $('#edact').value; const typed = $('#edev').value.trim(), picked = (ef.querySelector('[name=edpick]:checked') || {}).value;
       const id = typed || picked; if (!id) throw new Error('Pick a device from the list, or enter its ID');
       const m = id.match(/^([0-9a-f]{4}):([0-9a-f]{4})$/i); if (m) { target.vendor_id = m[1]; target.product_id = m[2]; } else target.instance_id = id; }
-    else if (kind === 'web') { const d = normDomain($('#edom').value); if (!validDomain(d)) throw new Error('Enter a website like example.com'); category = 'web_domain'; target.domain = d; }
+    else if (kind === 'web') { const d = normDomain($('#edom').value); if (!validDomain(d)) throw new Error('Enter a website name like youtube, or an address like example.com'); category = 'web_domain'; target.domain = d; }
     else if (kind === 'app') { const f = $('#eapp').value.trim().replace(/^.*[\\/]/, ''); if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) throw new Error('Enter the program file name, for example anydesk.exe'); category = 'app_execution'; target.path = f; }
     else { category = $('#eacat').value; target.any = true; action = $('#eaact').value; }
     if (!reason) throw new Error('Enter the reason for this exception');
@@ -968,9 +958,9 @@ function bind(page) {
   });
   const lanPCs = () => ($('#lanpcs').value || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
   const lanSave = async (patch) => { const g = await api('lan.get'); return api('lan.set', { ...g.settings, ...patch }); };
-  on('lanon', async () => { await lanSave({ share: true, collector: $('#lancol').value.trim() }); setTimeout(() => flash('Changes saved: sharing is on.', true), 800); });
-  on('lanoff', async () => { await lanSave({ share: false }); setTimeout(() => flash('Changes saved: sharing is off.', true), 800); });
-  on('lansave', async () => { const s = await lanSave({ pcs: lanPCs() }); $('#lanpcs').value = (s.pcs || []).join('\n'); toast('Saved ' + (s.pcs || []).length + ' PCs'); });
+  on('lanon', async () => { await lanSave({ share: true, collector: $('#lancol').value.trim() }); setTimeout(() => flash('Settings saved: sharing is on.', true), 800); });
+  on('lanoff', async () => { await lanSave({ share: false }); setTimeout(() => flash('Settings saved: sharing is off.', true), 800); });
+  on('lansave', async () => { const s = await lanSave({ pcs: lanPCs() }); $('#lanpcs').value = (s.pcs || []).join('\n'); flash('Settings saved: ' + (s.pcs || []).length + ' PCs in the list.', true); });
   on('landisc', async (el) => { el.innerHTML = '<span class="spin"></span> Looking…'; try { const f = await api('lan.discover') || [];
     const have = new Set(lanPCs().map((x) => x.toLowerCase())); const add = f.filter((x) => !have.has(x.host.toLowerCase()));
     if (add.length) $('#lanpcs').value = lanPCs().concat(add.map((x) => x.host)).join('\n');
@@ -1004,20 +994,20 @@ function bind(page) {
   on('licimp', async () => { const f = $('#licfile').files[0]; if (!f) throw new Error('Choose the licence file'); let j = JSON.parse(await f.text()); if (j.licence) j = j.licence; const l = await api('licence.import', j); toast('Licence ' + l.state); route(); });
   on('licref', async () => { const l = await api('licence.refresh'); toast('Licence ' + l.state); route(); });
   on('licrel', async () => { if (!confirm('Release this licence? Protection continues, but this PC will be unlicensed.')) return; const r = await api('licence.release'); await saveFiles([['enforix-release-receipt.json', btoa(JSON.stringify(r.receipt))]]); toast(r.submitted_online ? 'Released' : 'Receipt saved — upload it in the portal'); route(); });
-  on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); toast('PC details saved'); });
+  on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); flash('Settings saved: PC details.', true); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
-    const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); flash('Changes saved.', true); });
+    const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); flash('Settings saved.', true); });
   on('uninst', async (el) => { if (document.getElementById('uninstHelp')) return; el.insertAdjacentHTML('afterend', '<div class="note" id="uninstHelp" style="margin-top:8px">To remove ENFORIX, open Windows <b>Settings &gt; Apps</b> (or Control Panel &gt; Programs) &gt; ENFORIX &gt; <b>Uninstall</b>. Windows asks for this ENFORIX administrator user name and password (or <b>recovery</b> and the recovery key), then removes ENFORIX.</div>'); });
-  on('logodel', async () => { await api('org.set_logo', { logo: '' }); flash('Changes saved: logo removed.', true); });
+  on('logodel', async () => { await api('org.set_logo', { logo: '' }); flash('Settings saved: logo removed.', true); });
   on('recenter', async () => { const reason = $('#recreason').value.trim(); if (!reason) throw new Error('Reason required'); if (!confirm('Remove all ENFORIX restrictions now?')) return; await api('recovery.enter', { reason }); await refreshStatus(); route(); });
   on('signin2', async () => signIn());
   on('updcheck', async () => { const r = await api('update.check'); toast(r.available ? 'ENFORIX ' + r.available.version + ' is available' : 'ENFORIX is up to date'); route(); });
   on('updinstall', async () => { if (!confirm('Install the update now? ENFORIX restarts during installation; protection stays in place.')) return; const r = await api('update.install'); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('updoffline', async () => { const r = await api('update.install_offline', { dir: $('#upddir').value.trim() }); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('chpw', async () => { const m = modal(`<h3>Change password</h3><label>Current password</label><input type="password" id="cpold" style="width:100%">${pwFields('p')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cpgo">Change</button></div>`);
-    guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); flash('Changes saved: password changed.', true); }); });
+    guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); flash('Settings saved: password changed.', true); }); });
   on('chmail', async () => { const m = modal(`<h3>Recovery e-mail</h3><p class="muted">Reset codes are sent here. Use an address the administrator can reach from another device.</p><input id="cmail" type="email" style="width:100%" value=""><div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cmgo">Save</button></div>`);
-    guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); flash('Changes saved: recovery e-mail updated.', true); }); });
+    guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); flash('Settings saved: recovery e-mail updated.', true); }); });
   on('newkey', async () => { if (!confirm('Create a new recovery key? The old key stops working.')) return; const k = await api('admin.recovery_key'); showRecoveryKey(k.recovery_key, () => refreshStatus().then(route)); });
   on('cert', async () => { await certificate(); });
   on('recexit', async () => { await api('recovery.exit'); await refreshStatus(); route(); });

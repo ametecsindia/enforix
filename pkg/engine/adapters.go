@@ -135,26 +135,31 @@ func (BrowserPolicy) Scopes() []Scope {
 	return s
 }
 
-// urlPattern converts a target to Chrome's URL filter format: "example.com"
-// matches the domain and all subdomains; ".example.com" matches exactly.
-func urlPattern(t policy.Target) string {
-	d := strings.ToLower(strings.TrimSpace(t.Domain))
-	if d == "" {
-		return ""
+// urlPatterns converts a target to Chrome's URL filter format: "example.com"
+// matches the domain and all subdomains; ".example.com" matches exactly; a bare
+// name ("youtube") becomes one entry per common ending (policy.AnyEndings).
+func urlPatterns(t policy.Target) []string {
+	if strings.TrimSpace(t.Domain) == "" {
+		return nil
 	}
+	ds := policy.ExpandDomain(t.Domain)
 	if t.ExactDomain {
-		return "." + d
+		for i := range ds {
+			ds[i] = "." + ds[i]
+		}
 	}
-	return d
+	return ds
 }
 
 func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired, []string) {
 	var block, allow []string
 	seenB, seenA := map[string]bool{}, map[string]bool{}
-	add := func(list *[]string, seen map[string]bool, p string) {
-		if p != "" && !seen[p] {
-			seen[p] = true
-			*list = append(*list, p)
+	add := func(list *[]string, seen map[string]bool, ps ...string) {
+		for _, p := range ps {
+			if p != "" && !seen[p] {
+				seen[p] = true
+				*list = append(*list, p)
+			}
 		}
 	}
 	var notes []string
@@ -176,14 +181,17 @@ func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired
 			add(&block, seenB, "*") // allow-approved-only mode
 		}
 		for _, t := range st.Blocked {
-			add(&block, seenB, urlPattern(t))
+			add(&block, seenB, urlPatterns(t)...)
 		}
 		for _, t := range st.Allowed {
-			add(&allow, seenA, urlPattern(t))
+			add(&allow, seenA, urlPatterns(t)...)
 		}
 		if len(st.ReadOnly) > 0 {
 			notes = append(notes, cat+": read-only has no meaning for websites; ignored")
 		}
+	}
+	if len(block) > 1000 || len(allow) > 1000 {
+		notes = append(notes, fmt.Sprintf("Chrome and Edge read only the first 1000 website entries (blocked %d, allowed %d); each website name without an ending counts %d", len(block), len(allow), len(policy.AnyEndings)))
 	}
 	d := Desired{}
 	for _, r := range browserRoots {

@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -341,7 +340,7 @@ func watchUSBDisks(ctx context.Context, h agent.WatchHooks) {
 		time.Sleep(6 * time.Second)
 		for _, inst := range fresh {
 			if engine.USBStorageInstances()[inst] { // still refused: try again under the new settings
-				exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "pnputil.exe"), "/restart-device", inst).Run()
+				hiddenCmd(filepath.Join(os.Getenv("SystemRoot"), "System32", "pnputil.exe"), "/restart-device", inst).Run()
 			}
 		}
 	}

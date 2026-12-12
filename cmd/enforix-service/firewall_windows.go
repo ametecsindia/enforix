@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -17,7 +16,7 @@ const lanRuleName = "ENFORIX office network reports"
 // uninstall custom action (-teardown) removes the rule.
 func lanFirewall(open bool) error {
 	netsh := filepath.Join(windowsDir(), "System32", "netsh.exe")
-	del := exec.Command(netsh, "advfirewall", "firewall", "delete", "rule", "name="+lanRuleName)
+	del := hiddenCmd(netsh, "advfirewall", "firewall", "delete", "rule", "name="+lanRuleName)
 	out, err := del.CombinedOutput()
 	if !open {
 		if err != nil && !strings.Contains(string(out), "No rules match") {
@@ -26,7 +25,7 @@ func lanFirewall(open bool) error {
 		return nil
 	}
 	exe, _ := os.Executable()
-	out, err = exec.Command(netsh, "advfirewall", "firewall", "add", "rule", "name="+lanRuleName, "dir=in", "action=allow", "protocol=TCP",
+	out, err = hiddenCmd(netsh, "advfirewall", "firewall", "add", "rule", "name="+lanRuleName, "dir=in", "action=allow", "protocol=TCP",
 		fmt.Sprintf("localport=%d", agent.LANPort), "profile=domain,private", "program="+exe, "description=ENFORIX: lets the collecting PC fetch this PC's signed assessment. Removed when sharing is turned off.").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("netsh add: %v %s", err, out)
