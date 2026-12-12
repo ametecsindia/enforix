@@ -228,7 +228,11 @@ async function route() {
 }
 const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + flashBar() + recoveryBanner();
 // Shown on every page while emergency recovery is on, so nobody wonders why rules do not apply.
-const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON</b> ${recEnd(S.status)}. ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved earlier, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '';
+// The window still runs an older ENFORIX than the service: the app was open during an update, so Windows
+// kept the old program until it is closed (user 2026-12-12 saw 0.1.12 pop-ups on a PC updated to 0.1.13).
+const staleBanner = () => { const a = window.ENFX_APP_VERSION, v = S.status && S.status.version;
+  return a && v && a !== 'dev' && a !== v ? `<div class="note e" style="margin:0 28px 12px"><b>This ENFORIX window is version ${esc(a)}, but ENFORIX ${esc(v)} is installed.</b> Close ENFORIX and open it again from the Start menu. If this message comes back, restart the PC.</div>` : ''; };
+const recoveryBanner = () => staleBanner() + (S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON</b> ${recEnd(S.status)}. ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved earlier, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '');
 
 // ---------------------------------------------------------------- helpers
 async function loadCurrent() { try { S.current = await api('policy.current'); } catch { S.current = null; } return S.current; }
@@ -810,7 +814,7 @@ PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div cl
     <pre id="lgout" class="logbox">Click Load log to read the most recent messages.</pre>
     <p class="muted"><small>Tip: if something just failed, load the log right after. The newest lines at the bottom say what went wrong.</small></p></div>` : ''}</div>`;
 PAGES.about = async () => head('About ENFORIX', '') + `<div class="wrap"><div class="card" style="text-align:center"><img src="${window.ENFX_LOGO}" style="height:150px"><h2 style="color:var(--navy);margin:8px 0 2px">Enforce. Protect. Comply.</h2>
-  <p class="muted">Version ${esc(S.status.version)} · © Ametecs India Private Limited · enforix.in</p><p>Installation ID: <b class="mono" style="font-size:14px">${esc(S.status.installation_id)}</b></p>
+  <p class="muted">Version ${esc(S.status.version)}${window.ENFX_APP_VERSION && window.ENFX_APP_VERSION !== S.status.version ? ` (this window: ${esc(window.ENFX_APP_VERSION)})` : ''} · © Ametecs India Private Limited · enforix.in</p><p>Installation ID: <b class="mono" style="font-size:14px">${esc(S.status.installation_id)}</b></p>
   <p>Built for India. Designed for Secure Business.</p>
   <p style="margin-top:14px"><b>Ametecs India Private Limited</b><br><span class="muted">Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India</span><br>enforix.in · ametecsindia.com</p><div class="note" style="text-align:left">No server. No screenshots. No surveillance. ENFORIX contains no screenshot, screen-recording, keylogging, webcam/microphone capture, browsing-history or productivity-tracking functions. ENFORIX complements your antivirus; it does not replace it. Reports are evidence, not regulatory certification.</div></div></div>`;
 
