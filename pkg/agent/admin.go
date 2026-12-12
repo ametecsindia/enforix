@@ -403,11 +403,11 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		if l := a.lockedFor(); l > 0 {
 			return nil, errLocked(l)
 		}
-		if !strings.EqualFold(strings.TrimSpace(x.User), acc.User) {
+		if !adminNameMatches(x.User, acc) {
 			a.recordFail()
 			a.logAdmin(c, "admin.login", "denied", map[string]any{"tried_user": strings.TrimSpace(x.User)})
 			// The name is not secret (admin.state shows it to everyone); say which one to use.
-			return nil, fmt.Errorf("the ENFORIX administrator user name on this PC is %q", acc.User)
+			return nil, fmt.Errorf("the ENFORIX administrator on this PC is %q: type that user name or its recovery e-mail", acc.User)
 		}
 		if !checkSecret(acc.Hash, x.Password) {
 			a.recordFail()
@@ -580,4 +580,12 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		}
 		return reset(c, x, func(*AdminAccount) bool { return a.checkResetCode(x.Code) }, "e-mailed code")
 	})
+}
+
+// adminNameMatches: sign in with the user name or the recovery e-mail
+// (user, 2026-12-12: names get misspelt). Case and extra spaces are ignored.
+func adminNameMatches(typed string, acc *AdminAccount) bool {
+	norm := func(v string) string { return strings.ToLower(strings.Join(strings.Fields(v), " ")) }
+	t := norm(typed)
+	return t != "" && (t == norm(acc.User) || (acc.Email != "" && t == norm(acc.Email)))
 }

@@ -70,6 +70,9 @@ func TestAdminAccount(t *testing.T) {
 	}
 	must(t, as(win, "", "catalog", nil))
 	var lg map[string]any
+	// sign in with the recovery e-mail, or the name with odd case/spaces (user, 2026-12-12)
+	must(t, as(std, "", "admin.login", map[string]string{"user": " IT@abc.example ", "password": "Correct-Horse-9"}))
+	must(t, as(std, "", "admin.login", map[string]string{"user": "  itadmin ", "password": "Correct-Horse-9"}))
 	json.Unmarshal(must(t, as(std, "", "admin.login", map[string]string{"user": "ITADMIN", "password": "Correct-Horse-9"})), &lg)
 	tok := lg["token"].(string)
 	must(t, as(std, tok, "org.set", map[string]string{"organisation": "ABC Ltd"}))

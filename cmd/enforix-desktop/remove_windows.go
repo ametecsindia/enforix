@@ -34,7 +34,7 @@ func removePrompt() int {
 	if r.OK && !st.Configured {
 		return 0 // no ENFORIX administrator yet: Windows administrators decide
 	}
-	msg := "Removing ENFORIX needs the ENFORIX administrator (not your Windows account).\n\nEnter the ENFORIX administrator user name and password.\nLost the password? Type recovery as the user name and the recovery key as the password."
+	msg := "Removing ENFORIX needs the ENFORIX administrator (not your Windows account).\n\nEnter the ENFORIX administrator user name (or its recovery e-mail) and password.\nLost the password? Type recovery as the user name and the recovery key as the password."
 	for i := 0; i < 5; i++ {
 		user, pw, ok := credPrompt("Remove ENFORIX", msg, st.User, i > 0)
 		if !ok {
