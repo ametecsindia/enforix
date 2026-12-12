@@ -94,7 +94,7 @@ func (b *tb) storage(a Action) *tb {
 // development status: tester 2026-12-10).
 var commonLimits = []string{
 	"Rules apply to everyone who uses this PC; different rules for different Windows users are not available.",
-	"Website rules work in Google Chrome and Microsoft Edge. To stop other browsers (Firefox, Opera, Brave), add them as blocked applications in this template, or remove them from the PC.",
+	"Website rules work in Google Chrome, Microsoft Edge, Brave and Firefox. To stop other browsers (Opera, Vivaldi, Tor Browser), add them as blocked applications in this template, or remove them from the PC.",
 	"Google Meet, Teams, Zoom, Webex and banking websites are never blocked by a website category, because they share addresses with Google and Microsoft sign-in.",
 	"Check the template against your bank's or auditor's own checklist, and add or change websites and applications with \"View and edit\" before you apply it.",
 }

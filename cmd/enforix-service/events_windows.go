@@ -4,8 +4,8 @@ package main
 
 // Security event sources (tester 2026-12-11: "Security events should capture everything as soon
 // as anything happens"): programs stopped by Windows App Control, USB storage connected, and
-// policy values changed outside ENFORIX. Website blocks happen inside Chrome/Edge and are not
-// reported to Windows (user decided 2026-12-11: no browser extension).
+// policy values changed outside ENFORIX, and blocked websites (read from the browsers' saved tabs,
+// webwatch_windows.go; still no browser extension, user decision 2026-12-11).
 
 import (
 	"context"
@@ -29,7 +29,7 @@ import (
 	"enforix.in/enforix/pkg/store"
 )
 
-var watchers = []func(context.Context, agent.WatchHooks){watchAppControl, watchRemovable, watchPolicyKeys, watchUSBDisks}
+var watchers = []func(context.Context, agent.WatchHooks){watchAppControl, watchRemovable, watchPolicyKeys, watchUSBDisks, watchWebsites, watchServiceConfig}
 
 // ---- Windows event log (wevtapi) -------------------------------------------
 

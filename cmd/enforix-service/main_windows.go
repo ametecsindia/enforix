@@ -74,13 +74,13 @@ func start(ctx context.Context, elog func(string)) error {
 	}
 	log.Printf("ENFORIX service %s starting", Version)
 	engine.USBDiskFile = filepath.Join(dir, "usb-disks.json")
-	engine.BrowserChanged = restartChrome // user decision 2026-12-11
+	engine.BrowserChanged = restartBrowsers // user decision 2026-12-11
 	warn := elog
 	elog = func(m string) { log.Print("WARNING ", m); warn(m) }
 	a, err := agent.New(agent.Config{DataDir: dir, Version: Version, IssuerKeysPEM: issuerKeys, LicenceURL: licenceURL, Reg: winreg.HKLM{},
 		Probes:         map[string]engine.Probe{"usb_storage": removableProbe, "sd_card": removableProbe},
 		CollectPosture: posture.Collect, HardwareID: hwid.Get, SaveForUser: saveForUser,
-		UpdateKeysPEM: updateKeys, UpdateURL: updateURL, RunInstaller: runInstaller, Firewall: lanFirewall, Watchers: watchers})
+		UpdateKeysPEM: updateKeys, UpdateURL: updateURL, RunInstaller: runInstaller, Firewall: lanFirewall, Watchers: watchers, BootTime: bootTime})
 	if err != nil {
 		return fmt.Errorf("start ENFORIX agent (data folder %s): %w", dir, err)
 	}
@@ -149,6 +149,7 @@ func main() {
 	console := flag.Bool("console", false, "run in the foreground (debugging, as Administrator)")
 	doSetup := flag.Bool("setup", false, "installer action: data folder, event source, auditors group, service recovery and permissions")
 	doTeardown := flag.Bool("teardown", false, "installer action: leave enforcement before uninstall")
+	doWatchdog := flag.Bool("watchdog", false, "scheduled task (SYSTEM): start ENFORIX again if it was stopped or disabled")
 	code := flag.String("activation-code", "", "with -setup: activation code to use at first start")
 	licFile := flag.String("licence-file", "", "with -setup: signed licence file to use at first start")
 	removeData := flag.String("remove-data", "", "with -teardown: 1 deletes ProgramData\\ENFORIX")
@@ -160,6 +161,10 @@ func main() {
 	msi := flag.String("msi", "", "with -setup: path of the MSI; a licence file next to it is used at first start")
 	installerSID := flag.String("installer-sid", "", "with -setup: Windows SID of the person running the installer (signed in to the first-run wizard once)")
 	flag.Parse()
+	if *doWatchdog {
+		watchdog()
+		return
+	}
 	if *checkUninstall {
 		if err := agent.UninstallAllowed(dataDir(), *uninstallKey, time.Now()); err != nil {
 			if el, e := eventlog.Open(ServiceName); e == nil {

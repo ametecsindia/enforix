@@ -62,6 +62,8 @@ type Config struct {
 	// Watchers are further sources of security events (Windows: App Control log, removable drives,
 	// policy registry changes). Each runs until ctx ends.
 	Watchers []func(ctx context.Context, h WatchHooks)
+	// BootTime: when Windows last started (to tell a PC restart from ENFORIX being ended).
+	BootTime func() time.Time
 }
 
 // WatchHooks is what a watcher may do: record an event, read the current setting of a category,
@@ -165,6 +167,11 @@ type centralEnd struct {
 
 func (a *Agent) LicenceStatus() licence.Status {
 	s := licence.Verify(a.licenceEnv(), a.issuers, a.key.Public(), a.now())
+	if s.State == licence.StateInvalid && strings.HasPrefix(s.Reason, "untrusted signing key") {
+		// 0.1.15 dropped the development key: its evaluation licences (to 12 Dec 2026) read as ended.
+		s.State = licence.StateExpired
+		s.Reason = "This evaluation licence has ended. Enter your licence key or a free-trial code from Ametecs below (Activate online). ENFORIX keeps enforcing the last policy meanwhile."
+	}
 	if s.Licence == nil {
 		return s
 	}
@@ -643,6 +650,7 @@ func (a *Agent) OpenPolicyPackage(b []byte) (*policy.Policy, string, error) {
 // Run performs scheduled work until ctx ends. No high-frequency polling:
 // reconcile wakes exactly at the next exception expiry or every 15 min.
 func (a *Agent) Run(ctx context.Context) {
+	a.noteUncleanStop()
 	a.Store.Append(store.Event{Kind: "security", Type: "service.started", Actor: "service", Outcome: "ok", Detail: map[string]any{"version": a.cfg.Version}})
 	if rb := a.Store.ClockRollback(); rb > 5*time.Minute {
 		a.Store.Append(store.Event{Kind: "security", Type: "clock.rollback_detected", Actor: "service", Outcome: "review", Detail: map[string]any{"behind": rb.String()}})
@@ -675,6 +683,7 @@ func (a *Agent) Run(ctx context.Context) {
 	nextReconcile := time.Now()
 	nextCheckpoint := time.Now().Add(time.Hour)
 	nextPrune := time.Now().Add(10 * time.Minute)
+	nextAlive := time.Now()
 	// Licence check: within a minute of start, then every 5 minutes, so a
 	// revoke/release/renewal in Central shows here within about 5 minutes.
 	// ponytail: polling the existing verify call (works with the current
@@ -722,13 +731,18 @@ func (a *Agent) Run(ctx context.Context) {
 				nextLicence = now.Add(licEvery + time.Duration(mrand.Int64N(int64(time.Minute))))
 			}
 		}
-		wake := minTime(nextReconcile, nextCheckpoint, nextPrune, nextLicence)
+		if !now.Before(nextAlive) {
+			a.Store.Set("service.alive", now.UTC().Format(time.RFC3339))
+			nextAlive = now.Add(30 * time.Second)
+		}
+		wake := minTime(nextReconcile, nextCheckpoint, nextPrune, nextLicence, nextAlive)
 		if rec := a.recoveryTick(); !rec.IsZero() {
 			wake = minTime(wake, time.Now().Add(rec.Sub(a.now())))
 		}
 		select {
 		case <-ctx.Done():
 			a.Store.Append(store.Event{Kind: "security", Type: "service.stopping", Actor: "service", Outcome: "ok"})
+			a.Store.Set("service.clean_stop", time.Now().UTC().Format(time.RFC3339))
 			return
 		case <-time.After(time.Until(wake)):
 		case <-kick:
@@ -770,4 +784,23 @@ func (a *Agent) Checkpoint() error {
 	b, _ := json.Marshal(env)
 	_, err = a.Store.DB().Exec(`INSERT OR REPLACE INTO checkpoints(seq,head_hash,ts,envelope) VALUES(?,?,?,?)`, n, head, time.Now().UTC().Format(time.RFC3339), string(b))
 	return err
+}
+
+// noteUncleanStop records in Security Events when the last run of the service ended without its
+// normal stop: the process was ended (for example by a Windows administrator in Task Manager), it
+// crashed, or the PC lost power. "service.alive" is written every 30 seconds while it runs.
+func (a *Agent) noteUncleanStop() {
+	alive, _ := a.Store.Get("service.alive")
+	clean, _ := a.Store.Get("service.clean_stop")
+	a.Store.Set("service.clean_stop", "")
+	a.Store.Set("service.alive", time.Now().UTC().Format(time.RFC3339))
+	last, err := time.Parse(time.RFC3339, alive)
+	if err != nil || clean != "" {
+		return
+	}
+	d := map[string]any{"last_seen": last.In(ist).Format("02 Jan 2006, 03:04:05 pm IST"), "off_for": time.Since(last).Round(time.Second).String()}
+	if a.cfg.BootTime != nil && a.cfg.BootTime().After(last) {
+		d["pc_restarted"] = true
+	}
+	a.Store.Append(store.Event{Kind: "security", Type: "service.unclean_stop", Actor: "service", Outcome: "review", Detail: d})
 }
