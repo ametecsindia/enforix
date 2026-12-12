@@ -4,6 +4,14 @@
 set -eu
 V=$1; MSI=$(realpath "$2"); CONS=$(realpath "$3"); LIC=$(realpath "$4"); OUT=$(realpath "$5")
 HERE=$(cd "$(dirname "$0")" && pwd)
+# SIGNED=1: the MSI (and every program inside it) and the consolidator must carry the Ametecs
+# Authenticode signature (packaging/sign/sign.ps1); the pack is refused otherwise.
+if [ "${SIGNED:-0}" = 1 ]; then
+  sh "$HERE/../sign/check.sh" "$MSI" "$CONS"
+  SIGNNOTE="Files are code-signed by Ametecs India Private Limited (check: right-click > Properties > Digital Signatures)."
+else
+  SIGNNOTE="Evaluation build: files are not yet code-signed, so Windows SmartScreen may ask \"Run anyway\"."
+fi
 P="$OUT/ENFORIX-Client-$V"
 rm -rf "$P" && mkdir -p "$P"
 cp "$MSI" "$P/ENFORIX-$V-x64.msi"
@@ -32,7 +40,7 @@ Starts in AUDIT mode: nothing is blocked until the ENFORIX administrator chooses
 Earlier package installed with install.ps1? Run its uninstall.ps1 first.
 Silent install:  msiexec /i ENFORIX-$V-x64.msi /qn
 
-Evaluation build: files are not yet code-signed, so Windows SmartScreen may ask "Run anyway".
+$SIGNNOTE
 Reports are technical evidence of each PC's configuration at the time shown; they are not a
 certification or regulatory approval.
 Ametecs India Private Limited - enforix.in - ametecsindia.com

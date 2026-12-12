@@ -1,7 +1,8 @@
 name: windows
 # Builds ENFORIX, runs the Go tests on Linux (with PostgreSQL) and on real Windows,
 # then installs the MSI on a disposable Windows VM and runs packaging/ci/windows-smoke.ps1.
-# No secrets are used; nothing is signed or published.
+# No secrets are used; nothing is published. The signing job signs with a throwaway self-signed
+# certificate only, to test packaging/sign/sign.ps1 on real Windows.
 on:
   push:
     branches: [main]
@@ -125,6 +126,33 @@ jobs:
           name: windows-smoke-logs
           path: smoke-out
           retention-days: 7
+
+  # packaging/sign/sign.ps1 on real Windows with a throwaway self-signed certificate (never a real one):
+  # signs every program and an MSI with SHA-256 + RFC 3161 timestamp, verifies with signtool /pa,
+  # and a second run signs nothing.
+  signing:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: enforix-windows, path: artifact }
+      - name: Sign and verify
+        shell: pwsh
+        run: |
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ametecs India CI Test Only' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
+          $cer = "$env:RUNNER_TEMP\ci.cer"; Export-Certificate -Cert $c -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          $d = "$env:RUNNER_TEMP\pack"; New-Item -ItemType Directory $d | Out-Null
+          Copy-Item artifact\windows-amd64\*.exe, artifact\ENFORIX-0.1.99-x64.msi $d
+          ./packaging/sign/sign.ps1 -Path $d
+          if ($LASTEXITCODE) { exit 1 }
+          $again = ./packaging/sign/sign.ps1 -Path $d 6>&1 | Out-String
+          if ($LASTEXITCODE -or $again -notmatch '0 to sign') { $again; throw 'second run should sign nothing' }
+          Get-ChildItem $d -File -Include *.exe, *.msi -Recurse | ForEach-Object { $s = Get-AuthenticodeSignature $_.FullName; '{0}  {1}  timestamp: {2}' -f $_.Name, $s.Status, [bool]$s.TimeStamperCertificate }
+          Get-Content "$d\SIGNED.txt"
 
   # Installer lifecycle from each real previous release under enforcement:
   # refused uninstall, upgrade, repair, same MSI again, allowed uninstall.

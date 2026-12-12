@@ -30,7 +30,7 @@ it is used automatically. `ADMINPASSWORD` is listed in MsiHiddenProperties (mask
 and hashed immediately; avoid passwords containing a double quote.
 
 ## Known limitations
-- Not code-signed yet (no certificate): Windows SmartScreen will warn.
+- Code-signing: see CODE-SIGNING.md (programs, then the MSI, signed on the PC with the Ametecs token).
 - WebView2 is not installed by the MSI; the Finish screen says when it is missing. Windows 11
   includes it; the prototype `install.ps1` can bootstrap it on Windows 10.
 - A local Windows administrator can always remove software (for example `msiexec /x`);
