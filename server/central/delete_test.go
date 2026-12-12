@@ -100,6 +100,34 @@ func TestDeleteCustomer(t *testing.T) {
 	if b := owner("/customers/cus_tmp", nil); !strings.Contains(b, "temporary e-mail") {
 		t.Fatal("portal user not flagged")
 	}
+	if b := owner("/temp-email?check=x@sub.mailinator.com", nil); !strings.Contains(b, "known temporary e-mail domain") {
+		t.Fatal("check did not flag mailinator")
+	}
+	if b := owner("/temp-email?scan=1", nil); !strings.Contains(b, "x@temp-mail.org") {
+		t.Fatal("scan did not find the existing temp-mail account")
+	}
+	if b := owner("/temp-email?q=temp-mail", nil); !strings.Contains(b, "temp-mail.org") {
+		t.Fatal("list search")
+	}
+	if b := owner("/settings/tempmail", url.Values{"block": {"newtemp.io\nbad.example"}, "allow": {""}}); !strings.Contains(b, "Settings saved") || !strings.Contains(b, "newtemp.io") {
+		t.Fatal("add domains")
+	}
+	// Check for new domains: adds only what is new, never removes
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		list, _ := portal.SearchDisposable("", 2000)
+		io.WriteString(w, "# test\nbrandnew-temp.io\n"+strings.Join(list, "\n"))
+	}))
+	defer up.Close()
+	portal.UpstreamList = up.URL
+	if b := owner("/temp-email/update", url.Values{}); !strings.Contains(b, "1 new temporary e-mail domain(s) added (brandnew-temp.io)") {
+		t.Fatal("update did not add the new domain")
+	}
+	if b := owner("/temp-email/update", url.Values{}); !strings.Contains(b, "no new temporary e-mail domains") {
+		t.Fatal("second update added again")
+	}
+	if b := owner("/temp-email?check=a@brandnew-temp.io", nil); !strings.Contains(b, "known temporary e-mail domain") {
+		t.Fatal("fetched domain not used")
+	}
 	// trial pool shows the per-PC length, not the pool's 5-year bucket
 	if b := owner("/licences", nil); !strings.Contains(b, "3 days per PC") || strings.Contains(b, "days left") {
 		t.Fatal("trial pool validity still shows the bucket dates")

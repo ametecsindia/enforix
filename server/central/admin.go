@@ -70,6 +70,8 @@ func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("GET /export/{what}", c.guard(Admin, c.export))
 	m.HandleFunc("POST /settings/pricing", c.guard(Admin, c.savePricing))
 	m.HandleFunc("POST /settings/tempmail", c.guard(Admin, c.saveTempMail))
+	m.HandleFunc("GET /temp-email", c.guard(Support, c.tempMailPage))
+	m.HandleFunc("POST /temp-email/update", c.guard(Admin, c.tempMailUpdate))
 	m.HandleFunc("POST /staff/{id}/role", c.guard(Owner, c.setRole))
 	m.HandleFunc("POST /staff/{id}/enable", c.guard(Owner, c.enableStaff))
 	m.HandleFunc("POST /staff/{id}/reset", c.guard(Owner, c.resetStaff))
@@ -1224,12 +1226,7 @@ func (c *Central) settingsExtras(ctx context.Context, s *sess) string {
 <label>GST rate (%)</label><input name="gst" type="number" step="0.01" min="0" max="28" value="` + fmt.Sprintf("%g", float64(p.GSTbp)/100) + `" style="width:100%"` + dis + `>
 <label>Ametecs state (CGST+SGST when the buyer is in the same state)</label>` + portal.StateSelect("supplier_state", p.Supplier, true, dis) + `
 <div style="margin-top:12px"><button class="p"` + dis + `>Save GST settings</button></div></form></div>`
-	var tm portal.DisposableSettings
-	c.DB.QueryRow(ctx, `SELECT value FROM settings WHERE key='disposable'`).Scan(&tm)
-	b += `<div class="card"><h2>Temporary e-mail addresses</h2><p class="muted">Sign-up, team invites and the free-trial download refuse temporary e-mail addresses (temp-mail.org, mailinator and about ` + e(portal.DisposableCount()) + ` other domains from a public list), and domains that cannot receive e-mail. Gmail, Outlook and company e-mail are always accepted. No list catches every new temporary domain: add any you see here.</p>
-<form method="post" action="/settings/tempmail">` + csrf(s) + `<label>Also refuse these domains (one per line)</label><textarea name="block" rows="3" style="width:100%"` + dis + `>` + e(strings.Join(tm.Block, "\n")) + `</textarea>
-<label>Always accept these domains, even if listed (one per line)</label><textarea name="allow" rows="3" style="width:100%"` + dis + `>` + e(strings.Join(tm.Allow, "\n")) + `</textarea>
-<div style="margin-top:12px"><button class="p"` + dis + `>Save e-mail rules</button></div></form></div>`
+	b += `<div class="card"><h2>Temporary e-mail addresses</h2><p class="muted">Sign-up, team invites and the free-trial download refuse temporary e-mail addresses. See the list, add domains and check addresses or existing accounts on <a href="/temp-email">Temporary e-mail</a>.</p></div>`
 	// system health
 	var dbNow time.Time
 	dbErr := c.DB.QueryRow(ctx, `SELECT now()`).Scan(&dbNow)
@@ -1456,5 +1453,5 @@ func (c *Central) saveTempMail(w http.ResponseWriter, r *http.Request, s *sess) 
 	if err == nil {
 		c.auditAs(r.Context(), s.Email, "settings.temp_email", "settings", "disposable", t)
 	}
-	c.settingsWith(w, r, s, flash(err, "Settings saved: temporary e-mail rules."))
+	c.tempMailWith(w, r, s, flash(err, "Settings saved: temporary e-mail rules."))
 }
