@@ -28,6 +28,12 @@ type EventView struct {
 	Refs    [][2]string `json:"refs"`
 }
 
+var failTitles = map[string]string{
+	"admin.login/denied": "Administrator sign-in refused", "admin.password_reset/denied": "Administrator password reset refused",
+	"admin.created/invalid": "ENFORIX administrator not created", "admin.created/ignored": "Installer administrator not used (earlier administrator kept)",
+	"certificate.documents_copy/error": "Installation certificate could not be copied to Documents",
+}
+
 var eventTitles = map[string]string{
 	"app.blocked":   "Blocked program stopped",
 	"admin.created": "ENFORIX administrator created", "admin.email_changed": "Administrator recovery e-mail changed", "admin.login": "Administrator signed in",
@@ -157,6 +163,10 @@ func Describe(e store.Event) EventView {
 	if v.Title == "" {
 		v.Title = strings.ReplaceAll(e.Type, ".", " ")
 	}
+	// A refused or failed attempt must not read like a success (user log 2026-12-12).
+	if t, ok := failTitles[e.Type+"/"+e.Outcome]; ok {
+		v.Title = t
+	}
 	used := map[string]bool{}
 	get := func(k string) string { used[k] = true; return str(d, k) }
 	reason := func() string {
@@ -218,6 +228,24 @@ func Describe(e store.Event) EventView {
 		v.Summary = fmt.Sprintf("Reports collected from %s of %s PCs.", get("reached"), get("pcs"))
 	case "admin.login":
 		v.Summary = "The ENFORIX administrator signed in."
+		if e.Outcome == "denied" {
+			v.Summary = "Sign-in as ENFORIX administrator was refused: wrong user name or password."
+			if u := get("tried_user"); u != "" {
+				v.Summary = "Sign-in as ENFORIX administrator was refused for the user name \"" + u + "\": wrong user name or password."
+			}
+		}
+	case "admin.password_reset":
+		if e.Outcome == "denied" {
+			v.Summary = "A password reset was refused: the code or recovery key was not accepted."
+		}
+	case "admin.created":
+		if e.Outcome == "ignored" {
+			v.Summary = "The administrator typed in the installer (" + get("typed_user") + ") was not used: this PC kept its earlier ENFORIX administrator " + get("kept_user") + "."
+		} else if e.Outcome == "invalid" {
+			v.Summary = "The administrator typed in the installer was not created: " + get("error")
+		}
+	case "uninstall.refused":
+		v.Summary = "Removing ENFORIX was refused: the ENFORIX administrator password or recovery key was not given or not accepted."
 	case "clock.rollback_detected":
 		v.Summary = "The PC's clock was set back by " + get("behind") + ". Exceptions and the licence still use the correct time."
 	case "app.blocked":

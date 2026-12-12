@@ -27,3 +27,10 @@ func TestDescribe(t *testing.T) {
 		t.Fatalf("refs %v", v.Refs)
 	}
 }
+
+func TestRefusedSignInDoesNotReadAsSuccess(t *testing.T) {
+	v := Describe(store.Event{Type: "admin.login", Outcome: "denied", Detail: map[string]any{"tried_user": "ejaz"}})
+	if v.Title != "Administrator sign-in refused" || !strings.Contains(v.Summary, "refused") || !strings.Contains(v.Summary, "ejaz") {
+		t.Fatalf("%q / %q", v.Title, v.Summary)
+	}
+}
