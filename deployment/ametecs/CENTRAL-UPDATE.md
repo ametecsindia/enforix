@@ -1,4 +1,47 @@
-# Update the Licence Manager (build 6bb74e5: c852da2 + clear portal forgot-password messages)
+# Update the Licence Manager (build 394902f: 6bb74e5 + licence/trial fixes, customer delete, temporary e-mail)
+
+Build 394902f = 6bb74e5 (below) plus:
+
+- **Free-trial dates**: a trial PC's licence now says *Valid from* = that PC's own trial start (it showed the date the customer's trial pool was created, e.g. "10 Dec" for a trial that began on 12 Dec). Licences and the customer page show trial pools as "3 days per PC" (the Settings value) instead of the pool's 5-year dates ("→ 2031, 1823 days left").
+- **Delete customer** (owner only, customer page → Delete customer, type the exact name + reason): revokes all its PC licences (PCs on ENFORIX 0.1.14 show REVOKED within about 5 minutes and keep their last policy), stops its activation codes, cancels unpaid orders, disables its portal users and frees their e-mail addresses and company domain for a new sign-up. Invoices, credit notes, tickets, free-trial records and the audit log are kept (GST law). It disappears from Customers, Licences and PCs; Customers → status "Deleted" still lists it.
+- **Temporary e-mail addresses refused** at portal sign-up, team invites and the free-trial download: ~11,000 known domains (public CC0 list) plus domains with no mail server. Gmail/Outlook/company mail stay allowed. New Central page **Temporary e-mail** (menu, Sales): search the list, add your own domains or "always accept" ones, **Check** an address, **Check existing accounts**, and **Check for new domains** (downloads the public list from raw.githubusercontent.com and only ADDS new domains, never removes). Customers list: "Temporary e-mail" badge and filter.
+- Licence check-in limit raised from 30 to 120 requests per minute per network (ENFORIX 0.1.14 checks every 5 minutes, so offices up to ~600 PCs behind one internet address are fine). The revoke confirmation text no longer says PCs "stop being protected" (they keep the last policy).
+
+Database change (automatic at start): the customer status check now also allows `deleted`. Rollback to 6bb74e5 still works (it would just list deleted customers again).
+
+**Outgoing internet** for "Check for new domains": the server must reach `https://raw.githubusercontent.com` (it already reaches GitHub for these updates). Nothing in nginx changes.
+
+Run as `gulab`:
+
+```bash
+# 1. Download the two files (paste your GitHub token when asked) and check them
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && for f in licence-manager enfx-keytool; do curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o $f "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/$f?ref=claude/project-thread-tsls73"; done; unset T
+printf '%s\n' "c22134a073a770177aa4af881702b1478fa2fd86b754a8af7533d0c977b1eb54  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
+# must print: licence-manager: OK and enfx-keytool: OK
+
+# 2. Back up the database and keep the current file
+sudo install -d -m 0700 /var/backups/enforix
+cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-394902f.dump > /dev/null; cd ~
+sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
+
+# 3. Install and restart only ENFORIX (about two seconds)
+sudo install -m 0755 -o root -g root ~/licence-manager /opt/enforix/bin/licence-manager
+sudo install -m 0755 -o root -g root ~/enfx-keytool /opt/enforix/bin/enfx-keytool
+sudo systemctl restart enforix-licence
+sleep 3; systemctl is-active enforix-licence
+sudo journalctl -u enforix-licence -n 5 --no-pager | grep -o 'version=[0-9a-f]*'
+curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
+curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
+curl -s -o /dev/null -w "Public list %{http_code}\n" https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/disposable_email_blocklist.conf
+```
+
+Expected: `OK` twice, `active`, `version=394902f`, `Central 200`, `Portal 200`, `Public list 200`.
+
+If 6bb74e5 or an older build is still installed, the steps for those builds (update signer, nginx) further down are still needed once; running them again is safe.
+
+---
+
+# Earlier: build 6bb74e5
 
 Build 6bb74e5 = c852da2 plus: portal Forgot password says plainly whether a link was sent (unknown e-mail: red "no portal account, nothing sent" with a pointer to the ENFORIX app's own Forgot password; success: "Link sent to …").
 
