@@ -52,7 +52,7 @@ var eventTitles = map[string]string{
 	"service.started": "ENFORIX protection started", "service.stopping": "ENFORIX protection stopping", "clock.rollback_detected": "PC clock was set back",
 	"log.integrity_failure": "Log records were changed or deleted", "usb.blocked": "USB storage blocked", "usb.readonly": "USB storage connected read-only",
 	"usb.allowed": "USB storage connected (allowed)", "usb.audit": "USB storage connected (would be blocked)", "usb.connected": "USB storage connected",
-	"app.launch_blocked": "Program blocked from starting", "app.audit": "Program would have been blocked (audit)",
+	"app.launch_blocked": "Program blocked from starting", "web.blocked": "Website blocked", "app.audit": "Program would have been blocked (audit)",
 	"lan.settings_changed": "Office network sharing settings changed", "lan.report_shared": "This PC's report sent to the collecting PC", "lan.request_refused": "Report request refused",
 	"lan.collected": "Combined office report built", "lan.listen_failed": "Office network sharing could not start", "lan.firewall_failed": "Windows Firewall rule could not be changed",
 }
@@ -269,6 +269,8 @@ func Describe(e store.Event) EventView {
 			"usb.audit":     "A USB storage device " + dev + " was connected. The policy only records this (Audit), so it was not blocked.",
 			"usb.connected": "A USB storage device " + dev + " was connected. USB storage is allowed on this PC.",
 		}[e.Type]
+	case "web.blocked":
+		v.Summary = get("site") + " was opened in " + get("browser") + " and the browser blocked it (ENFORIX website rule)."
 	case "app.launch_blocked":
 		v.Summary = get("program") + " tried to start and Windows App Control stopped it (ENFORIX program rule)."
 	case "app.audit":

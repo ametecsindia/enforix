@@ -116,9 +116,18 @@ func (a RemovableStorage) Desired(states map[string]*policy.CategoryState) (Desi
 	return d, notes
 }
 
-// ---- Chrome & Edge enterprise policies -------------------------------------
+// ---- Browser enterprise policies (Chrome, Edge, Brave, Firefox) ----------
 
-var browserRoots = []string{`SOFTWARE\Policies\Google\Chrome`, `SOFTWARE\Policies\Microsoft\Edge`}
+// Chromium browsers read the same policy names; the value that turns off private windows differs.
+var chromiumRoots = []struct{ Root, Private string }{
+	{`SOFTWARE\Policies\Google\Chrome`, "IncognitoModeAvailability"},
+	{`SOFTWARE\Policies\Microsoft\Edge`, "InPrivateModeAvailability"},
+	{`SOFTWARE\Policies\BraveSoftware\Brave`, "IncognitoModeAvailability"},
+}
+
+const firefoxRoot = `SOFTWARE\Policies\Mozilla\Firefox`
+
+var browserRoots = []string{chromiumRoots[0].Root, chromiumRoots[1].Root, chromiumRoots[2].Root, firefoxRoot}
 
 type BrowserPolicy struct{}
 
@@ -129,10 +138,28 @@ func (BrowserPolicy) Categories() []string {
 
 func (BrowserPolicy) Scopes() []Scope {
 	var s []Scope
-	for _, r := range browserRoots {
-		s = append(s, Scope{r + `\URLBlocklist`, "*", nil}, Scope{r + `\URLAllowlist`, "*", nil}, Scope{r, "DnsOverHttpsMode", nil}, Scope{r, "AllowFileSelectionDialogs", nil})
+	for _, c := range chromiumRoots {
+		r := c.Root
+		s = append(s, Scope{r + `\URLBlocklist`, "*", nil}, Scope{r + `\URLAllowlist`, "*", nil}, Scope{r, "DnsOverHttpsMode", nil}, Scope{r, "AllowFileSelectionDialogs", nil}, Scope{r, c.Private, nil})
 	}
-	return s
+	return append(s, Scope{chromiumRoots[2].Root, "TorDisabled", nil},
+		Scope{firefoxRoot + `\WebsiteFilter\Block`, "*", nil}, Scope{firefoxRoot + `\WebsiteFilter\Exceptions`, "*", nil},
+		Scope{firefoxRoot, "DisablePrivateBrowsing", nil}, Scope{firefoxRoot + `\DNSOverHTTPS`, "Enabled", nil}, Scope{firefoxRoot + `\DNSOverHTTPS`, "Locked", nil})
+}
+
+// firefoxPattern converts a Chrome URL filter entry (see urlPatterns) to a Firefox WebsiteFilter
+// match pattern: "*" -> every site, "example.com" -> it and its subdomains, ".example.com" -> exactly.
+func firefoxPattern(p string) string {
+	if p == "*" {
+		return "<all_urls>"
+	}
+	host, path, _ := strings.Cut(p, "/")
+	if strings.HasPrefix(host, ".") {
+		host = host[1:]
+	} else {
+		host = "*." + host
+	}
+	return "*://" + host + "/" + path + "*"
 }
 
 // urlPatterns converts a target to Chrome's URL filter format: "example.com"
@@ -191,10 +218,11 @@ func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired
 		}
 	}
 	if len(block) > 1000 || len(allow) > 1000 {
-		notes = append(notes, fmt.Sprintf("Chrome and Edge read only the first 1000 website entries (blocked %d, allowed %d); each website name without an ending counts %d", len(block), len(allow), len(policy.AnyEndings)))
+		notes = append(notes, fmt.Sprintf("Chrome, Edge, Brave and Firefox read only the first 1000 website entries (blocked %d, allowed %d); each website name without an ending counts %d", len(block), len(allow), len(policy.AnyEndings)))
 	}
 	d := Desired{}
-	for _, r := range browserRoots {
+	for _, c := range chromiumRoots {
+		r := c.Root
 		for i, p := range block {
 			d.set(r+`\URLBlocklist`, fmt.Sprint(i+1), winreg.SZ(p))
 		}
@@ -207,6 +235,25 @@ func (a BrowserPolicy) Desired(states map[string]*policy.CategoryState) (Desired
 		if noUpload {
 			d.set(r, "AllowFileSelectionDialogs", winreg.DWORD(0))
 		}
+		if len(block) > 0 {
+			// Private windows are not saved to the browser's session file, so blocked visits made in
+			// them could not be recorded in Security Events (web watcher, cmd/enforix-service).
+			d.set(r, c.Private, winreg.DWORD(1))
+		}
+	}
+	for i, p := range block {
+		d.set(firefoxRoot+`\WebsiteFilter\Block`, fmt.Sprint(i+1), winreg.SZ(firefoxPattern(p)))
+	}
+	for i, p := range allow {
+		d.set(firefoxRoot+`\WebsiteFilter\Exceptions`, fmt.Sprint(i+1), winreg.SZ(firefoxPattern(p)))
+	}
+	if len(block) > 0 {
+		d.set(chromiumRoots[2].Root, "TorDisabled", winreg.DWORD(1))
+		d.set(firefoxRoot, "DisablePrivateBrowsing", winreg.DWORD(1))
+	}
+	if dohOff {
+		d.set(firefoxRoot+`\DNSOverHTTPS`, "Enabled", winreg.DWORD(0))
+		d.set(firefoxRoot+`\DNSOverHTTPS`, "Locked", winreg.DWORD(1))
 	}
 	return d, notes
 }
