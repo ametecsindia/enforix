@@ -181,6 +181,10 @@ func (p *Portal) addColleague(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	email := strings.ToLower(addr.Address)
+	if err := p.CheckEmailDomain(r.Context(), email); err != nil {
+		p.accountWith(w, r, u, note(err.Error(), true))
+		return
+	}
 	var n int
 	p.DB.QueryRow(r.Context(), `SELECT count(*) FROM portal_users WHERE customer_id=$1 AND NOT disabled`, u.CustomerID).Scan(&n)
 	if n >= 25 {

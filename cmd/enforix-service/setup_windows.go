@@ -138,7 +138,7 @@ func writeProvision(code, file string) error {
 func teardown(removeData bool) error {
 	exe, _ := os.Executable()
 	ctl := filepath.Join(filepath.Dir(exe), "enforixctl.exe")
-	out, err := hiddenCmd(ctl, "recovery", "enter", "-reason", "uninstall").CombinedOutput()
+	out, err := hiddenCmd(ctl, "recovery", "enter", "-reason", "uninstall", "-for", "00:30:00").CombinedOutput() // ends by itself if the uninstall stops halfway
 	if err != nil {
 		// Service may already be stopped: the MSI still removes it; report but do not block uninstall.
 		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)

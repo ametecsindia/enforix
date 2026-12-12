@@ -64,3 +64,30 @@ func TestRecoveryTimeLimit(t *testing.T) {
 		t.Fatal("exit did not clear recovery")
 	}
 }
+
+// Uninstall (data kept) switches recovery on; installing again must resume
+// enforcement, also for PCs uninstalled before 0.1.14 (no end time stored).
+func TestReinstallEndsUninstallRecovery(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	pemb, _ := sign.MarshalPublicPEM(pub)
+	pc, _ := newAgent(t, pemb, "")
+	must(t, call(t, pc, admin, "recovery.enter", map[string]any{"reason": "uninstall"}))
+	pc.Store.Set("recovery.until", "") // as left by 0.1.13 and earlier
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go pc.Run(ctx)
+	for end := time.Now().Add(3 * time.Second); pc.Engine.InRecovery() && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	}
+	if pc.Engine.InRecovery() {
+		t.Fatal("service start after reinstall kept the uninstall recovery")
+	}
+	// an administrator's own recovery is not touched by a restart
+	must(t, call(t, pc, admin, "recovery.enter", map[string]any{"reason": "app blocked", "seconds": 600}))
+	pc2ctx, c2 := context.WithCancel(context.Background())
+	defer c2()
+	go pc.Run(pc2ctx)
+	time.Sleep(300 * time.Millisecond)
+	if !pc.Engine.InRecovery() {
+		t.Fatal("restart ended an administrator's recovery")
+	}
+}

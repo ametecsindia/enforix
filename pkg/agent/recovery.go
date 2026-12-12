@@ -138,3 +138,23 @@ func optTime(t time.Time) any {
 	}
 	return t
 }
+
+// resumeAfterUninstall: uninstalling switches emergency recovery on (reason
+// "uninstall") so no ENFORIX restriction is left behind; when the data is
+// kept and ENFORIX is installed again, the service must not come back in
+// that recovery. Before 0.1.14 it did, with no end (Laptop-Altaf, 12 Dec
+// 2026). Runs when the service starts; an uninstall that was rolled back
+// also lands here and correctly resumes enforcement.
+func (a *Agent) resumeAfterUninstall() {
+	if !a.Engine.InRecovery() {
+		return
+	}
+	var reason string
+	a.Store.DB().QueryRow(`SELECT coalesce(json_extract(detail,'$.reason'),'') FROM log WHERE type='recovery.entered' ORDER BY seq DESC LIMIT 1`).Scan(&reason)
+	if reason != "uninstall" {
+		return
+	}
+	if err := a.Engine.ExitRecovery("ENFORIX service (installed again after uninstall)"); err != nil {
+		log.Printf("WARNING resuming enforcement after reinstall: %v", err)
+	}
+}

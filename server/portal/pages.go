@@ -219,6 +219,10 @@ func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
 		p.bare(w, "Sign up", signupForm("An account with this e-mail already exists. Sign in instead.", v))
 		return
 	}
+	if err := p.CheckEmailDomain(r.Context(), email); err != nil {
+		p.bare(w, "Sign up", signupForm(err.Error(), v))
+		return
+	}
 	dom := domainOf(email)
 	if !freeMail[dom] {
 		var taken bool
@@ -436,6 +440,10 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request, u *user) {
 	var code, file string
 	switch r.FormValue("kind") {
 	case "trial":
+		if err := p.CheckEmailDomain(r.Context(), u.Email); err != nil { // accounts made before the check
+			p.downloadWith(w, r, u, err.Error()+" Create a new account with a valid e-mail address, or write to sales@ametecsindia.com.", true)
+			return
+		}
 		out, err := p.api(r.Context(), u.Email, "POST", "/api/v1/admin/customers/"+u.CustomerID+"/trial", map[string]any{})
 		if err != nil {
 			p.downloadWith(w, r, u, ErrText(err), true)

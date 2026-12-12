@@ -647,6 +647,7 @@ func (a *Agent) Run(ctx context.Context) {
 	if rb := a.Store.ClockRollback(); rb > 5*time.Minute {
 		a.Store.Append(store.Event{Kind: "security", Type: "clock.rollback_detected", Actor: "service", Outcome: "review", Detail: map[string]any{"behind": rb.String()}})
 	}
+	a.resumeAfterUninstall()
 	go a.ServeLAN(ctx)
 	seen := map[string]time.Time{} // one event per program per minute
 	go engine.WatchPrograms(ctx.Done(), func(p engine.RunningProgram, path, rule string) {
