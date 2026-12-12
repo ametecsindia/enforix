@@ -136,6 +136,14 @@ func (a *Agent) importAdminInit() {
 		InstallerSID string `json:"installer_sid"`
 	}
 	json.Unmarshal(b, &by)
+	if cur := a.admin(); cur != nil && json.Unmarshal(b, &acc) == nil && acc.User != "" {
+		// Reinstall after an uninstall that kept ProgramData: the earlier administrator stays and the
+		// details typed in the installer are not used. Say so instead of a bare "incorrect" later (2026-12-12).
+		note := fmt.Sprintf("This PC kept its ENFORIX administrator %q from the earlier installation (created %s). Use that password, or Forgot password?. The details typed in the installer were not used.",
+			cur.User, cur.CreatedAt.In(time.FixedZone("IST", 19800)).Format("2 Jan 2006"))
+		a.Store.Set("admin.kept_note", note)
+		a.logAdmin(ipc.Caller{User: "installer"}, "admin.created", "ignored", map[string]any{"via": "installer", "kept_user": cur.User, "typed_user": acc.User})
+	}
 	if a.admin() == nil && json.Unmarshal(b, &acc) == nil && acc.User != "" && strings.HasPrefix(acc.Hash, "pbkdf2-sha256$") {
 		if a.saveAdmin(&acc) == nil {
 			a.logAdmin(ipc.Caller{User: "installer"}, "admin.created", "ok", map[string]any{"user": acc.User, "via": "installer"})
@@ -353,6 +361,9 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 			out["user"] = acc.User
 			out["email"] = maskEmail(acc.Email)
 			out["has_recovery_key"] = acc.RecoveryKey != ""
+			if n, _ := a.Store.Get("admin.kept_note"); n != "" {
+				out["kept_note"] = n
+			}
 		} else if p, _ := a.Store.Get("admin.installer_problem"); p != "" {
 			out["installer_problem"] = p
 		}
@@ -392,12 +403,22 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		if l := a.lockedFor(); l > 0 {
 			return nil, errLocked(l)
 		}
-		if !strings.EqualFold(strings.TrimSpace(x.User), acc.User) || !checkSecret(acc.Hash, x.Password) {
+		if !strings.EqualFold(strings.TrimSpace(x.User), acc.User) {
 			a.recordFail()
 			a.logAdmin(c, "admin.login", "denied", nil)
+			// The name is not secret (admin.state shows it to everyone); say which one to use.
+			return nil, fmt.Errorf("the ENFORIX administrator user name on this PC is %q", acc.User)
+		}
+		if !checkSecret(acc.Hash, x.Password) {
+			a.recordFail()
+			a.logAdmin(c, "admin.login", "denied", nil)
+			if n, _ := a.Store.Get("admin.kept_note"); n != "" {
+				return nil, errors.New("password is incorrect. " + n)
+			}
 			return nil, errors.New("user name or password is incorrect")
 		}
 		a.clearFails()
+		a.Store.Set("admin.kept_note", "") // shown until the administrator signs in once
 		a.logAdmin(c, "admin.login", "ok", map[string]any{"user": acc.User})
 		return map[string]any{"token": a.newSession(c.SID), "needs_recovery_key": a.needsKey(acc)}, nil
 	})
