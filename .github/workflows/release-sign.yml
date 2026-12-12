@@ -1,0 +1,89 @@
+name: release-sign
+# Builds a release from the chosen branch/commit and Authenticode-signs it with the Ametecs
+# SSL.com eSigner (cloud) code-signing certificate: the 4 programs first, then the MSI built from
+# them, all SHA-256 + RFC 3161 timestamp (ts.ssl.com). Output artifact: signed MSI + consolidator.
+#
+# Secrets live only in the GitHub environment "release" (Settings > Environments > release), which
+# should require approval by ametecsindia, so nobody can spend signings or sign by accident:
+#   ESIGNER_USERNAME, ESIGNER_PASSWORD   SSL.com account login
+#   ESIGNER_CREDENTIAL_ID                eSigner credential ID of the code-signing order
+#   ESIGNER_TOTP_SECRET                  eSigner secret code (base64) shown with the QR code
+# Each run uses 5 eSigner signings (4 programs + MSI); retries count again.
+# sandbox=true signs with SSL.com's public demo account instead (cs-try.ssl.com, no secrets, not trusted
+# by Windows): use it to test this workflow without spending signings.
+on:
+  push:   # sandbox self-test of this workflow on its own branch only
+    branches: [claude/project-thread-botokf]
+    paths: [.github/workflows/release-sign.yml, packaging/sign/**]
+  workflow_dispatch:
+    inputs:
+      version: { description: 'Version, e.g. 0.1.15', required: true }
+      sandbox: { description: 'Test with SSL.com demo account (not a real signature)', type: boolean, default: true }
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ (github.event_name != 'workflow_dispatch' || inputs.sandbox) && 'sandbox' || 'release' }}
+    env:
+      V: ${{ inputs.version || '0.0.1' }}
+      SANDBOX: ${{ github.event_name != 'workflow_dispatch' || inputs.sandbox }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: Tools (wixl, osslsigncode, jsign 7.4 pinned by SHA-256)
+        run: |
+          echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "bad version: $V"; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq wixl msitools osslsigncode python3-pil fonts-inter
+          curl -sSfL -o "$RUNNER_TEMP/jsign.jar" https://github.com/ebourg/jsign/releases/download/7.4/jsign-7.4.jar
+          echo "2abf2ade9ea322acc2d60c24794eadc465ff9380938fca4c932d09e0b25f1c28  $RUNNER_TEMP/jsign.jar" | sha256sum -c
+      - name: eSigner login
+        env:
+          U: ${{ secrets.ESIGNER_USERNAME }}
+          P: ${{ secrets.ESIGNER_PASSWORD }}
+          C: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+          T: ${{ secrets.ESIGNER_TOTP_SECRET }}
+        run: |
+          if [ "$SANDBOX" = true ]; then
+            # SSL.com's published demo account (https://www.ssl.com/guide/esigner-demo-credentials-and-certificates/).
+            U=esigner_demo; P='esignerDemo#1'; T='RDXYgV9qju+6/7GnMf1vCbKexXVJmUVr+86Wq/8aIGg='
+            tok=$(curl -sSf https://oauth-sandbox.ssl.com/oauth2/token -H 'Content-Type: application/json' \
+              -d "{\"client_id\":\"qOUeZCCzSqgA93acB3LYq6lBNjgZdiOxQc-KayC3UMw\",\"grant_type\":\"password\",\"username\":\"$U\",\"password\":\"$P\"}" | jq -r .access_token)
+            C=$(curl -sSf https://cs-try.ssl.com/csc/v0/credentials/list -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' -d '{"clientData":"EVCS"}' | jq -r '.credentialIDs[0]')
+            echo "ESIGNER_KEYSTORE=https://cs-try.ssl.com" >> "$GITHUB_ENV"; echo "SIGNER=." >> "$GITHUB_ENV"
+          else
+            for x in U P C T; do eval "[ -n \"\$$x\" ]" || { echo "Secret missing in the 'release' environment (see top of this file)"; exit 1; }; done
+            echo "ESIGNER_KEYSTORE=https://cs.ssl.com" >> "$GITHUB_ENV"; echo "SIGNER=AMETECS INDIA" >> "$GITHUB_ENV"
+          fi
+          [ -n "$C" ] && [ "$C" != null ] || { echo "no eSigner credential ID"; exit 1; }
+          { echo "::add-mask::$P"; echo "::add-mask::$T"; }
+          { echo "ES_PASS=$U|$P"; echo "ES_TOTP=$T"; echo "ES_CRED=$C"; } >> "$GITHUB_ENV"
+      - name: Programs
+        run: |
+          mkdir -p dist/bin
+          for c in enforix-service enforixctl enforix-consolidator enforix-desktop; do
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w $([ $c = enforix-service ] || [ $c = enforix-desktop ] && echo -H windowsgui) -X main.Version=$V" -o dist/bin/ ./cmd/$c
+          done
+      - name: Sign programs
+        run: |
+          java -jar "$RUNNER_TEMP/jsign.jar" --storetype ESIGNER --keystore "$ESIGNER_KEYSTORE" --alias "$ES_CRED" \
+            --storepass "$ES_PASS" --keypass "$ES_TOTP" --alg SHA-256 --tsaurl http://ts.ssl.com --tsmode RFC3161 \
+            --name ENFORIX --url https://enforix.in dist/bin/*.exe
+          sh packaging/sign/check.sh dist/bin/*.exe
+      - name: MSI from the signed programs, then sign it
+        run: |
+          bash packaging/msi/build.sh "$V" dist/bin
+          java -jar "$RUNNER_TEMP/jsign.jar" --storetype ESIGNER --keystore "$ESIGNER_KEYSTORE" --alias "$ES_CRED" \
+            --storepass "$ES_PASS" --keypass "$ES_TOTP" --alg SHA-256 --tsaurl http://ts.ssl.com --tsmode RFC3161 \
+            --name ENFORIX --url https://enforix.in "dist/ENFORIX-$V-x64.msi"
+          sh packaging/sign/check.sh "dist/ENFORIX-$V-x64.msi" dist/bin/enforix-consolidator.exe
+          mkdir -p out && cp "dist/ENFORIX-$V-x64.msi" dist/bin/enforix-consolidator.exe out/
+          (cd out && sha256sum * | tee SHA256SUMS.txt)
+          echo "commit $(git rev-parse HEAD)" >> out/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ENFORIX-${{ env.V }}-${{ env.SANDBOX == 'true' && 'sandbox-NOT-TRUSTED' || 'signed' }}
+          path: out/
+          retention-days: 30

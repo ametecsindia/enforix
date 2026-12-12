@@ -6,49 +6,51 @@ certificate: SHA-256 digests and an RFC 3161 timestamp, so signatures stay valid
 certificate expires. Windows then shows **Verified publisher: Ametecs India Private Limited**, and
 antivirus products treat the files as coming from a known publisher.
 
-The certificate's private key never leaves its token (or cloud signing service). Nobody pastes it,
-its PIN or a .pfx password into chat, Git or GitHub.
+The private key never leaves SSL.com's cloud HSM. The eSigner login and secret code live only in
+GitHub environment secrets that Ametecs adds; nobody pastes them into chat or Git.
 
-## One-time setup on the signing PC
+## How: SSL.com eSigner (cloud), signed by GitHub Actions
 
-1. Plug in the code-signing USB token and install its software if it is not there already
-   (usually **SafeNet Authentication Client**; the same PC that signs SmartEPT is fine).
-2. Check Windows sees the certificate: run `certmgr.msc` > Personal > Certificates. The Ametecs
-   certificate with "Code Signing" under Intended Purposes must be listed. Note its **Thumbprint**
-   (double-click > Details > Thumbprint) if more than one Ametecs certificate is listed.
-3. Install signtool: Windows SDK installer, tick only **Windows SDK Signing Tools for Desktop Apps**
-   (https://developer.microsoft.com/windows/downloads/windows-sdk/). Skip if SmartEPT is already
-   signed with signtool on this PC.
-4. Optional, saves typing the PIN twice per release: SafeNet Authentication Client > Advanced view >
-   Client Settings > Advanced > **Enable single logon**.
+Ametecs has an SSL.com OV code-signing certificate enrolled in **eSigner**
+(O=AMETECS INDIA PRIVATE LIMITED, Hyderabad, Telangana). The key is in SSL.com's cloud HSM, so no
+token or PC is needed: the `release-sign` workflow (`.github/workflows/release-sign.yml`) builds the
+programs, signs them with jsign, builds the MSI from the signed programs, signs the MSI, and checks
+every signature (`packaging/sign/check.sh`). Each run costs 5 eSigner signings.
 
-A .pfx file works too: double-click it once to import it into Current User > Personal (mark the key
-not exportable), then follow the same steps.
+### One-time setup (Ametecs, in the browser; never paste these values in chat)
 
-## Each release (two short signing runs)
+1. secure.ssl.com > Dashboard > *esigner enrolled orders* > the Code Signing order: note the
+   **Credential ID**; set or enter the eSigner PIN and copy the **secret code** shown with the QR code
+   (the base64 text, not the PIN).
+2. Make sure an **eSigner signing subscription** is active (OV Tier 1: 20 signings a month, or 240 a
+   year; https://www.ssl.com/guide/esigner-pricing-for-code-signing/).
+3. GitHub > ametecsindia/enforix > Settings > Environments > **release** (create it if missing):
+   - Deployment protection rules: Required reviewers = ametecsindia.
+   - Environment secrets: `ESIGNER_USERNAME`, `ESIGNER_PASSWORD` (SSL.com login),
+     `ESIGNER_CREDENTIAL_ID`, `ESIGNER_TOTP_SECRET` (the secret code from step 1).
 
-The MSI has the programs inside it, so the programs are signed first, then the MSI built from them
-is signed.
+### Each release
 
-1. The release build puts the unsigned programs, plus `sign.ps1`, in
-   `C:\laragon\www\ENFORIX\signing\<version>\programs\`.
-2. On the signing PC, with the token plugged in, open PowerShell and run:
+GitHub > Actions > **release-sign** > Run workflow: branch = the release branch, version = e.g.
+`0.1.15`, untick *sandbox*. Approve the run when GitHub asks. The artifact
+`ENFORIX-<version>-signed` holds the signed MSI and consolidator; the client pack is then made with
+`SIGNED=1 packaging/handover/build.sh <version> <msi> <consolidator> <out>`, which refuses unsigned
+files. With *sandbox* ticked, the same steps run against SSL.com's public demo account (no secrets,
+no signings used, signature not trusted by Windows), to test the workflow.
 
-   ```powershell
-   cd C:\laragon\www\ENFORIX\signing\<version>
-   powershell -ExecutionPolicy Bypass -File .\sign.ps1 -Path .\programs
-   ```
+### Alternative: signing on a Windows PC
 
-   Enter the token PIN when its window asks. It prints `OK` per file and writes `SIGNED.txt`.
-3. The release build takes the signed programs, builds the MSI from them and puts it in
-   `signing\<version>\installer\`. Run the same command with `-Path .\installer`.
-4. The release build checks every signature again (`packaging/sign/check.sh`, also the programs
-   inside the MSI) and refuses to make the client pack if anything is unsigned, changed after
-   signing, signed by someone else, or not timestamped (`SIGNED=1 packaging/handover/build.sh ...`).
+`packaging/sign/sign.ps1` signs with any certificate Windows can see: a USB token, an imported .pfx,
+or eSigner through SSL.com's **eSigner CKA** (Cloud Key Adapter), which makes the eSigner certificate
+appear in the Windows store. Run it on the programs folder, build the MSI from the signed programs,
+then run it on the MSI:
 
-If more than one Ametecs certificate is on the PC, add `-Thumbprint <thumbprint>` (or set
-`ENFX_SIGN_THUMBPRINT` once in Windows environment variables). Running the script again is safe: files
-already signed by the same certificate are skipped.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\sign.ps1 -Path .\programs
+```
+
+It needs signtool (Windows SDK, "Signing Tools for Desktop Apps"); add `-Thumbprint` if more than
+one Ametecs certificate is installed. Files already signed by the same certificate are skipped.
 
 ## Checking a signed file
 
@@ -68,5 +70,6 @@ with a timestamp. Or: `signtool verify /pa /all /v <file>`.
 
 ## Tests
 
+`release-sign` runs in sandbox mode on every change to it (SSL.com demo account).
 `.github/workflows/windows.yml`, job `signing`: runs `sign.ps1` on real Windows with a throwaway
 self-signed certificate, verifies with `signtool verify /pa`, and checks a second run signs nothing.
