@@ -30,13 +30,13 @@ type EventView struct {
 
 var failTitles = map[string]string{
 	"admin.login/denied": "Administrator sign-in refused", "admin.password_reset/denied": "Administrator password reset refused",
-	"admin.created/invalid": "ENFORIX administrator not created", "admin.created/ignored": "Installer administrator not used (earlier administrator kept)",
+	"admin.created/invalid": "ENFORIX administrator not created", "admin.changed/denied": "Administrator change refused", "admin.created/ignored": "Installer administrator not used (earlier administrator kept)",
 	"certificate.documents_copy/error": "Installation certificate could not be copied to Documents",
 }
 
 var eventTitles = map[string]string{
 	"app.blocked":   "Blocked program stopped",
-	"admin.created": "ENFORIX administrator created", "admin.email_changed": "Administrator recovery e-mail changed", "admin.login": "Administrator signed in",
+	"admin.created": "ENFORIX administrator created", "admin.changed": "Administrator changed", "admin.email_changed": "Administrator recovery e-mail changed", "admin.login": "Administrator signed in",
 	"admin.password_changed": "Administrator password changed", "admin.password_reset": "Administrator password reset", "admin.recovery_key_created": "New recovery key created",
 	"admin.reset_code_requested": "Password reset code requested", "asset.updated": "PC details updated", "certificate.documents_copy": "Installation certificate copied to Documents",
 	"certificate.generated": "Installation certificate created", "exception.created": "Exception approved", "exception.expired": "Temporary exception ended",
@@ -248,6 +248,11 @@ func Describe(e store.Event) EventView {
 			v.Summary = "The administrator typed in the installer (" + get("typed_user") + ") was not used: this PC kept its earlier ENFORIX administrator " + get("kept_user") + "."
 		} else if e.Outcome == "invalid" {
 			v.Summary = "The administrator typed in the installer was not created: " + get("error")
+		}
+	case "admin.changed":
+		v.Summary = "The ENFORIX administrator was changed from " + get("from_user") + " to " + get("to_user") + ". The old password and recovery key no longer work."
+		if e.Outcome == "denied" {
+			v.Summary = "Changing the ENFORIX administrator was refused: the current password was wrong."
 		}
 	case "uninstall.refused":
 		v.Summary = "Removing ENFORIX was refused: the ENFORIX administrator password or recovery key was not given or not accepted."

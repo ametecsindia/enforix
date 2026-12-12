@@ -45,7 +45,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
   diagnostics [-out DIR]                   support zip (no personal data); default: current folder
   uninstall-authorize         allow uninstalling ENFORIX for 15 minutes (ENFORIX administrator)
   lan      status | share COLLECTOR-ID | stop | collect [-out DIR] PC...   office network reports
-  admin    status | create | password | recovery-key | reset-key | reset-email
+  admin    status | create | password | change | recovery-key | reset-key | reset-email
            ENFORIX administrator account (separate from Windows accounts)
 `
 
