@@ -377,6 +377,21 @@ if ($haveAD) {
 }
 
 # ------------------------------------------------------------------ uninstall leaves no browser policy behind
+Check 'Reinstall keeping data with a different admin name: earlier ENFORIX admin kept, new one refused, recorded as "ignored"' {
+  Ctl @('uninstall-authorize') $creds | Out-Null
+  $c = (Start-Process msiexec.exe -ArgumentList '/x', "`"$Msi`"", '/qn', '/l*v', "`"$Out\uninstall-keep.log`"" -Wait -PassThru).ExitCode
+  if ($c -notin 0, 3010) { throw "uninstall (keep data) exit $c" }
+  $t0 = Get-Date; $c = (Start-Process msiexec.exe -ArgumentList '/i', "`"$Msi`"", '/qn', '/l*v', "`"$Out\reinstall.log`"", 'ADMINUSER=otheradmin', 'ADMINEMAIL=other@example.com', 'ADMINPASSWORD=Other-Admin-Pass-2026' -Wait -PassThru).ExitCode
+  if ($c -notin 0, 3010) { throw "reinstall exit $c" }
+  $t = (Get-Date).AddSeconds(60); while ((Get-Service ENFORIXService).Status -ne 'Running') { if ((Get-Date) -gt $t) { throw 'service not running after reinstall' }; Start-Sleep 2 }; Start-Sleep 5
+  $old = try { Ctl @('uninstall-authorize') $creds | Out-Null; 'earlier admin qaadmin signs in' } catch { throw "earlier admin refused after reinstall: $_" }
+  $new = try { Ctl @('uninstall-authorize') "otheradmin`nOther-Admin-Pass-2026`n" | Out-Null; 'ACCEPTED' } catch { 'refused' }
+  if ($new -eq 'ACCEPTED') { throw 'the new installer admin also works (two admins)' }
+  $e = @(NewEvents 'admin' $t0 | Where-Object { $_.type -eq 'admin.created' })
+  $ig = $e | Where-Object { "$($_.outcome) $($_ | ConvertTo-Json -Compress -Depth 5)" -match 'ignored' }
+  if (-not $ig) { throw "$old; new admin $new; no admin.created 'ignored' entry (admin.created entries: $($e.Count))" }
+  $p = Policy; "$old; otheradmin $new; recorded admin.created ignored; policy kept: $($p.name) ($($p.mode))"
+}
 Check 'Diagnostics zip created without a console window' { NoConsole { New-Item -ItemType Directory -Force "$Out\diag" | Out-Null; Ctl @('diagnostics', '-out', "$Out\diag") | Out-Null; $z = Get-ChildItem "$Out\diag" -Filter 'ENFORIX-diagnostics-*.zip' | Select-Object -First 1; if (-not $z) { throw 'no zip' }; "$([int]($z.Length/1KB)) KB" } }
 $script:uninstConsole = $null
 Check 'Uninstall with the administrator: no Chrome/Edge policy left (registry, Local Group Policy) after a Group Policy refresh' {
