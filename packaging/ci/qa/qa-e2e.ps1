@@ -244,6 +244,16 @@ Check 'Bare name "youtube": Chrome/Edge block lists hold youtube.com, youtube.co
 }
 foreach ($b in $browsers) { Check "$($b[0]): bare name 'youtube' blocks youtube.com, m.youtube.com, youtube.co.in, youtube.de; example.com still opens" { Expect $b[1] @('https://www.youtube.com/', 'https://m.youtube.com/', 'https://www.youtube.co.in/', 'https://www.youtube.de/') @('https://example.com/') } }
 Check 'Bare name "youtube" removed again' { $p = Policy; $p.rules = @($p.rules | Where-Object { -not ($_.category -eq 'web_domain' -and $_.target.domain -eq 'youtube') }); "saved in $([math]::Round((Apply $p),1)) s" }
+# ------------------------------------------------------------------ emergency recovery with an end time (0.1.14)
+Check 'Emergency recovery for 1 min 30 s: blocking stops at once, then comes back by itself' {
+  $p = Policy; if ($p.mode -ne 'enforce') { $p.mode = 'enforce'; Apply $p | Out-Null }
+  $t0 = Get-Date; Ctl @('recovery', 'enter', '-reason', 'QA timed recovery', '-for', '00:01:30') $creds | Out-Null
+  $off = $null; $t = (Get-Date).AddSeconds(40); do { Start-Sleep 3; $x = Blocked $browsers[0][1] @('https://www.netflix.com/'); if (-not $x[0].blocked) { $off = ((Get-Date) - $t0).TotalSeconds } } while (-not $off -and (Get-Date) -lt $t)
+  if (-not $off) { throw 'netflix.com still blocked 40 s after entering recovery' }
+  $on = $null; $t = (Get-Date).AddSeconds(240); do { Start-Sleep 10; $x = Blocked $browsers[0][1] @('https://www.netflix.com/'); if ($x[0].blocked) { $on = ((Get-Date) - $t0).TotalSeconds } } while (-not $on -and (Get-Date) -lt $t)
+  if (-not $on) { Ctl @('recovery', 'exit') $creds | Out-Null; throw "opened after $([int]$off) s but still open $([int]((Get-Date) - $t0).TotalSeconds) s after a 90 s recovery" }
+  "unblocked after $([int]$off) s; blocked again by itself after $([int]$on) s (asked: 90 s)"
+}
 # ------------------------------------------------------------------ AnyDesk (real program)
 $ad = "$env:USERPROFILE\Downloads\AnyDesk.exe"
 $haveAD = $false; try { Invoke-WebRequest 'https://download.anydesk.com/AnyDesk.exe' -OutFile $ad -UseBasicParsing; $haveAD = (Get-Item $ad).Length -gt 1MB } catch { Write-Host "AnyDesk download failed: $_" }
@@ -377,7 +387,10 @@ if ($haveAD) {
 }
 
 # ------------------------------------------------------------------ uninstall leaves no browser policy behind
-Check 'Reinstall keeping data with a different admin name: earlier ENFORIX admin kept, new one refused, recorded as "ignored"' {
+Check 'Sign-in with the recovery e-mail in other letter case and with spaces ("  QA@Example.COM ")' { Ctl @('uninstall-authorize') "  QA@Example.COM `n$pw`n" | Out-Null; 'accepted' }
+Check 'Licence still usable after the 5-minute online checks (not REVOKED / RELEASED / TRANSFERRED, settings not locked)' { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -match 'revoked|released|transferred|locked') { throw "licence $($l.state): $($l.reason) $($l.message)" }; "licence $($l.state)" }
+Check 'Reinstall keeping data with a different admin name: earlier ENFORIX admin kept, new one refused, recorded as "ignored"; recovery left by uninstall ends; blocking back' {
+  $p = Policy; if ($p.mode -ne 'enforce') { $p.mode = 'enforce'; Apply $p | Out-Null }
   Ctl @('uninstall-authorize') $creds | Out-Null
   $c = (Start-Process msiexec.exe -ArgumentList '/x', "`"$Msi`"", '/qn', '/l*v', "`"$Out\uninstall-keep.log`"" -Wait -PassThru).ExitCode
   if ($c -notin 0, 3010) { throw "uninstall (keep data) exit $c" }
@@ -390,7 +403,8 @@ Check 'Reinstall keeping data with a different admin name: earlier ENFORIX admin
   $e = @(NewEvents 'admin' $t0 | Where-Object { $_.type -eq 'admin.created' })
   $ig = $e | Where-Object { "$($_.outcome) $($_ | ConvertTo-Json -Compress -Depth 5)" -match 'ignored|refused|not used|unused' }
   if (-not $ig) { throw "$old; new admin $new; no admin.created 'ignored' entry (admin.created entries: $($e.Count))" }
-  $p = Policy; "$old; otheradmin $new; recorded admin.created ignored; policy kept: $($p.name) ($($p.mode))"
+  $p = Policy; $b = Blocked $browsers[0][1] @('https://www.netflix.com/'); if (-not $b[0].blocked) { throw "$old; policy $($p.name) ($($p.mode)) but netflix.com opens after reinstall (recovery left over from uninstall?)" }
+  "$old; otheradmin $new; recorded admin.created ignored; policy kept: $($p.name) ($($p.mode)); blocking active again"
 }
 Check 'Diagnostics zip created without a console window' { NoConsole { New-Item -ItemType Directory -Force "$Out\diag" | Out-Null; Ctl @('diagnostics', '-out', "$Out\diag") | Out-Null; $z = Get-ChildItem "$Out\diag" -Filter 'ENFORIX-diagnostics-*.zip' | Select-Object -First 1; if (-not $z) { throw 'no zip' }; "$([int]($z.Length/1KB)) KB" } }
 $script:uninstConsole = $null
