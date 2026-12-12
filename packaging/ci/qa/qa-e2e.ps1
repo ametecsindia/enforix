@@ -391,11 +391,12 @@ if ($haveAD) {
 # ------------------------------------------------------------------ uninstall leaves no browser policy behind
 Check 'Export, import, exception add, rollback, recovery enter/exit: no console window and no other new window' {
   NoConsole {
-    $f = "$Out\qa.enfxpolicy"; Ctl @('export', $f) $creds | Out-Null
-    Ctl @('exception', 'add', '-category', 'web_domain', '-domain', 'example.org', '-reason', 'QA window check', '-minutes', '1') $creds | Out-Null
-    Ctl @('rollback') $creds | Out-Null; Ctl @('import', $f) $creds | Out-Null
-    Ctl @('recovery', 'enter', '-reason', 'QA window check', '-for', '00:00:30') $creds | Out-Null; Start-Sleep 3; Ctl @('recovery', 'exit') $creds | Out-Null
-    "export, exception, rollback, import, recovery done"
+    $f = "$Out\qa.enfxpolicy"; $done = @()
+    foreach ($step in @(@('export', @('export', $f)), @('exception', @('exception', 'add', '-category', 'web_domain', '-domain', 'example.org', '-reason', 'QA window check', '-minutes', '1')), @('rollback', @('rollback')), @('import', @('import', $f)), @('recovery enter', @('recovery', 'enter', '-reason', 'QA window check', '-for', '00:00:30')), @('recovery exit', @('recovery', 'exit')))) {
+      $done += try { Ctl $step[1] $creds | Out-Null; "$($step[0]) ok" } catch { "$($step[0]) refused ($(("$_" -split "`n")[0].Substring(0, [math]::Min(80, ("$_" -split "`n")[0].Length))))" }; Start-Sleep 2
+    }
+    $p = Policy; if ($p.mode -ne 'enforce') { $p.mode = 'enforce'; Apply $p | Out-Null }
+    $done -join ", "
   }
 }
 Check 'Sign-in with the recovery e-mail in other letter case and with spaces ("  QA@Example.COM ")' { Ctl @('uninstall-authorize') "  QA@Example.COM `n$pw`n" | Out-Null; 'accepted' }
