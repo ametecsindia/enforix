@@ -32,7 +32,7 @@ import (
 const (
 	sessionIdle = 30 * time.Minute
 	sessionMax  = 12 * time.Hour
-	cookieName  = "enfx_central"
+	cookieBase  = "enfx_central"
 	minPassword = portal.MinPassword
 )
 
@@ -135,7 +135,7 @@ func (c *Central) now() time.Time {
 }
 
 func (c *Central) session(r *http.Request) *sess {
-	ck, err := r.Cookie(cookieName)
+	ck, err := r.Cookie(portal.CookieName(cookieBase, c.Secure))
 	if err != nil || ck.Value == "" {
 		return nil
 	}
@@ -154,7 +154,7 @@ func (c *Central) session(r *http.Request) *sess {
 }
 
 func (c *Central) setCookie(w http.ResponseWriter, v string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: v, Path: "/", HttpOnly: true, Secure: c.Secure, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
+	http.SetCookie(w, &http.Cookie{Name: portal.CookieName(cookieBase, c.Secure), Value: v, Path: "/", HttpOnly: true, Secure: c.Secure, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 }
 
 // guard wraps a page: signed in, MFA done, password changed, role >= min,
@@ -249,17 +249,7 @@ func (c *Central) Handler() http.Handler {
 	m.HandleFunc("POST /staff/mfa-all", c.guard(Owner, c.setAllMFA))
 	c.routes(m)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
-	return securityHeaders(m)
-}
-
-func securityHeaders(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Cache-Control", "no-store")
-		h.ServeHTTP(w, r)
-	})
+	return portal.Harden(m, "ENFORIX Central", c.Secure)
 }
 
 // ---- sign-in -------------------------------------------------------------
@@ -345,6 +335,7 @@ func (c *Central) mfa(w http.ResponseWriter, r *http.Request) {
 func (c *Central) logout(w http.ResponseWriter, r *http.Request) {
 	if s := c.session(r); s != nil && subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(s.CSRF)) == 1 {
 		c.DB.Exec(r.Context(), `DELETE FROM staff_sessions WHERE token_hash=$1`, hashToken(s.Token))
+		c.audit(r.Context(), s.Email, "staff.signed_out", s.ID, nil)
 	}
 	c.setCookie(w, "", -1)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -359,10 +350,10 @@ func (c *Central) password(w http.ResponseWriter, r *http.Request, s *sess) {
 		switch {
 		case !passwd.Check(hash, r.FormValue("old")):
 			msg = "Current password is incorrect."
-		case portal.PasswordProblem(n1, n2, s.Email) != "":
-			msg = portal.PasswordProblem(n1, n2, s.Email)
 		case weakPassword(n1, s.Email):
 			msg = "Use a mix of at least three of: capital letters, small letters, numbers and symbols, and do not include your e-mail name."
+		case portal.PasswordProblem(n1, n2, s.Email) != "":
+			msg = portal.PasswordProblem(n1, n2, s.Email)
 		case passwd.Check(hash, n1):
 			msg = "Choose a password different from the current one."
 		default:

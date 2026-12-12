@@ -281,7 +281,7 @@ func TestPortalFlow(t *testing.T) {
 
 	// forgot password: same answer for unknown e-mail; link resets password and signs out other sessions
 	lastMail = ""
-	if _, b := client()("/forgot", url.Values{"email": {"nobody@nowhere.example"}}); !strings.Contains(b, "If that e-mail has a portal account") || lastMail != "" {
+	if _, b := client()("/forgot", url.Values{"email": {"nobody@nowhere.example"}}); !strings.Contains(b, "No Customer Portal account uses nobody@nowhere.example") || !strings.Contains(b, `class="note e"`) || lastMail != "" {
 		t.Fatal("forgot: unknown e-mail handled wrongly")
 	}
 	// mail down: say so, and a retry right after is not swallowed by the 2-minute limit
@@ -290,7 +290,12 @@ func TestPortalFlow(t *testing.T) {
 		t.Fatal("forgot: mail failure hidden")
 	}
 	lic.Mail = func(to, subject, body string) error { lastMail = body; return nil }
-	client()("/forgot", url.Values{"email": {"ops@beta.example"}})
+	if _, b := client()("/forgot", url.Values{"email": {"ops@beta.example"}}); !strings.Contains(b, "Link sent to ops@beta.example") {
+		t.Fatal("forgot: no sent confirmation")
+	}
+	if _, b := client()("/forgot", url.Values{"email": {"ops@beta.example"}}); !strings.Contains(b, "already sent") {
+		t.Fatal("forgot: repeat within 2 minutes not explained")
+	}
 	tokRe := regexp.MustCompile(`/reset\?t=([A-Za-z0-9_-]+)`)
 	m := tokRe.FindStringSubmatch(lastMail)
 	if m == nil {
@@ -328,8 +333,8 @@ func TestPortalFlow(t *testing.T) {
 	}
 	m = tokRe.FindStringSubmatch(lastMail)
 	mate := client()
-	mate("/reset", url.Values{"t": {m[1]}, "password": {"mate-password-12"}, "password2": {"mate-password-12"}})
-	if _, b := mate("/signin", url.Values{"email": {"mate@beta.example"}, "password": {"mate-password-12"}}); !strings.Contains(b, "Beta Traders") {
+	mate("/reset", url.Values{"t": {m[1]}, "password": {"colleague-pw-12"}, "password2": {"colleague-pw-12"}})
+	if _, b := mate("/signin", url.Values{"email": {"mate@beta.example"}, "password": {"colleague-pw-12"}}); !strings.Contains(b, "Beta Traders") {
 		t.Fatal("colleague cannot sign in to the organisation")
 	}
 	var mateID string
@@ -539,13 +544,13 @@ func TestPortalFlow(t *testing.T) {
 	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"short"}, "password2": {"short"}, "agree": {"1"}}); !strings.Contains(b, "at least 8 characters") {
 		t.Fatal("short password accepted")
 	}
-	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightchr"}, "password2": {"eightchx"}, "agree": {"1"}}); !strings.Contains(b, "do not match") {
+	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightch1"}, "password2": {"eightch2"}, "agree": {"1"}}); !strings.Contains(b, "do not match") {
 		t.Fatal("mismatch accepted")
 	}
-	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightchr"}, "password2": {"eightchr"}}); !strings.Contains(b, "accept the terms") {
+	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightch1"}, "password2": {"eightch1"}}); !strings.Contains(b, "accept the terms") {
 		t.Fatal("sign-up without consent")
 	}
-	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightchr"}, "password2": {"eightchr"}, "agree": {"1"}}); !strings.Contains(b, "Verify your e-mail") {
+	if _, b := client()("/signup", url.Values{"company": {"Pw Co"}, "state_code": {"36"}, "name": {"X"}, "email": {"x@pwco.example"}, "password": {"eightch1"}, "password2": {"eightch1"}, "agree": {"1"}}); !strings.Contains(b, "Verify your e-mail") {
 		t.Fatal("8-character password refused")
 	}
 	if c, js := client()("/static/pw.js", nil); c != 200 || !strings.Contains(js, "Show password") {

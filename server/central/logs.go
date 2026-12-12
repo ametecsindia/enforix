@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"enforix.in/enforix/pkg/applog"
+	"enforix.in/enforix/server/portal"
 )
 
 // logsPage is Help > Application log: the server's own messages (start-up,
@@ -46,10 +47,7 @@ func sel(b bool) string {
 	return ""
 }
 
-// info is the "i" help icon: hover or focus to read it.
-func info(t string) string {
-	return `<span tabindex="0" title="` + e(t) + `" style="display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;border:1.5px solid #0f8a8a;color:#0f8a8a;font:700 11px/1 Georgia,serif;cursor:help;vertical-align:middle;margin-left:4px">i</span>`
-}
+func info(t string) string { return portal.Info(t) }
 
 const logJS = `document.addEventListener('DOMContentLoaded',function(){var o=document.getElementById('lgout');if(o)o.scrollTop=o.scrollHeight;var b=document.getElementById('lgcopy');if(!b)return;b.onclick=function(){var t=o.textContent;function sel(){var r=document.createRange();r.selectNodeContents(o);getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='Selected: press Ctrl+C';}if(navigator.clipboard)navigator.clipboard.writeText(t).then(function(){b.textContent='Copied';},sel);else sel();};});`
 

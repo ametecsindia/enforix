@@ -72,7 +72,11 @@ func quoteRows(q quote) string {
 	if q.Label != "" {
 		label = e(q.Label)
 	}
-	rows := `<tr><td>` + label + ` @ ₹` + rupees(q.Unit) + ` per PC</td><td style="text-align:right">₹` + rupees(q.Taxable) + `</td></tr>`
+	at := ""
+	if q.Unit > 0 {
+		at = ` @ ₹` + rupees(q.Unit) + ` per PC per year`
+	}
+	rows := `<tr><td>` + label + at + `</td><td style="text-align:right">₹` + rupees(q.Taxable) + `</td></tr>`
 	if q.IGST > 0 {
 		rows += `<tr><td>IGST ` + fmt.Sprintf("%.0f", float64(q.Rate)/100) + `%</td><td style="text-align:right">₹` + rupees(q.IGST) + `</td></tr>`
 	} else {
@@ -160,20 +164,26 @@ type order struct {
 	Taxable, CGST           int64
 	SGST, IGST, Total       int64
 	PaymentID, SubID        *string
+	Kind, Target, Desc      *string // renewal / added PCs of an existing licence
 	Created                 time.Time
 	Paid                    *time.Time
 }
 
 func (p *Portal) order(ctx context.Context, id, cid string) (*order, error) {
 	var o order
-	err := p.DB.QueryRow(ctx, `SELECT id,state,gateway,seats,years,taxable_paise,cgst_paise,sgst_paise,igst_paise,total_paise,payment_id,subscription_id,created_at,paid_at,plan,cycle,gateway_ref,term_months
-		FROM orders WHERE id=$1 AND customer_id=$2`, id, cid).Scan(&o.ID, &o.State, &o.Gateway, &o.Seats, &o.Years, &o.Taxable, &o.CGST, &o.SGST, &o.IGST, &o.Total, &o.PaymentID, &o.SubID, &o.Created, &o.Paid, &o.Plan, &o.Cycle, &o.GatewayRef, &o.TermMonths)
+	err := p.DB.QueryRow(ctx, `SELECT id,state,gateway,seats,years,taxable_paise,cgst_paise,sgst_paise,igst_paise,total_paise,payment_id,subscription_id,created_at,paid_at,plan,cycle,gateway_ref,term_months,kind,target_sub,description
+		FROM orders WHERE id=$1 AND customer_id=$2`, id, cid).Scan(&o.ID, &o.State, &o.Gateway, &o.Seats, &o.Years, &o.Taxable, &o.CGST, &o.SGST, &o.IGST, &o.Total, &o.PaymentID, &o.SubID, &o.Created, &o.Paid, &o.Plan, &o.Cycle, &o.GatewayRef, &o.TermMonths, &o.Kind, &o.Target, &o.Desc)
 	return &o, err
 }
 
 func (o *order) quote(rate int64) quote {
 	q := quote{Seats: o.Seats, Years: o.Years, Taxable: o.Taxable, CGST: o.CGST, SGST: o.SGST, IGST: o.IGST, Total: o.Total, Rate: rate}
-	if o.Plan != nil && o.Cycle != nil {
+	if o.Desc != nil {
+		q.Label = *o.Desc
+		if o.Years > 0 {
+			q.Unit = o.Taxable / int64(o.Seats*o.Years)
+		}
+	} else if o.Plan != nil && o.Cycle != nil {
 		q.Unit = o.Taxable / int64(o.Seats) / int64(max(o.TermMonths/12, 1))
 		q.Label = "ENFORIX " + planName(*o.Plan) + " licence × " + fmt.Sprint(o.Seats) + " PCs × " + monthsLabel(o.TermMonths)
 	} else if o.Years > 0 {
@@ -195,12 +205,13 @@ func (p *Portal) payPage(w http.ResponseWriter, r *http.Request, u *user) {
 		http.Redirect(w, r, "/orders/"+o.ID, http.StatusSeeOther)
 		return
 	}
-	pay := `<p>Online payment is not enabled on this server yet. Open a <a href="/support">support ticket</a> with order <span class="mono">` + e(o.ID) + `</span> and we will send bank transfer details.</p>`
+	bank := `<form method="post" action="/pay/` + e(o.ID) + `/bank">` + csrf(u) + `<button>Pay by bank transfer instead</button></form><p class="muted">Ametecs e-mails you bank details and a proforma; your licence changes as soon as the payment is recorded.</p>`
+	pay := `<p>Pay by bank transfer (NEFT / RTGS / IMPS / UPI). Ametecs e-mails you the bank details and a proforma invoice; your licences are applied as soon as the payment is recorded.</p><form method="post" action="/pay/` + e(o.ID) + `/bank">` + csrf(u) + `<button class="p">Request bank details</button></form>`
 	agree := `<label><input type="checkbox" name="agree" value="1" required> I agree to the <a href="` + TermsURL + `" target="_blank" rel="noopener">terms and conditions</a>, the <a href="` + BillingURL + `" target="_blank" rel="noopener">subscription and billing policy</a> and the <a href="` + RefundURL + `" target="_blank" rel="noopener">refund and cancellation policy</a>.</label>`
 	switch {
 	case p.Rzp() != nil:
 		auto := ""
-		if o.Plan != nil {
+		if o.Plan != nil && o.Cycle != nil && o.Kind == nil {
 			chk := ""
 			if r.FormValue("autopay") == "1" {
 				chk = " checked"
@@ -212,7 +223,7 @@ func (p *Portal) payPage(w http.ResponseWriter, r *http.Request, u *user) {
 			test = `<div class="note e"><b>TEST MODE:</b> Razorpay test keys are configured. No real money moves and the invoice is marked "not a tax document".</div>`
 		}
 		pay = test + `<form method="post" action="/pay/` + e(o.ID) + `/razorpay">` + csrf(u) + auto + agree + `<div style="margin-top:12px"><button class="p">Pay ₹` + rupees(o.Total) + ` securely with Razorpay</button></div></form>
-<p class="muted">You will be taken to Razorpay to pay by UPI, card, net banking or wallet, then brought back here. Your licences are active as soon as the payment is confirmed.</p>`
+<p class="muted">You will be taken to Razorpay to pay by UPI, card, net banking or wallet, then brought back here. Your licences are active as soon as the payment is confirmed.</p>` + bank
 	case p.SandboxPayments:
 		pay = `<div class="note e"><b>SANDBOX:</b> this is a test checkout. No real money moves and the invoice is marked "not a tax invoice".</div>
 <form method="post" action="/pay/` + e(o.ID) + `/sandbox">` + csrf(u) + `<button class="p" name="result" value="success">Pay ₹` + rupees(o.Total) + ` (sandbox)</button> <button name="result" value="failed">Simulate a failed payment</button></form>`
@@ -234,9 +245,9 @@ func (p *Portal) payRazorpay(w http.ResponseWriter, r *http.Request, u *user) {
 		p.page(w, u, "Checkout", note("Please accept the terms and policies to continue.", true)+`<p><a href="/pay/`+e(o.ID)+`">Back to checkout</a></p>`)
 		return
 	}
-	url, err := p.startPayment(r.Context(), u, o, r.FormValue("autopay") == "1")
+	url, err := p.startPayment(r.Context(), u, o, r.FormValue("autopay") == "1" && o.Kind == nil)
 	if err != nil {
-		p.page(w, u, "Checkout", note("The payment could not be started: "+err.Error()+" Please try again in a minute or open a support ticket.", true)+`<p><a href="/pay/`+e(o.ID)+`">Back to checkout</a></p>`)
+		p.page(w, u, "Checkout", note("The payment could not be started: "+ErrText(err)+" Please try again in a minute or open a support ticket.", true)+`<p><a href="/pay/`+e(o.ID)+`">Back to checkout</a></p>`)
 		return
 	}
 	// A link, not a redirect: CSP form-action 'self' must not block the jump to Razorpay.
@@ -246,7 +257,7 @@ func (p *Portal) payRazorpay(w http.ResponseWriter, r *http.Request, u *user) {
 func (p *Portal) cancelAutopay(w http.ResponseWriter, r *http.Request, u *user) {
 	msg := "Automatic renewal cancelled. Your licences stay active until the end of the period already paid."
 	if err := p.CancelAutopay(r.Context(), r.PathValue("id"), u.CustomerID); err != nil {
-		msg = "Could not cancel: " + err.Error()
+		msg = "Could not cancel: " + ErrText(err)
 	}
 	p.invoicesWith(w, r, u, note(msg, false))
 }
@@ -336,7 +347,7 @@ func (p *Portal) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if code, err := p.fulfil(ctx, ev.OrderID, ev.PaymentID, "payment:"+ev.PaymentID, "webhook", ""); err != nil {
-		http.Error(w, err.Error(), code) // gateway retries
+		http.Error(w, ErrText(err), code) // gateway retries
 		return
 	}
 	w.Write([]byte("ok"))
@@ -356,8 +367,19 @@ func (p *Portal) fulfil(ctx context.Context, orderID, paymentID, approvedBy, act
 	var cid, gw string
 	var seats, years, months int
 	var total int64
-	var plan, cycle *string
-	p.DB.QueryRow(ctx, `SELECT customer_id,gateway,seats,years,total_paise,term_months,plan,cycle FROM orders WHERE id=$1`, orderID).Scan(&cid, &gw, &seats, &years, &total, &months, &plan, &cycle)
+	var plan, cycle, kind, target *string
+	p.DB.QueryRow(ctx, `SELECT customer_id,gateway,seats,years,total_paise,term_months,plan,cycle,kind,target_sub FROM orders WHERE id=$1`, orderID).Scan(&cid, &gw, &seats, &years, &total, &months, &plan, &cycle, &kind, &target)
+	if kind != nil && target != nil { // renewal or more PCs for an existing licence
+		if err := p.fulfilChange(ctx, orderID, *kind, *target, actor, seats, years); err != nil {
+			p.DB.Exec(ctx, `UPDATE orders SET state='created', payment_id=NULL, paid_at=NULL, payment_mode=NULL, recorded_by=NULL WHERE id=$1`, orderID)
+			return 500, fmt.Errorf("the licence could not be changed: %v", err)
+		}
+		p.DB.Exec(ctx, `UPDATE orders SET subscription_id=$2 WHERE id=$1`, orderID, *target)
+		if err := p.issueInvoice(ctx, orderID, gw == "sandbox" || gw == "razorpay_test"); err != nil {
+			return 500, fmt.Errorf("invoice failed: %v", err)
+		}
+		return 200, nil
+	}
 	snap, _ := json.Marshal(map[string]any{"order_id": orderID, "total_paise": total, "gateway": gw, "plan": plan, "cycle": cycle})
 	in := map[string]any{"customer_id": cid, "seats": seats, "years": years, "state": "paid", "approved_by": approvedBy, "plan": plan, "price_snapshot": json.RawMessage(snap)}
 	if months > 0 {
@@ -456,10 +478,10 @@ func (p *Portal) issueInvoice(ctx context.Context, orderID string, sandbox bool)
 			Seats, Years       int
 			Tx, C, S, I, T     int64
 		}
-		var plan, cycle *string
+		var plan, cycle, desc *string
 		var months int
-		err := tx.QueryRow(ctx, `SELECT o.customer_id,c.name,c.gstin,c.state_code,c.email,o.seats,o.years,o.taxable_paise,o.cgst_paise,o.sgst_paise,o.igst_paise,o.total_paise,o.payment_id,o.plan,o.cycle,o.term_months
-			FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=$1`, orderID).Scan(&o.Cid, &o.Name, &o.GSTIN, &o.State, &o.Mail, &o.Seats, &o.Years, &o.Tx, &o.C, &o.S, &o.I, &o.T, &o.PayID, &plan, &cycle, &months)
+		err := tx.QueryRow(ctx, `SELECT o.customer_id,c.name,c.gstin,c.state_code,c.email,o.seats,o.years,o.taxable_paise,o.cgst_paise,o.sgst_paise,o.igst_paise,o.total_paise,o.payment_id,o.plan,o.cycle,o.term_months,o.description
+			FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=$1`, orderID).Scan(&o.Cid, &o.Name, &o.GSTIN, &o.State, &o.Mail, &o.Seats, &o.Years, &o.Tx, &o.C, &o.S, &o.I, &o.T, &o.PayID, &plan, &cycle, &months, &desc)
 		if err != nil {
 			return err
 		}
@@ -480,6 +502,9 @@ func (p *Portal) issueInvoice(ctx context.Context, orderID string, sandbox bool)
 		if plan != nil && cycle != nil {
 			snap["description"] = fmt.Sprintf("ENFORIX %s licence, %d PCs x %s", planName(*plan), o.Seats, monthsLabel(months))
 		}
+		if desc != nil {
+			snap["description"] = strings.ReplaceAll(*desc, "×", "x")
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO invoices(id,order_id,customer_id,issued_at,sandbox,snapshot) VALUES($1,$2,$3,$4,$5,$6)`, "inv_"+randToken(9), orderID, o.Cid, p.now(), sandbox, snap)
 		return err
 	})
@@ -495,6 +520,8 @@ func (p *Portal) orderPage(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	body := `<div class="card"><h2>Order ` + e(o.ID) + ` · <span class="tag">` + e(o.State) + `</span></h2>` + quoteRows(o.quote(p.pricing(r.Context()).GSTbp))
 	switch {
+	case o.State == "paid" && o.Kind != nil:
+		body += note("Payment received and your licence has been updated. PCs pick up the change at their next check-in; nothing to reinstall.", false) + `<p><a class="btn" href="/pcs">PCs &amp; licences</a> <a class="btn" href="/invoices">GST invoice</a></p>`
 	case o.State == "paid" && o.SubID != nil:
 		body += `<div class="note">Payment received. Your ` + e(o.Seats) + ` PC licences are active. Get an activation code for your installs:</div>
 <form method="post" action="/subscriptions/` + e(*o.SubID) + `/code">` + csrf(u) + `<button class="p">Show activation code</button></form> <p><a href="/download">Download ENFORIX with this licence</a> · <a href="/invoices">Invoices</a></p>`
