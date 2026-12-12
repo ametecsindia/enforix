@@ -243,16 +243,23 @@ function WebVisit($exe, [string[]]$args2, $proc, $want, [int]$limit) {
       $rd = try { $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite'); $buf = New-Object byte[] $fs.Length; [void]$fs.Read($buf, 0, $buf.Length); $fs.Close(); $txt = [Text.Encoding]::ASCII.GetString($buf); "read ok $($buf.Length) bytes, netflix in file: $($txt -match 'netflix'), created $($f.CreationTime.ToString('HH:mm:ss'))" } catch { "read failed: $($_.Exception.Message)" }
       "$($f.Name): $rd" }) -join '; '
     $bl = Get-Item 'HKLM:\SOFTWARE\Policies\Google\Chrome\URLBlocklist' -ErrorAction SilentlyContinue; $nb = @(if ($bl) { $bl.Property | ForEach-Object { $bl.GetValue($_) } | Where-Object { $_ -match 'netflix' } }) -join ','
-    $svc = (Get-Process enforix-service -ErrorAction SilentlyContinue).StartTime; $lg = ((Ctl @('logs', '-lines', '400')) -split "`n" | Where-Object { $_ -match 'web|session|browser|watch' } | Select-Object -Last 6) -join ' / '
+    $svc = (Get-Process enforix-service -ErrorAction SilentlyContinue).StartTime; $lg = ((Ctl @('logs', '-lines', '400')) -split "`n" | Where-Object { $_ -match 'website watcher|web\.seen|enforix-web|web' } | Select-Object -Last 8) -join ' / '
     throw "no web.blocked event within $limit s ($script:sessInfo; service started $($svc.ToString('HH:mm:ss')); Chrome list netflix entries: $nb; file check: $fd; app log: $lg; session files written since start: $(if ($sf) { $sf } else { 'none' }); security events since: $(if ($all) { $all } else { 'none' }))" }
   $e | Add-Member -NotePropertyName sess -NotePropertyValue $script:sessInfo -Force
-  "entry after $([math]::Round($s,1)) s: $($e.detail | ConvertTo-Json -Compress) ($script:sessInfo)"
+  $lg = ((Ctl @('logs', '-lines', '400')) -split "`n" | Where-Object { $_ -match 'website watcher|web\.seen|enforix-web' } | Select-Object -Last 4) -join ' / '
+  "entry after $([math]::Round($s,1)) s: $($e.detail | ConvertTo-Json -Compress) ($script:sessInfo; app log: $lg)"
 }
 $chromeExe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe' -ErrorAction SilentlyContinue).'(default)'
 $edgeExe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction SilentlyContinue).'(default)'
 $ffExe = @("$env:ProgramFiles\Mozilla Firefox\firefox.exe", "${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 Check 'Security Events: blocked website visit in Chrome recorded as "Website blocked" (web.blocked)' { WebVisit $chromeExe @('--no-first-run', '--no-default-browser-check', 'https://www.netflix.com/') 'chrome' 'netflix' 45 }
 Check 'Security Events: blocked website visit in Edge recorded as "Website blocked" (web.blocked)' { WebVisit $edgeExe @('--no-first-run', '--no-default-browser-check', 'https://www.netflix.com/') 'msedge' 'netflix' 45 }
+Check 'Website helper runs hidden in the signed-in session from ProgramData\ENFORIX-web (users can only read and run it)' {
+  $p = @(Get-Process enforix-web -ErrorAction SilentlyContinue); if (-not $p) { throw 'enforix-web.exe not running while websites are blocked' }
+  $acl = (Get-Acl "$env:ProgramData\ENFORIX-web\enforix-web.exe").Access | Where-Object { $_.IdentityReference -match 'Users|Everyone|Authenticated' -and $_.FileSystemRights -match 'Write|Modify|FullControl' }
+  if ($acl) { throw "users can change it: $($acl | ForEach-Object { "$($_.IdentityReference) $($_.FileSystemRights)" })" }
+  $w = @(Get-Process -Id $p.Id | Where-Object { $_.MainWindowHandle -ne 0 }); "pid $($p.Id -join ',') in session $($p[0].SessionId); visible windows: $($w.Count); users read+run only"
+}
 Check 'Firefox: block list and private browsing policy written (WebsiteFilter, DisablePrivateBrowsing)' {
   $k = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'; $i = Get-Item "$k\WebsiteFilter\Block" -ErrorAction SilentlyContinue
   $v = @(if ($i) { $i.Property | ForEach-Object { $i.GetValue($_) } }); $dp = (Get-ItemProperty $k -ErrorAction SilentlyContinue).DisablePrivateBrowsing
@@ -508,10 +515,11 @@ Check 'Uninstall with the administrator: no Chrome/Edge policy left (registry, L
   if (Test-Path $rp) { $t = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($rp)); if ($t -match 'Google\\Chrome|Microsoft\\Edge') { $left += 'Registry.pol still has Chrome/Edge records' } }
   if ($left) { throw ($left -join ' ;; ') }; "same as before install (Chrome: $($preKeys['HKLM:\SOFTWARE\Policies\Google\Chrome']); Edge: $($preKeys['HKLM:\SOFTWARE\Policies\Microsoft\Edge']))"
 }
-Check 'Uninstall removes the Watchdog task and the Firefox/Brave website lists' {
+Check 'Uninstall removes the Watchdog task, the Firefox/Brave website lists and the website helper (ProgramData\ENFORIX-web, enforix-web.exe)' {
   $left = @(); if (Get-ScheduledTask -TaskPath '\ENFORIX\' -TaskName Watchdog -ErrorAction SilentlyContinue) { $left += 'Watchdog task' }
   foreach ($k in 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter', 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave\URLBlocklist') { if (Test-Path $k) { $left += $k } }
   if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { $left += 'service' }
+  if (Test-Path "$env:ProgramData\ENFORIX-web") { $left += "$env:ProgramData\ENFORIX-web" }; if (Get-Process enforix-web -ErrorAction SilentlyContinue) { $left += 'enforix-web.exe running' }
   if ($left) { throw "left behind: $($left -join ', ')" }; 'nothing left'
 }
 Check 'Uninstall shows no console window' { if (-not $script:uninstConsole) { throw 'uninstall did not run' }; if ($script:uninstConsole -like 'FAIL*') { throw $script:uninstConsole.Substring(5) }; $script:uninstConsole }
