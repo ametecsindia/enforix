@@ -44,6 +44,9 @@ func (s *Server) handleUpdateCustomer(w http.ResponseWriter, r *http.Request) {
 		if in.Status == "" {
 			in.Status = old
 		}
+		if in.Status == "deleted" || old == "deleted" {
+			return fail(409, "deleted", "deleted customers cannot be edited; use Delete customer in Central (owner)")
+		}
 		if in.Status != old {
 			if err := reasonOK(in.Reason); err != nil {
 				return err

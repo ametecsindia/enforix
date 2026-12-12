@@ -40,7 +40,7 @@ const usage = `ENFORIX by AMETECS - enforixctl
            [-email E] [-phone P] [-manager M] [-manager_email E] [-remarks R]   PC assignment details
   assess                                   run the Windows security assessment now
   licence  status | activate CODE | offline-request CODE -out F | offline-renewal -out F | import F | refresh | release [-out F]
-  recovery enter -reason R | exit
+  recovery enter -reason R [-for HH:MM:SS|2d|90m] [-from T -until T] | exit
   logs [-lines N] [-level WARN|ERROR] [-find TEXT]  Application log: newest service messages
   diagnostics [-out DIR]                   support zip (no personal data); default: current folder
   uninstall-authorize         allow uninstalling ENFORIX for 15 minutes (ENFORIX administrator)
@@ -195,8 +195,20 @@ func main() {
 		}
 		fs := flag.NewFlagSet("recovery", flag.ExitOnError)
 		reason := fs.String("reason", "", "why enforcement must be suspended")
+		dur := fs.String("for", "1h", "how long: HH:MM:SS, a number of days like 2d, or 90m (enforcement resumes by itself)")
+		from := fs.String("from", "", "start later, e.g. 2026-12-20T18:00:00+05:30 (needs -until)")
+		until := fs.String("until", "", "end, e.g. 2026-12-21T09:00:00+05:30 (instead of -for)")
 		fs.Parse(args[min(1, len(args)):])
-		show(do("recovery.enter", map[string]string{"reason": *reason}))
+		in := map[string]any{"reason": *reason, "from": *from, "until": *until}
+		if *until == "" {
+			secs, err := parseFor(*dur)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			in["seconds"] = secs
+		}
+		show(do("recovery.enter", in))
 	default:
 		fmt.Print(usage)
 		os.Exit(2)
@@ -402,4 +414,23 @@ func lanCmd(args []string) {
 	default:
 		fail("usage: enforixctl lan status | share COLLECTOR-ID | stop | collect [-out DIR] PC...")
 	}
+}
+
+// parseFor reads -for: HH:MM:SS, "<n>d" days, or a Go duration (90m, 2h30m).
+func parseFor(v string) (int64, error) {
+	var h, m, sec int64
+	if n, _ := fmt.Sscanf(v, "%d:%d:%d", &h, &m, &sec); n == 3 && !strings.ContainsAny(v, "dhms") {
+		return h*3600 + m*60 + sec, nil
+	}
+	if d, ok := strings.CutSuffix(v, "d"); ok {
+		var n int64
+		if _, err := fmt.Sscanf(d, "%d", &n); err == nil && n > 0 {
+			return n * 86400, nil
+		}
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("-for %q: use HH:MM:SS, a number of days like 2d, or 90m", v)
+	}
+	return int64(d / time.Second), nil
 }

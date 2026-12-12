@@ -170,9 +170,9 @@ func (c *Central) customersWith(w http.ResponseWriter, r *http.Request, s *sess,
 	rows, err := c.DB.Query(r.Context(), `SELECT c.id, c.name, coalesce(c.gstin,''), c.status, c.created_at,
 		(SELECT count(*) FROM activations a JOIN subscriptions s ON s.id=a.subscription_id WHERE s.customer_id=c.id AND a.state='active'),
 		(SELECT coalesce(sum(seats),0) FROM subscriptions s WHERE s.customer_id=c.id AND s.state='paid' AND NOT s.trial AND s.term_end>now())
-		FROM customers c WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR c.gstin ILIKE '%'||$1||'%' OR c.id=$1) AND ($2='' OR c.status=$2) ORDER BY c.created_at DESC LIMIT 200`, q, status)
+		FROM customers c WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR c.gstin ILIKE '%'||$1||'%' OR c.id=$1) AND (($2='' AND c.status<>'deleted') OR c.status=$2) ORDER BY c.created_at DESC LIMIT 200`, q, status)
 	opts := ""
-	for _, o := range [][2]string{{"", "All statuses"}, {"active", "Active"}, {"suspended", "Suspended"}, {"closed", "Closed"}} {
+	for _, o := range [][2]string{{"", "All statuses"}, {"active", "Active"}, {"suspended", "Suspended"}, {"closed", "Closed"}, {"deleted", "Deleted"}} {
 		sel := ""
 		if o[0] == status {
 			sel = " selected"
@@ -297,7 +297,7 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 				f := `<form method="post" action="/subscriptions/` + e(sid) + `/state"`
 				cls := ""
 				if danger {
-					f += ` data-confirm="` + e(lbl) + `? PCs on it stop being protected. This cannot be undone."`
+					f += ` data-confirm="` + e(lbl) + `? Its PCs show this within about 5 minutes (ENFORIX 0.1.14 or later) and keep enforcing their last policy, but their settings lock. This cannot be undone."`
 					cls = ` class="d"`
 				}
 				f += `>` + h + `<input type="hidden" name="state" value="` + n + `"><input name="reason" placeholder="Reason (kept in the audit log)" required><button` + cls + `>` + e(lbl) + `</button></form>`
@@ -308,7 +308,7 @@ func (c *Central) customerWith(w http.ResponseWriter, r *http.Request, s *sess, 
 				}
 			}
 		}
-		body += `<tr><td><b>` + typ + `</b><br>` + idCopy(sid) + `</td><td>` + badge(derived(st, trial, te, grace, now)) + `</td><td>` + meter(used, seats) + `</td><td>` + term(ts, te, now) + `</td><td class="ra">` + menu("Manage", m) + `</td></tr>`
+		body += `<tr><td><b>` + typ + `</b><br>` + idCopy(sid) + `</td><td>` + badge(derived(st, trial, te, grace, now)) + `</td><td>` + meter(used, seats) + `</td><td>` + c.validity(r.Context(), trial, ts, te, now) + `</td><td class="ra">` + menu("Manage", m) + `</td></tr>`
 	}
 	if rows != nil {
 		rows.Close()

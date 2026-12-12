@@ -81,8 +81,9 @@ type Agent struct {
 	Disp    *ipc.Dispatcher
 	sess    adminSessions
 	lan     lanState
-	licMu   sync.Mutex   // one licence-server request at a time (the server refuses replays)
-	licTry  atomic.Int64 // unix time of the last on-demand check (licence.status)
+	licMu   sync.Mutex    // one licence-server request at a time (the server refuses replays)
+	licTry  atomic.Int64  // unix time of the last on-demand check (licence.status)
+	recKick chan struct{} // emergency recovery switched on/scheduled: Run recalculates its end
 }
 
 func New(cfg Config) (*Agent, error) {
@@ -109,6 +110,7 @@ func New(cfg Config) (*Agent, error) {
 	}
 	a := &Agent{cfg: cfg, Store: st, key: key, issuers: sign.NewKeyring(pubs...), Engine: engine.New(st, cfg.Reg, cfg.Probes)}
 	a.lan.kick = make(chan struct{}, 1)
+	a.recKick = make(chan struct{}, 1)
 	a.importAdminInit()
 	a.Disp = a.commands()
 	a.Disp.Session = a.role
@@ -720,6 +722,9 @@ func (a *Agent) Run(ctx context.Context) {
 			}
 		}
 		wake := minTime(nextReconcile, nextCheckpoint, nextPrune, nextLicence)
+		if rec := a.recoveryTick(); !rec.IsZero() {
+			wake = minTime(wake, time.Now().Add(rec.Sub(a.now())))
+		}
 		select {
 		case <-ctx.Done():
 			a.Store.Append(store.Event{Kind: "security", Type: "service.stopping", Actor: "service", Outcome: "ok"})
@@ -727,6 +732,7 @@ func (a *Agent) Run(ctx context.Context) {
 		case <-time.After(time.Until(wake)):
 		case <-kick:
 			nextReconcile = time.Now()
+		case <-a.recKick:
 		}
 	}
 }

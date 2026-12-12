@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"enforix.in/enforix/pkg/policy"
 	"enforix.in/enforix/pkg/winreg"
@@ -100,7 +101,7 @@ func TestCameraBlockOverWindowsDefault(t *testing.T) {
 	if v, _ := r.Values(consent + `\microphone`); v["Value"].S != "Allow" {
 		t.Fatalf("microphone changed: %v", v)
 	}
-	if err := e.EnterRecovery("admin", "test"); err != nil {
+	if err := e.EnterRecovery("admin", "test", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := r.Values(consent + `\webcam`); v["Value"].S != "Allow" {

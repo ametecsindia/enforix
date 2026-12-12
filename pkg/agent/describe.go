@@ -46,7 +46,7 @@ var eventTitles = map[string]string{
 	"policy.applied": "Security policy applied", "policy.apply_failed": "Security policy could not be applied", "policy.conflict": "Another tool sets the same Windows setting",
 	"policy.reconcile_failed": "Could not put a changed setting back", "policy.reconciled": "A changed setting was put back", "policy.rejected": "Policy refused because it had errors",
 	"policy.rollback": "Rolled back to the previous policy", "policy.verify_failed": "Check after applying failed; changes were undone", "policy.exported": "Policy exported to a file",
-	"recovery.entered": "Emergency recovery switched ON", "recovery.exited": "Emergency recovery switched off", "setup.completed": "First-time setup completed",
+	"recovery.entered": "Emergency recovery switched ON", "recovery.exited": "Emergency recovery switched off", "recovery.scheduled": "Emergency recovery scheduled", "recovery.schedule_cancelled": "Scheduled emergency recovery cancelled", "setup.completed": "First-time setup completed",
 	"setup.terms_accepted": "Licence terms accepted", "uninstall.authorised": "Uninstall allowed by the administrator", "uninstall.refused": "Uninstall refused",
 	"uninstall.started": "ENFORIX is being uninstalled", "update.install_started": "ENFORIX update started", "report.generated": "Report generated",
 	"service.started": "ENFORIX protection started", "service.stopping": "ENFORIX protection stopping", "clock.rollback_detected": "PC clock was set back",
@@ -205,6 +205,11 @@ func Describe(e store.Event) EventView {
 		v.Summary = "Group Policy, Intune or another tool already sets this Windows setting. ENFORIX left it as it is and shows it as \"Check this\"."
 	case "recovery.entered":
 		v.Summary = "All ENFORIX restrictions were removed on this PC" + reason() + "."
+		if u := get("until"); u != "" {
+			v.Summary += " Enforcement resumes automatically at " + when(u) + "."
+		}
+	case "recovery.scheduled":
+		v.Summary = "Emergency recovery will remove all ENFORIX restrictions from " + when(get("from")) + " to " + when(get("until")) + reason() + "."
 	case "recovery.exited":
 		v.Summary = "ENFORIX restrictions are back in force."
 	case "report.generated":

@@ -200,10 +200,10 @@ func TestRecoveryRemovesOnlyOurValuesAndRollback(t *testing.T) {
 	if v, _ := r.Values(usbKey); v["Deny_Read"] == winreg.DWORD(1) || v["Deny_Write"] != winreg.DWORD(1) {
 		t.Fatalf("accounts-finance should be read-only: %v", v)
 	}
-	if err := e.EnterRecovery("admin", ""); err == nil {
+	if err := e.EnterRecovery("admin", "", time.Now().Add(time.Hour)); err == nil {
 		t.Fatal("recovery without reason accepted")
 	}
-	if err := e.EnterRecovery("admin", "line-of-business app blocked"); err != nil {
+	if err := e.EnterRecovery("admin", "line-of-business app blocked", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := r.Values(usbKey); len(v) != 0 {

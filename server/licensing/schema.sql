@@ -133,3 +133,6 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 INSERT INTO settings(key, value) VALUES ('audit_tip', '{"hash": ""}') ON CONFLICT DO NOTHING;
 CREATE OR REPLACE TRIGGER audit_log_chain BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION audit_log_chain();
+-- Central "Delete customer" (2026-12-12) is a soft delete: status 'deleted'.
+ALTER TABLE customers DROP CONSTRAINT IF EXISTS customers_status_check;
+ALTER TABLE customers ADD CONSTRAINT customers_status_check CHECK (status IN ('active','suspended','closed','deleted'));

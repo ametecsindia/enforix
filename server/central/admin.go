@@ -32,6 +32,7 @@ import (
 
 func (c *Central) routes(m *http.ServeMux) {
 	m.HandleFunc("POST /customers/{id}/edit", c.guard(Admin, c.editCustomer))
+	m.HandleFunc("POST /customers/{id}/delete", c.guard(Owner, c.deleteCustomer))
 	m.HandleFunc("POST /customers/{id}/orders", c.guard(Admin, c.createOrder))
 	m.HandleFunc("POST /subscriptions/{id}/extend", c.guard(Admin, c.extendSub))
 	m.HandleFunc("POST /subscriptions/{id}/seats", c.guard(Admin, c.setSeats))
@@ -181,7 +182,7 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 		return e(*p)
 	}
 	b := ""
-	if admin {
+	if admin && status != "deleted" {
 		sel := ""
 		for _, st := range []string{"active", "suspended", "closed"} {
 			x := ""
@@ -196,6 +197,11 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 <div><label>Phone (+91…)</label><input name="phone" value="` + v(phone) + `" style="width:100%"></div><div><label>Status</label><select name="status" style="width:100%">` + sel + `</select></div>
 <div><label>Reason (required when the status changes)</label><input name="reason" style="width:100%"></div></div>
 <p class="muted">Suspended or closed: no new activations, no licence renewals and no portal sign-in. PCs keep their current signed licence until it ends.</p><button class="p">Save</button></form></details>`
+	}
+	if rank[s.Role] >= rank[Owner] && status != "deleted" {
+		var pcs int
+		c.DB.QueryRow(ctx, `SELECT count(*) FROM activations a JOIN subscriptions x ON x.id=a.subscription_id WHERE x.customer_id=$1 AND a.state='active'`, id).Scan(&pcs)
+		b += deleteBox(s, id, name, pcs)
 	}
 
 	b += `<div class="card"><h2>Customer portal users</h2><table><tr><th>Name</th><th>E-mail</th><th>Status</th><th>Since</th><th></th></tr>`
@@ -290,7 +296,7 @@ func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 	rows, err := c.DB.Query(r.Context(), `SELECT s.id, c.id, c.name, s.seats, s.state, s.trial, s.complimentary, s.term_start, s.term_end, s.grace_days, s.plan,
 		(SELECT count(*) FROM activations a WHERE a.subscription_id=s.id AND a.state='active')
 		FROM subscriptions s JOIN customers c ON c.id=s.customer_id
-		WHERE ($1='' OR c.name ILIKE '%'||$1||'%' OR s.id=$1 OR c.id=$1)
+		WHERE c.status<>'deleted' AND ($1='' OR c.name ILIKE '%'||$1||'%' OR s.id=$1 OR c.id=$1)
 		  AND ($2='' OR ($2='paid' AND NOT s.trial AND NOT s.complimentary) OR ($2='trial' AND s.trial) OR ($2='complimentary' AND s.complimentary) OR ($2='unpaid' AND s.state IN ('created','payment_pending')))
 		  AND ($3::int=0 OR (s.state='paid' AND NOT s.trial AND s.term_end < now() + $3::int * interval '1 day'))
 		ORDER BY s.term_end LIMIT 500`, q, kind, days)
@@ -327,7 +333,7 @@ func (c *Central) licences(w http.ResponseWriter, r *http.Request, s *sess) {
 			} else if comp {
 				typ = "Standard · complimentary"
 			}
-			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + typ + `<br>` + idCopy(sid) + `</td><td>` + badge(derived(st, trial, end, grace, now)) + `</td><td>` + meter(used, seats) + `</td><td>` + term(start, end, now) + `</td><td class="ra"><a class="btn" href="/customers/` + e(cid) + `">Manage</a></td></tr>`
+			b += `<tr><td><a href="/customers/` + e(cid) + `">` + e(cn) + `</a></td><td>` + typ + `<br>` + idCopy(sid) + `</td><td>` + badge(derived(st, trial, end, grace, now)) + `</td><td>` + meter(used, seats) + `</td><td>` + c.validity(r.Context(), trial, start, end, now) + `</td><td class="ra"><a class="btn" href="/customers/` + e(cid) + `">Manage</a></td></tr>`
 		}
 		rows.Close()
 	}
@@ -338,7 +344,7 @@ func (c *Central) pcs(w http.ResponseWriter, r *http.Request, s *sess) {
 	q, st := strings.TrimSpace(r.FormValue("q")), r.FormValue("state")
 	rows, err := c.DB.Query(r.Context(), `SELECT a.id, a.device_name, a.app_version, a.os_version, a.state, a.offline, s.trial, c.id, c.name, a.activated_at, a.last_refresh_at, coalesce(a.valid_until, s.term_end)
 		FROM activations a JOIN subscriptions s ON s.id=a.subscription_id JOIN customers c ON c.id=s.customer_id
-		WHERE ($1='' OR a.device_name ILIKE '%'||$1||'%' OR a.id=$1 OR c.name ILIKE '%'||$1||'%' OR a.app_version=$1 OR a.hardware_id=$1)
+		WHERE c.status<>'deleted' AND ($1='' OR a.device_name ILIKE '%'||$1||'%' OR a.id=$1 OR c.name ILIKE '%'||$1||'%' OR a.app_version=$1 OR a.hardware_id=$1)
 		  AND ($2='' OR a.state=$2 OR ($2='stale' AND a.state='active' AND coalesce(a.last_refresh_at, a.activated_at) < now()-interval '14 days'))
 		ORDER BY a.activated_at DESC LIMIT 500`, q, st)
 	opts := ""
@@ -1314,7 +1320,7 @@ func errPage(w http.ResponseWriter, code int, msg string) {
 func badge(state string) string {
 	tone := map[string]string{"active": "ok", "paid": "ok", "running": "ok", "answered": "info", "trial pool": "info", "transferred": "info", "released": "",
 		"expiring soon": "warn", "in grace period": "warn", "created": "warn", "payment_pending": "warn", "open": "warn", "e-mail not verified": "warn", "locked": "warn",
-		"expired": "bad", "revoked": "bad", "cancelled": "bad", "refunded": "bad", "failed": "bad", "suspended": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
+		"expired": "bad", "revoked": "bad", "cancelled": "bad", "refunded": "bad", "failed": "bad", "suspended": "bad", "deleted": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
 	if t, ok := map[string]string{"expiring soon": "warn", "in grace period": "warn", "trial pool": "info", "e-mail not verified": "warn"}[state]; ok {
 		tone = t
 	}
@@ -1353,6 +1359,24 @@ func meter(used, total int) string {
 func day(t time.Time) string { return t.In(ist).Format("02 Jan 2006") }
 
 // term is "start → end" on one line plus how long is left.
+// trialTerm replaces the trial pool's own 5-year bucket dates ("09 Dec 2026 → 2031,
+// 1823 days left" read as the trial length): each PC gets the trial length
+// from Settings, counted from its own first activation (PCs list: Trial ends).
+func (c *Central) trialTerm(ctx context.Context, start time.Time) string {
+	var t struct {
+		Days int `json:"days"`
+	}
+	c.DB.QueryRow(ctx, `SELECT value FROM settings WHERE key='trial'`).Scan(&t)
+	return `<span class="nw">` + strconv.Itoa(t.Days) + ` days per PC</span><br><small class="muted">from each PC's first activation · pool opened ` + day(start) + `</small>`
+}
+
+func (c *Central) validity(ctx context.Context, trial bool, start, end, now time.Time) string {
+	if trial {
+		return c.trialTerm(ctx, start)
+	}
+	return term(start, end, now)
+}
+
 func term(start, end, now time.Time) string {
 	left := ""
 	switch d := int(end.Sub(now).Hours() / 24); {

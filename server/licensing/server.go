@@ -47,7 +47,7 @@ type Server struct {
 }
 
 func New(db *pgxpool.Pool, signer crypto.Signer, adminToken string) *Server {
-	return &Server{DB: db, Signer: signer, AdminToken: adminToken, Now: func() time.Time { return time.Now().UTC() }, Log: slog.Default(), limiter: newLimiter(db, "api", 30, time.Minute), mailLimiter: newLimiter(db, "mail", 3, time.Hour)}
+	return &Server{DB: db, Signer: signer, AdminToken: adminToken, Now: func() time.Time { return time.Now().UTC() }, Log: slog.Default(), limiter: newLimiter(db, "api", 120, time.Minute) /* PCs check every 5 min: ~600 PCs behind one office IP */, mailLimiter: newLimiter(db, "mail", 3, time.Hour)}
 }
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {

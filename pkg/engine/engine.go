@@ -504,24 +504,39 @@ func (e *Engine) Rollback(actor string) (*Result, error) {
 	return nil, errors.New("no previous approved policy version")
 }
 
+// RecoveryUntil is when emergency recovery ends by itself (the agent's
+// background loop resumes enforcement then). Zero: no end time (recovery
+// switched on before 0.1.14, which had no time limit).
+func (e *Engine) RecoveryUntil() time.Time {
+	v, _ := e.Store.Get("recovery.until")
+	t, _ := time.Parse(time.RFC3339Nano, v)
+	return t
+}
+
 // EnterRecovery removes every value ENFORIX wrote (other software's
-// settings are untouched) and suspends enforcement until ExitRecovery.
-func (e *Engine) EnterRecovery(actor, reason string) error {
+// settings are untouched) and suspends enforcement until `until`
+// (resumed automatically) or ExitRecovery, whichever is first.
+func (e *Engine) EnterRecovery(actor, reason string, until time.Time) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if strings.TrimSpace(reason) == "" {
 		return errors.New("reason required")
 	}
+	if until.IsZero() {
+		return errors.New("choose how long emergency recovery lasts")
+	}
 	if err := e.applyAdapters(map[string]*policy.CategoryState{}); err != nil {
 		return err
 	}
 	e.Store.Set("recovery.active", "1")
-	e.log("admin", "recovery.entered", "", "", actor, "enforcement_suspended", map[string]any{"reason": reason})
+	e.Store.Set("recovery.until", until.UTC().Format(time.RFC3339Nano))
+	e.log("admin", "recovery.entered", "", "", actor, "enforcement_suspended", map[string]any{"reason": reason, "until": until.UTC()})
 	return nil
 }
 
 func (e *Engine) ExitRecovery(actor string) error {
 	e.Store.Set("recovery.active", "")
+	e.Store.Set("recovery.until", "")
 	e.log("admin", "recovery.exited", "", "", actor, "enforcement_resumed", nil)
 	_, err := e.Reconcile()
 	return err
