@@ -39,7 +39,9 @@ type DisposableSettings struct {
 // ErrTempMail is shown as is on the page.
 var ErrTempMail = errors.New("Temporary e-mail addresses aren't accepted. Please use a valid work or personal e-mail address (Gmail, Outlook and company e-mail are fine).")
 
-var lookupMX = func(ctx context.Context, host string) ([]*net.MX, error) { return net.DefaultResolver.LookupMX(ctx, host) }
+var lookupMX = func(ctx context.Context, host string) ([]*net.MX, error) {
+	return net.DefaultResolver.LookupMX(ctx, host)
+}
 
 // CheckEmailDomain refuses temporary-mail domains: Central's allow list wins,
 // then Central's block list and the embedded list (the domain or any parent:
