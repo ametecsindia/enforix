@@ -142,6 +142,7 @@ func teardown(removeData bool) error {
 		// Service may already be stopped: the MSI still removes it; report but do not block uninstall.
 		fmt.Fprintf(os.Stderr, "recovery: %v %s\n", err, out)
 	}
+	removeWebHelper() // after recovery: no website rules left, so the service does not start it again
 	// Recovery emptied ENFORIX's Chrome/Edge records in the Local Group Policy. Apply that now and
 	// remove the empty keys Group Policy leaves, so a later Group Policy refresh has nothing to bring back.
 	gp := hiddenCmd(filepath.Join(os.Getenv("SystemRoot"), "System32", "gpupdate.exe"), "/target:computer", "/force")

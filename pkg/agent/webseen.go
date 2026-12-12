@@ -1,0 +1,87 @@
+package agent
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"enforix.in/enforix/pkg/engine"
+	"enforix.in/enforix/pkg/ipc"
+	"enforix.in/enforix/pkg/store"
+)
+
+// Chrome, Edge and Brave keep their open-tab files locked while running, so the service cannot
+// read them (QA 2026-12-12). Instead a small helper in each signed-in user's session
+// (enforix-service.exe -webhelper) reads the browser window titles: a page the browser blocked is
+// titled with its host name ("www.netflix.com"). The helper reports such host names here; the
+// service checks them against the website rules itself, so a report can only add a record for
+// the reporting user and only for a site that really is blocked.
+
+var hostTitle = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$`)
+
+// TitleHost returns the host name a browser window title shows for a page the browser could not
+// open, or "" for an ordinary page title. Chrome: "www.netflix.com - Google Chrome"; Edge:
+// "www.netflix.com and 2 more pages - Personal - Microsoft Edge"; Brave: "... - Brave".
+func TitleHost(title string) string {
+	t := strings.ToLower(strings.TrimSpace(title))
+	if i := strings.Index(t, " - "); i >= 0 {
+		t = t[:i]
+	}
+	if i := strings.Index(t, " and "); i >= 0 && strings.Contains(t[i:], " more page") {
+		t = t[:i]
+	}
+	if !hostTitle.MatchString(t) {
+		return ""
+	}
+	return t
+}
+
+type webSeen struct {
+	mu     sync.Mutex
+	recent map[string]time.Time
+}
+
+func (a *Agent) registerWebSeen(d *ipc.Dispatcher) {
+	d.Register("web.seen", ipc.RoleEmployee, func(c ipc.Caller, raw json.RawMessage) (any, error) {
+		x, err := parse[struct{ Host, Browser string }](raw)
+		if err != nil {
+			return nil, err
+		}
+		host := TitleHost(x.Host)
+		if host == "" {
+			return false, nil
+		}
+		list := func(name string) []string {
+			vals, _ := a.cfg.Reg.Values(`SOFTWARE\Policies\Google\Chrome\` + name)
+			var out []string
+			for _, v := range vals {
+				out = append(out, v.S)
+			}
+			return out
+		}
+		site, blocked := engine.BlockedSite("https://"+host+"/", list("URLBlocklist"), list("URLAllowlist"))
+		if !blocked {
+			return false, nil
+		}
+		return a.recordWebBlocked(c.User, site, "https://"+host+"/", x.Browser), nil
+	})
+}
+
+// recordWebBlocked adds one "Website blocked" record per user and site per 2 minutes.
+func (a *Agent) recordWebBlocked(user, site, address, browser string) bool {
+	a.web.mu.Lock()
+	defer a.web.mu.Unlock()
+	if a.web.recent == nil {
+		a.web.recent = map[string]time.Time{}
+	}
+	k := strings.ToLower(user + " " + site)
+	if time.Since(a.web.recent[k]) < 2*time.Minute {
+		return false
+	}
+	a.web.recent[k] = time.Now()
+	a.Store.Append(store.Event{Kind: "security", Type: "web.blocked", Actor: user, Outcome: "blocked",
+		Detail: map[string]any{"site": site, "address": address, "browser": browser}})
+	return true
+}

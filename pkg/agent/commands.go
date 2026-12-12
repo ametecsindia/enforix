@@ -107,6 +107,7 @@ func (a *Agent) commands() *ipc.Dispatcher {
 	a.registerUpdates(d)
 	a.registerUninstall(d)
 	a.registerLAN(d)
+	a.registerWebSeen(d)
 
 	d.Register("status", E, func(c ipc.Caller, _ json.RawMessage) (any, error) {
 		p, pv, _ := a.Engine.Current()

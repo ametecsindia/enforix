@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,8 +44,14 @@ func watchWebsites(ctx context.Context, h agent.WatchHooks) {
 		urls map[string]bool
 	}
 	files := map[string]*fileState{}
+	readErr := map[string]string{}
 	recent := map[string]time.Time{} // one record per site per 2 minutes
 	started := time.Now()
+	helper, err := prepareWebHelper()
+	if err != nil {
+		log.Printf("WARNING website watcher helper could not be prepared: %v", err)
+	}
+	tick := 0
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	for {
@@ -54,6 +61,9 @@ func watchWebsites(ctx context.Context, h agent.WatchHooks) {
 		case <-t.C:
 		}
 		block, allow := policyList("URLBlocklist"), policyList("URLAllowlist")
+		if tick++; helper != "" && len(block) > 0 && tick%5 == 1 { // every 10 s
+			ensureWebHelpers(helper)
+		}
 		for _, u := range signedInUsers() {
 			home, user := u[0], u[1]
 			for _, src := range webSources {
@@ -69,8 +79,13 @@ func watchWebsites(ctx context.Context, h agent.WatchHooks) {
 					}
 					b, err := os.ReadFile(p)
 					if err != nil {
+						if msg := err.Error(); readErr[p] != msg { // once per file and error
+							readErr[p] = msg
+							log.Printf("WARNING website watcher cannot read %s file %s: %v", src.Browser, p, err)
+						}
 						continue
 					}
+					delete(readErr, p)
 					urls := src.Parse(b)
 					cur := &fileState{st.ModTime(), st.Size(), map[string]bool{}}
 					for _, u := range urls {
@@ -81,6 +96,15 @@ func watchWebsites(ctx context.Context, h agent.WatchHooks) {
 					// created since then is a new browser session.
 					if (old == nil && !created(st).After(started)) || len(block) == 0 {
 						continue
+					}
+					fresh := 0
+					for _, u := range urls {
+						if old == nil || !old.urls[u] {
+							fresh++
+						}
+					}
+					if fresh > 0 {
+						log.Printf("website watcher: %s %s: %d addresses, %d new, %d bytes", src.Browser, filepath.Base(p), len(cur.urls), fresh, len(b))
 					}
 					for _, u := range urls {
 						if old != nil && old.urls[u] {
