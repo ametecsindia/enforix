@@ -164,7 +164,9 @@ function NoConsole([scriptblock]$block) {
   $t = (Get-Date).AddSeconds(20); while (-not (Test-Path $o) -and (Get-Date) -lt $t) { Start-Sleep -Milliseconds 200 }
   try { $r = & $block } finally { Start-Sleep 3; Set-Content $st 'x'; $w | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
   if (-not (Test-Path $o)) { throw 'console watcher did not start' }
-  $seen = @(Get-Content $o | Where-Object { $_ }); if ($seen) { throw "console window(s) shown: $($seen -join ' ;; ')" }; "$r; no console window"
+  # Chrome/Edge windows come and go by design (Chrome is restarted after website changes); anything else is a new window.
+  $seen = @(Get-Content $o | Where-Object { $_ -and $_ -notmatch ' pid \d+ (chrome|msedge)\.exe ' })
+  if ($seen) { throw "window(s) shown: $($seen -join ' ;; ')" }; "$r; no console or other new window"
 }
 # Desktop debug port before any policy is applied (QA-CDP diagnosis)
 $p0, $port0 = StartApp; Write-Host "APPDIAG-BEFORE-POLICY $script:appDiag json/list=$(try { (Invoke-RestMethod "http://127.0.0.1:$port0/json/list" -TimeoutSec 5 | Measure-Object).Count } catch { 'refused' })"; StopApp $p0
@@ -387,6 +389,15 @@ if ($haveAD) {
 }
 
 # ------------------------------------------------------------------ uninstall leaves no browser policy behind
+Check 'Export, import, exception add, rollback, recovery enter/exit: no console window and no other new window' {
+  NoConsole {
+    $f = "$Out\qa.enfxpolicy"; Ctl @('export', $f) $creds | Out-Null
+    Ctl @('exception', 'add', '-category', 'web_domain', '-domain', 'example.org', '-reason', 'QA window check', '-minutes', '1') $creds | Out-Null
+    Ctl @('rollback') $creds | Out-Null; Ctl @('import', $f) $creds | Out-Null
+    Ctl @('recovery', 'enter', '-reason', 'QA window check', '-for', '00:00:30') $creds | Out-Null; Start-Sleep 3; Ctl @('recovery', 'exit') $creds | Out-Null
+    "export, exception, rollback, import, recovery done"
+  }
+}
 Check 'Sign-in with the recovery e-mail in other letter case and with spaces ("  QA@Example.COM ")' { Ctl @('uninstall-authorize') "  QA@Example.COM `n$pw`n" | Out-Null; 'accepted' }
 Check 'Licence still usable after the 5-minute online checks (not REVOKED / RELEASED / TRANSFERRED, settings not locked)' { $l = Ctl @('licence', 'status') | ConvertFrom-Json; if ($l.state -match 'revoked|released|transferred|locked') { throw "licence $($l.state): $($l.reason) $($l.message)" }; "licence $($l.state)" }
 Check 'Reinstall keeping data with a different admin name: earlier ENFORIX admin kept, new one refused, recorded as "ignored"; recovery left by uninstall ends; blocking back' {

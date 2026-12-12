@@ -1,4 +1,4 @@
-# Records every console / terminal window that becomes visible on this desktop while it runs:
+# Records every console / terminal window, and every other titled top-level window, that becomes visible on this desktop while it runs:
 # "<seconds> <class> pid <pid> <process> parent <parent process> | <title>" lines in -Out. Stops when -Stop exists.
 param([Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$Stop)
 Add-Type @'
@@ -13,7 +13,8 @@ public static class CW {
   public static List<string> Find() {
     var r = new List<string>();
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; var c = new StringBuilder(256); GetClassName(h, c, 256); var k = c.ToString();
-      if (k == "ConsoleWindowClass" || k == "CASCADIA_HOSTING_WINDOW_CLASS" || k == "PseudoConsoleWindow") { var t = new StringBuilder(512); GetWindowText(h, t, 512); uint p; GetWindowThreadProcessId(h, out p); r.Add(h.ToInt64() + "|" + k + "|" + p + "|" + t); }
+      var t = new StringBuilder(512); GetWindowText(h, t, 512);
+      if (k == "ConsoleWindowClass" || k == "CASCADIA_HOSTING_WINDOW_CLASS" || k == "PseudoConsoleWindow" || t.Length > 0) { uint p; GetWindowThreadProcessId(h, out p); r.Add(h.ToInt64() + "|" + k + "|" + p + "|" + t); }
       return true; }, IntPtr.Zero);
     return r;
   }

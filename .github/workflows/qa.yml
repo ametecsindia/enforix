@@ -61,6 +61,7 @@ jobs:
             dist/ENFORIX-0.1.99-x64.msi
             dist/ci/*
             dist/old/*.msi
+            dist/windows-amd64/enforix-desktop.exe
           retention-days: 7
 
   qa:
@@ -111,3 +112,19 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'upgrade-${{ matrix.from }}', path: lifecycle-out, retention-days: 7 }
+
+  upgrade-open:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: qa-build, path: artifact }
+      - name: 0.1.13 -> this build with the ENFORIX window open
+        shell: pwsh
+        run: >
+          New-Item -ItemType Directory old, new | Out-Null;
+          Copy-Item artifact\old\ENFORIX-0.1.13-x64.msi old\; Copy-Item artifact\ENFORIX-0.1.99-x64.msi new\;
+          ./packaging/ci/qa/upgrade-open.ps1 -OldMsi "$PWD\old\ENFORIX-0.1.13-x64.msi" -NewMsi "$PWD\new\ENFORIX-0.1.99-x64.msi"
+          -NewDesktop "$PWD\artifact\windows-amd64\enforix-desktop.exe" -LicenceFile "$PWD\artifact\ci\ci-licence.json"
