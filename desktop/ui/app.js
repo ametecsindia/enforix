@@ -151,6 +151,16 @@ const normDomain = (v) => String(v || '').trim().toLowerCase().replace(/^[a-z]+:
 // A bare name ("youtube") covers every ending: youtube.com, youtube.in, youtube.co.uk… (user ask 2026-12-12).
 const validDomain = (d) => /^[a-z0-9-]+((\.[a-z0-9-]+)*\.[a-z]{2,})?$/.test(d) && !/^-|-$/.test(d);
 const bareName = (d) => !!d && !d.includes('.');
+// "Test a website" reason in plain words instead of "rule" / "no matching rule; default allow" (QA 2026-12-12).
+function testReason(r) {
+  const audit = /audit mode/.test(r.reason || '') ? ' Audit mode: recorded only, not blocked yet.' : '';
+  if (r.exception_id) return 'Allowed by an approved exception.' + audit;
+  const rule = ((S.current && S.current.policy.rules) || []).find((x) => x.id === r.rule_id);
+  if (!rule) return (r.reason === 'no policy applied' ? 'No policy is applied yet.' : 'No rule blocks it.') + audit;
+  const what = rule.target.any ? (rule.category === 'web_domain' ? 'Only allowed websites mode' : 'whole control') : targetText(rule.target);
+  const list = rule.category === 'web_category' ? 'website categories' : rule.action === 'allow' ? 'Allowed websites' : 'Blocked websites';
+  return `${rule.action === 'allow' ? 'Allowed' : 'Blocked'} by: ${what} (${list}).` + audit;
+}
 // Shrinks a logo picture in the page so any size can be chosen (the service accepts up to 512 KB).
 async function shrinkLogo(f) {
   if (f.size <= 500 * 1024) return fileToB64(f);
@@ -353,7 +363,7 @@ async function previewAndApply(src, title) {
 // green when saved, red with the reason when Windows did not accept it (the change is then undone).
 function showApplyResult(r, title) {
   S.verify = null; // settings changed: the next page checks them again
-  if (r && r.status === 'applied') S.flash = { ok: true, text: 'Settings saved' + (title ? ': ' + title : '') + '. In force on this PC now.' };
+  if (r && r.status === 'applied') S.flash = { ok: true, text: 'Settings saved' + (title ? ': ' + title : '') + ((/audit mode/.test(title || '') || (!/enforced/.test(title || '') && S.current && S.current.policy.mode === 'audit')) ? '. Audit mode: recorded only, nothing is blocked yet.' : '. In force on this PC now.') };
   else {
     const bad = ((r && r.controls) || []).filter((c) => c.status === 'FAIL').map((c) => String(c.title).replace(/_/g, ' '));
     S.flash = { ok: false, text: 'Not saved' + (title ? ': ' + title : '') + '. ' + ((r && r.error) || (bad.length ? 'Windows did not accept: ' + bad.join(', ') + '. The change was undone.' : 'The change was undone.')) };
@@ -495,7 +505,7 @@ PAGES.web = modulePage('web', 'Web & Internet Control', 'Which websites open in 
   const auditCats = all.filter((c) => actOf(c) === 'audit');
   const audit = pol.mode === 'audit';
   const rm = (r) => isAdmin() ? `<button class="d" data-delrule="${esc(r.id)}">Remove</button>` : '';
-  const siteRows = (rs, empty) => rs.length ? `<table>${rs.map((r) => `<tr><td class="mono"><b>${esc(r.target.domain)}</b></td><td><small>${r.target.exact_domain ? 'this exact address only' : 'and all its sub-sites (www., mail. …)'}</small></td><td style="text-align:right">${rm(r)}</td></tr>`).join('')}</table>` : `<div class="empty">${empty}</div>`;
+  const siteRows = (rs, empty) => rs.length ? `<table>${rs.map((r) => `<tr><td class="mono"><b>${esc(r.target.domain)}</b></td><td><small>${r.target.exact_domain ? 'this exact address only' : bareName(r.target.domain) ? `${esc(r.target.domain)}.com, ${esc(r.target.domain)}.co.in and every other ending, with their sub-sites` : 'and all its sub-sites (www., mail. …)'}</small></td><td style="text-align:right">${rm(r)}</td></tr>`).join('')}</table>` : `<div class="empty">${empty}</div>`;
   const addRow = (act, ph) => isAdmin() ? `<div class="row" style="margin-top:10px"><input id="add-${act}" placeholder="${ph}" style="flex:1"><button class="p" data-addsite="${act}">Add</button></div>` : '';
   const modeBtn = (on, val, title, text) => `<div class="card" style="box-shadow:none;border:2px solid ${on ? 'var(--teal)' : 'var(--line)'}"><h4 style="margin-top:0">${on ? '● ' : '○ '}${title}${on ? ' <span class="tag impl">current</span>' : ''}</h4><p class="muted" style="margin:0 0 8px">${text}</p>${isAdmin() && !on ? `<button data-webmode="${val}">Switch to this</button>` : ''}</div>`;
   return `${audit ? '<div class="note w" style="margin-top:16px"><b>The policy is in Audit mode:</b> nothing below is blocked yet. Visits are only reported. Choose Enforce under Security Policies to start blocking.</div>' : ''}
@@ -904,8 +914,7 @@ function bind(page) {
   });
   on('testgo', async () => { const n = normDomain($('#testsite').value); if (!validDomain(n)) throw new Error('Enter a website name like youtube, or an address like example.com'); const d = bareName(n) ? n + '.com' : n;
     const r = await api('policy.evaluate', { category: 'web_domain', item: { domain: d } });
-    $('#testres').innerHTML = `<span class="mono">${esc(d)}</span>: ${r.action === 'allow' ? '<span class="b PASS">OPENS</span>' : r.action === 'block' ? '<span class="b FAIL">BLOCKED</span>' : badge(String(r.action).toUpperCase())} <small>${esc(r.reason || '')}</small>`; });
-  on('adddom', () => { const d = normDomain($('#dom').value); if (!validDomain(d)) throw new Error('Enter a website name like youtube, or an address like example.com'); return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, $('#domact').value), `${$('#domact').value} ${d}`); });
+    $('#testres').innerHTML = `<span class="mono">${esc(d)}</span>: ${r.action === 'allow' ? '<span class="b PASS">OPENS</span>' : r.action === 'block' ? '<span class="b FAIL">BLOCKED</span>' : badge(String(r.action).toUpperCase())} <small>${esc(testReason(r))}</small>`; });
   on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
   on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });
   on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback'), 'previous policy restored'); });
@@ -1058,7 +1067,7 @@ async function afterSignIn(r) {
 async function signIn(reason) {
   // Always the current administrator name (it survives uninstall/reinstall; not secret): user 2026-12-12 typed another name.
   S.admin = await api('admin.state').catch(() => S.admin || {}); const A = S.admin || {};
-  const m = modal(`<h3>Sign in as ENFORIX administrator</h3>${reason ? `<p class="muted">${esc(reason)}</p>` : ''}
+  const m = modal(`<h3>Sign in as ENFORIX administrator</h3>${reason ? `<p class="muted">${esc(reason)}</p>` : ''}${A.kept_note ? `<div class="note w">${esc(A.kept_note)}</div>` : ''}
     <label>User name</label><input id="siu" style="width:100%" value="${esc(A.user || '')}" autocomplete="username">
     <label>Password</label><input id="sip" type="password" style="width:100%" autocomplete="current-password">
     <div class="row" style="margin-top:12px;justify-content:space-between"><span><a href="#" id="siforgot">Forgot password?</a>${A.email ? `<small class="muted" style="display:block">Recovery e-mail: ${esc(A.email)}</small>` : ''}</span><div class="row"><button data-close>Cancel</button><button class="p" id="sigo">Sign in</button></div></div>
