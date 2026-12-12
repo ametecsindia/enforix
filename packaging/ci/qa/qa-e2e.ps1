@@ -232,12 +232,17 @@ foreach ($b in $browsers) {
 # ------------------------------------------------------------------ blocked website visits in Security Events (0.1.15: web.blocked from the browsers' saved tabs)
 function WebVisit($exe, [string[]]$args2, $proc, $want, [int]$limit) {
   Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+  if (-not $script:wtsType) { $script:wtsType = Add-Type -PassThru -Name Wts -Namespace Qa -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();' }
+  $me = (Get-Process -Id $PID).SessionId; $con = [Qa.Wts]::WTSGetActiveConsoleSessionId(); $script:sessInfo = "runner session $me, console session $con"
+  if ($me -ne $con -and -not $script:tsconDone) { $script:tsconDone = $true; $r = (& tscon.exe $me /dest:console 2>&1) -join ' '; Start-Sleep 3; $script:sessInfo += "; tscon $me /dest:console exit $LASTEXITCODE $r -> console session now $([Qa.Wts]::WTSGetActiveConsoleSessionId())" }
   $t0 = Get-Date; Start-Process $exe -ArgumentList $args2 | Out-Null
   $e = $null; $sw = [Diagnostics.Stopwatch]::StartNew()
   while (-not $e -and $sw.Elapsed.TotalSeconds -lt $limit) { Start-Sleep 1; $e = @(NewEvents 'security' $t0 | Where-Object { $_.type -eq 'web.blocked' -and "$($_.detail | ConvertTo-Json -Compress)" -match $want }) | Select-Object -First 1 }
   $s = $sw.Elapsed.TotalSeconds; Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-  if (-not $e) { $all = @(NewEvents 'security' $t0 | ForEach-Object { "$($_.type) $($_.detail | ConvertTo-Json -Compress)" }) -join '; '; throw "no web.blocked event within $limit s (security events since: $(if ($all) { $all } else { 'none' }))" }
-  "entry after $([math]::Round($s,1)) s: $($e.detail | ConvertTo-Json -Compress)"
+  if (-not $e) { $all = @(NewEvents 'security' $t0 | ForEach-Object { "$($_.type) $($_.detail | ConvertTo-Json -Compress)" }) -join '; '; $sf = @(Get-ChildItem "$env:LOCALAPPDATA\Google\Chrome\User Data\*\Sessions\Session_*", "$env:LOCALAPPDATA\Microsoft\Edge\User Data\*\Sessions\Session_*", "$env:APPDATA\Mozilla\Firefox\Profiles\*\sessionstore-backups\recovery.jsonlz4" -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt $t0 | ForEach-Object { "$($_.FullName.Replace($env:USERPROFILE,'~')) $($_.LastWriteTime.ToString('HH:mm:ss'))" }) -join ', '
+    throw "no web.blocked event within $limit s ($script:sessInfo; session files written since start: $(if ($sf) { $sf } else { 'none' }); security events since: $(if ($all) { $all } else { 'none' }))" }
+  $e | Add-Member -NotePropertyName sess -NotePropertyValue $script:sessInfo -Force
+  "entry after $([math]::Round($s,1)) s: $($e.detail | ConvertTo-Json -Compress) ($script:sessInfo)"
 }
 $chromeExe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe' -ErrorAction SilentlyContinue).'(default)'
 $edgeExe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction SilentlyContinue).'(default)'
