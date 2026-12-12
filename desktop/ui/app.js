@@ -1055,12 +1055,13 @@ async function afterSignIn(r) {
   go();
 }
 
-function signIn(reason) {
-  const A = S.admin || {};
+async function signIn(reason) {
+  // Always the current administrator name (it survives uninstall/reinstall; not secret): user 2026-12-12 typed another name.
+  S.admin = await api('admin.state').catch(() => S.admin || {}); const A = S.admin || {};
   const m = modal(`<h3>Sign in as ENFORIX administrator</h3>${reason ? `<p class="muted">${esc(reason)}</p>` : ''}
     <label>User name</label><input id="siu" style="width:100%" value="${esc(A.user || '')}" autocomplete="username">
     <label>Password</label><input id="sip" type="password" style="width:100%" autocomplete="current-password">
-    <div class="row" style="margin-top:12px;justify-content:space-between"><a href="#" id="siforgot">Forgot password?</a><div class="row"><button data-close>Cancel</button><button class="p" id="sigo">Sign in</button></div></div>
+    <div class="row" style="margin-top:12px;justify-content:space-between"><span><a href="#" id="siforgot">Forgot password?</a>${A.email ? `<small class="muted" style="display:block">Recovery e-mail: ${esc(A.email)}</small>` : ''}</span><div class="row"><button data-close>Cancel</button><button class="p" id="sigo">Sign in</button></div></div>
     <p class="muted" style="margin-top:10px">This login is separate from Windows. Without it, ENFORIX is read-only for everyone on this PC, including Windows administrators.</p>`);
   $('#sip').onkeydown = (e) => { if (e.key === 'Enter') $('#sigo').click(); };
   setTimeout(() => (A.user ? $('#sip') : $('#siu')).focus(), 50);

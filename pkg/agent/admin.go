@@ -392,7 +392,13 @@ func (a *Agent) registerAdmin(d *ipc.Dispatcher) {
 		if l := a.lockedFor(); l > 0 {
 			return nil, errLocked(l)
 		}
-		if !strings.EqualFold(strings.TrimSpace(x.User), acc.User) || !checkSecret(acc.Hash, x.Password) {
+		if !strings.EqualFold(strings.TrimSpace(x.User), acc.User) {
+			a.recordFail()
+			a.logAdmin(c, "admin.login", "denied", nil)
+			// The name is not secret (admin.state shows it to everyone); say which one to use.
+			return nil, fmt.Errorf("the ENFORIX administrator user name on this PC is %q", acc.User)
+		}
+		if !checkSecret(acc.Hash, x.Password) {
 			a.recordFail()
 			a.logAdmin(c, "admin.login", "denied", nil)
 			return nil, errors.New("user name or password is incorrect")
