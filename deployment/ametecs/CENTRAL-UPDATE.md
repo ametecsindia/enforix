@@ -13,7 +13,7 @@ Run as `gulab`:
 
 ```bash
 # 1. Download the file (paste your GitHub token when asked) and check it
-cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=REF_SHA"; unset T
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o licence-manager "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/licence-manager?ref=ab6b3bfed27c7dc0d7b298d85e0c9f983e0bd447"; unset T
 echo "b0c3a3e45fdec9e2fbdfe549300b6ae9380164a1329cb49dead80c6ca941394d  licence-manager" | sha256sum -c -
 # must print: licence-manager: OK
 
