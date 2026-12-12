@@ -22,6 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"enforix.in/enforix/pkg/totp"
 	"enforix.in/enforix/server/licensing"
 )
 
@@ -347,6 +348,92 @@ func TestPortalFlow(t *testing.T) {
 	}
 	if _, b := mate("/", nil); !strings.Contains(b, "Sign in") {
 		t.Fatal("removed colleague still signed in")
+	}
+
+	// two-step sign-in (MFA): off by default, opt-in per person, recovery codes, owner can require it
+	secretOf := func(email string) (sec string) {
+		db.QueryRow(ctx, `SELECT coalesce(totp_secret,'') FROM portal_users WHERE email=$1`, email).Scan(&sec)
+		return
+	}
+	if _, b := bt("/account", nil); !strings.Contains(b, "Two-step sign-in") || !strings.Contains(b, "Set up two-step sign-in") || !strings.Contains(b, "Require it for everyone") {
+		t.Fatal("account: two-step card missing")
+	}
+	if _, b := bt("/account/mfa", url.Values{"action": {"start"}}); !strings.Contains(b, "data:image/png;base64,") || !strings.Contains(b, totp.Spaced(secretOf("ops@beta.example"))) {
+		t.Fatal("set-up: QR code or key missing")
+	}
+	if _, b := bt("/account/mfa", url.Values{"action": {"enable"}, "code": {"000000"}}); !strings.Contains(b, "not right") {
+		t.Fatal("wrong code turned two-step on")
+	}
+	_, b = bt("/account/mfa", url.Values{"action": {"enable"}, "code": {totp.Code(secretOf("ops@beta.example"), time.Now())}})
+	recRe := regexp.MustCompile(`<li class="mono"[^>]*>([a-z0-9]{4}-[a-z0-9]{4})</li>`)
+	recs := recRe.FindAllStringSubmatch(b, -1)
+	if !strings.Contains(b, "two-step sign-in is on") || len(recs) != 10 {
+		t.Fatalf("enable: %.400s", b)
+	}
+	m2 := client()
+	if _, b := m2("/signin", url.Values{"email": {"ops@beta.example"}, "password": {"another-pass-123"}}); !strings.Contains(b, "6-digit code") || strings.Contains(b, "Welcome") {
+		t.Fatal("password alone signed in with two-step on")
+	}
+	if _, b := m2("/pcs", nil); !strings.Contains(b, "6-digit code") {
+		t.Fatal("pre-code session reached a portal page")
+	}
+	if _, b := m2("/mfa", url.Values{"action": {"check"}, "code": {"123456"}}); !strings.Contains(b, "not right") {
+		t.Fatal("wrong two-step code accepted")
+	}
+	if _, b := m2("/mfa", url.Values{"action": {"check"}, "code": {strings.ToUpper(recs[0][1])}}); !strings.Contains(b, "recovery code") || !strings.Contains(b, "Codes left: 9") {
+		t.Fatalf("recovery code: %.300s", b)
+	}
+	m3 := client()
+	m3("/signin", url.Values{"email": {"ops@beta.example"}, "password": {"another-pass-123"}})
+	if _, b := m3("/mfa", url.Values{"action": {"check"}, "code": {recs[0][1]}}); !strings.Contains(b, "not right") {
+		t.Fatal("recovery code worked twice")
+	}
+	if _, b := m3("/mfa", url.Values{"action": {"check"}, "code": {totp.Code(secretOf("ops@beta.example"), time.Now())}, "next": {"/pcs"}}); !strings.Contains(b, "PCs & licences") {
+		t.Fatal("app code did not sign in")
+	}
+	// the owner requires it for everyone: a colleague must set it up before anything else
+	if _, b := bt("/account/mfa", url.Values{"action": {"require"}}); !strings.Contains(b, "required for everyone") {
+		t.Fatalf("require: %.300s", b)
+	}
+	bt("/team", url.Values{"name": {"Second"}, "email": {"two@beta.example"}})
+	m = tokRe.FindStringSubmatch(lastMail)
+	two := client()
+	two("/reset", url.Values{"t": {m[1]}, "password": {"colleague-pw-34"}, "password2": {"colleague-pw-34"}})
+	if _, b := two("/signin", url.Values{"email": {"two@beta.example"}, "password": {"colleague-pw-34"}}); !strings.Contains(b, "requires a code") || !strings.Contains(b, "data:image/png") {
+		t.Fatal("required set-up not shown")
+	}
+	if _, b := two("/mfa", url.Values{"action": {"enrol"}, "code": {totp.Code(secretOf("two@beta.example"), time.Now())}}); len(recRe.FindAllString(b, -1)) != 10 {
+		t.Fatalf("required set-up: %.300s", b)
+	}
+	if _, b := two("/account", nil); !strings.Contains(b, "Required for everyone") && !strings.Contains(b, "requires two-step sign-in") {
+		t.Fatalf("after set-up: %.300s", b)
+	}
+	if _, b := two("/account/mfa", url.Values{"action": {"optional"}}); !strings.Contains(b, "Only the account owner") {
+		t.Fatal("non-owner changed the requirement")
+	}
+	if _, b := two("/account/mfa", url.Values{"action": {"off"}, "password": {"colleague-pw-34"}, "code": {totp.Code(secretOf("two@beta.example"), time.Now())}}); !strings.Contains(b, "cannot be turned off") {
+		t.Fatal("turned off while required")
+	}
+	var twoID string
+	db.QueryRow(ctx, `SELECT id FROM portal_users WHERE email='two@beta.example'`).Scan(&twoID)
+	if code, _ := a("/account/mfa", url.Values{"action": {"reset"}, "id": {twoID}}); code != 404 {
+		t.Fatal("other tenant reset two-step:", code)
+	}
+	if _, b := bt("/account/mfa", url.Values{"action": {"reset"}, "id": {twoID}}); !strings.Contains(b, "was reset") {
+		t.Fatal("owner reset failed")
+	}
+	if _, b := two("/", nil); !strings.Contains(b, "Sign in") {
+		t.Fatal("reset person still signed in")
+	}
+	bt("/account/mfa", url.Values{"action": {"optional"}})
+	if _, b := bt("/account/mfa", url.Values{"action": {"off"}, "password": {"wrong-password-1"}, "code": {totp.Code(secretOf("ops@beta.example"), time.Now())}}); !strings.Contains(b, "still on") {
+		t.Fatal("turned off with a wrong password")
+	}
+	if _, b := bt("/account/mfa", url.Values{"action": {"off"}, "password": {"another-pass-123"}, "code": {recs[1][1]}}); !strings.Contains(b, "two-step sign-in is off") {
+		t.Fatal("turn off failed")
+	}
+	if _, b := client()("/signin", url.Values{"email": {"ops@beta.example"}, "password": {"another-pass-123"}}); !strings.Contains(b, "Welcome") {
+		t.Fatal("password-only sign-in after turning off")
 	}
 
 	// credit note: full refund revokes the licences, own number series, visible to the customer only

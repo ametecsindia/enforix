@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"enforix.in/enforix/pkg/totp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -110,7 +111,7 @@ func AddStaff(ctx context.Context, db *pgxpool.Pool, email, name string, role Ro
 	}
 	tempPassword = randToken(12)
 	_, err = db.Exec(ctx, `INSERT INTO staff(id,email,name,role,pw_hash,totp_secret) VALUES($1,lower($2),$3,$4,$5,$6)`,
-		"stf_"+randToken(9), strings.TrimSpace(email), strings.TrimSpace(name), string(role), passwd.Hash(tempPassword), NewTOTPSecret())
+		"stf_"+randToken(9), strings.TrimSpace(email), strings.TrimSpace(name), string(role), passwd.Hash(tempPassword), totp.NewSecret())
 	return tempPassword, err
 }
 
@@ -316,7 +317,7 @@ func (c *Central) mfa(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(s.CSRF)) != 1 || !CheckTOTP(s.TOTP, r.FormValue("code"), c.now()) {
+	if subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(s.CSRF)) != 1 || !totp.Check(s.TOTP, r.FormValue("code"), c.now()) {
 		c.audit(r.Context(), s.Email, "staff.mfa_failed", s.ID, nil)
 		c.bare(w, "Verification", mfaForm(s, "That code is not valid. Check the time on your phone and try again."))
 		return

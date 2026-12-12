@@ -249,7 +249,7 @@ func (p *Portal) signup(w http.ResponseWriter, r *http.Request) {
 		p.bare(w, "Sign up", signupForm("Could not create the account.", v))
 		return
 	}
-	p.startSession(w, r, uid)
+	p.startSession(w, r, uid, true)
 	dest := "/verify"
 	if n := safeNext(r.FormValue("next")); n != "" {
 		dest += "?next=" + url.QueryEscape(n)
@@ -291,7 +291,8 @@ func (p *Portal) signin(w http.ResponseWriter, r *http.Request) {
 	var id, hash string
 	var fails int
 	var locked *time.Time
-	err := p.DB.QueryRow(r.Context(), `SELECT id, pw_hash, fails, locked_until FROM portal_users WHERE email=$1 AND NOT disabled`, email).Scan(&id, &hash, &fails, &locked)
+	var needMFA bool
+	err := p.DB.QueryRow(r.Context(), `SELECT u.id, u.pw_hash, u.fails, u.locked_until, u.mfa_on OR c.portal_mfa_required FROM portal_users u JOIN customers c ON c.id=u.customer_id WHERE u.email=$1 AND NOT u.disabled`, email).Scan(&id, &hash, &fails, &locked, &needMFA)
 	if err == nil && locked != nil && locked.After(p.now()) {
 		p.bare(w, "Sign in", signinForm("Too many failed attempts. Try again in a few minutes."))
 		return
@@ -312,9 +313,11 @@ func (p *Portal) signin(w http.ResponseWriter, r *http.Request) {
 	}
 	p.DB.Exec(r.Context(), `UPDATE portal_users SET fails=0, locked_until=NULL WHERE id=$1`, id)
 	slog.Info("portal sign-in", "user", id, "ip", licensing.ClientIP(r))
-	p.startSession(w, r, id)
+	p.startSession(w, r, id, !needMFA)
 	dest := safeNext(r.FormValue("next"))
-	if dest == "" {
+	if needMFA {
+		dest = "/mfa?next=" + url.QueryEscape(dest)
+	} else if dest == "" {
 		dest = "/"
 	}
 	http.Redirect(w, r, dest, http.StatusSeeOther)

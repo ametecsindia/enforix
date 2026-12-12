@@ -170,7 +170,14 @@ CREATE TABLE IF NOT EXISTS rzp_subscriptions (
 ALTER TABLE rzp_subscriptions ADD COLUMN IF NOT EXISTS charge_at timestamptz;
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category text NOT NULL DEFAULT 'Technical';
 CREATE TABLE IF NOT EXISTS rzp_events (id text PRIMARY KEY, event text NOT NULL, received_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS reminders_sent (key text PRIMARY KEY, sent_at timestamptz NOT NULL DEFAULT now());`
+CREATE TABLE IF NOT EXISTS reminders_sent (key text PRIMARY KEY, sent_at timestamptz NOT NULL DEFAULT now());
+-- two-step sign-in (authenticator app): off by default; each person turns it on in
+-- Account, the organisation's first user can require it for everyone.
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS totp_secret text;
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS mfa_on boolean NOT NULL DEFAULT false;
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS mfa_codes text[] NOT NULL DEFAULT '{}';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS portal_mfa_required boolean NOT NULL DEFAULT false;
+ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS mfa boolean NOT NULL DEFAULT true;`
 
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	_, err := db.Exec(ctx, schema+upgradeSchema)
@@ -200,6 +207,7 @@ func (p *Portal) now() time.Time {
 type user struct {
 	ID, CustomerID, Email, Name, Company, CSRF, Token string
 	Verified                                          bool
+	MFADone, MFAOn, MFARequired                       bool   // session passed the code; person has the app; organisation requires it
 	Path                                              string // for the sidebar
 }
 
@@ -214,9 +222,9 @@ func (p *Portal) session(r *http.Request) *user {
 	}
 	var u user
 	var created, seen time.Time
-	err = p.DB.QueryRow(r.Context(), `SELECT u.id, u.customer_id, u.email, u.name, c.name, u.verified, s.csrf, s.created_at, s.seen_at
+	err = p.DB.QueryRow(r.Context(), `SELECT u.id, u.customer_id, u.email, u.name, c.name, u.verified, s.csrf, s.created_at, s.seen_at, s.mfa, u.mfa_on, c.portal_mfa_required
 		FROM portal_sessions s JOIN portal_users u ON u.id=s.user_id JOIN customers c ON c.id=u.customer_id WHERE s.token_hash=$1 AND c.status='active' AND NOT u.disabled`, hashToken(ck.Value)).
-		Scan(&u.ID, &u.CustomerID, &u.Email, &u.Name, &u.Company, &u.Verified, &u.CSRF, &created, &seen)
+		Scan(&u.ID, &u.CustomerID, &u.Email, &u.Name, &u.Company, &u.Verified, &u.CSRF, &created, &seen, &u.MFADone, &u.MFAOn, &u.MFARequired)
 	now := p.now()
 	if err != nil || now.Sub(seen) > time.Hour || now.Sub(created) > 24*time.Hour {
 		return nil
@@ -226,10 +234,12 @@ func (p *Portal) session(r *http.Request) *user {
 	return &u
 }
 
-func (p *Portal) startSession(w http.ResponseWriter, r *http.Request, userID string) {
+// startSession signs in; mfaDone=false means the session only reaches /mfa
+// until the authenticator code is entered.
+func (p *Portal) startSession(w http.ResponseWriter, r *http.Request, userID string, mfaDone bool) {
 	tok := randToken(32)
 	now := p.now()
-	p.DB.Exec(r.Context(), `INSERT INTO portal_sessions(token_hash,user_id,csrf,created_at,seen_at) VALUES($1,$2,$3,$4,$4)`, hashToken(tok), userID, randToken(24), now)
+	p.DB.Exec(r.Context(), `INSERT INTO portal_sessions(token_hash,user_id,csrf,created_at,seen_at,mfa) VALUES($1,$2,$3,$4,$4,$5)`, hashToken(tok), userID, randToken(24), now, mfaDone)
 	http.SetCookie(w, &http.Cookie{Name: p.cookieName(), Value: tok, Path: "/", HttpOnly: true, Secure: p.Secure, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
 }
 
@@ -248,6 +258,14 @@ func (p *Portal) guard(h func(http.ResponseWriter, *http.Request, *user)) http.H
 		}
 		if !u.Verified && r.URL.Path != "/verify" {
 			http.Redirect(w, r, "/verify", http.StatusSeeOther)
+			return
+		}
+		if (!u.MFADone || (u.MFARequired && !u.MFAOn)) && r.URL.Path != "/mfa" && r.URL.Path != "/verify" && r.URL.Path != "/signout" {
+			dest := "/mfa"
+			if r.Method == http.MethodGet && r.URL.Path != "/" {
+				dest += "?next=" + url.QueryEscape(r.URL.RequestURI())
+			}
+			http.Redirect(w, r, dest, http.StatusSeeOther)
 			return
 		}
 		if r.Method == http.MethodPost && r.ContentLength > MaxAttachment+256<<10 {
@@ -305,6 +323,8 @@ func (p *Portal) Handler() http.Handler {
 	m.HandleFunc("POST /reset", p.reset)
 	m.HandleFunc("GET /account", p.guard(p.accountPage))
 	m.HandleFunc("POST /account/password", p.guard(p.changePassword))
+	m.HandleFunc("/mfa", p.guard(p.mfa))
+	m.HandleFunc("POST /account/mfa", p.guard(p.accountMFA))
 	m.HandleFunc("POST /team", p.guard(p.addColleague))
 	m.HandleFunc("POST /team/{id}/remove", p.guard(p.removeColleague))
 	m.HandleFunc("/verify", p.guard(p.verify))

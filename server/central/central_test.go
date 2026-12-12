@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"enforix.in/enforix/pkg/totp"
 	"fmt"
 	"io"
 	"net/http"
@@ -89,13 +90,13 @@ func TestCentralSignInAndLicences(t *testing.T) {
 		_, body := do("/mfa", nil)
 		var secret string
 		db.QueryRow(ctx, `SELECT totp_secret FROM staff WHERE email=$1`, email).Scan(&secret)
-		if !strings.Contains(body, secret) {
+		if !strings.Contains(body, totp.Spaced(secret)) || !strings.Contains(body, "data:image/png") {
 			t.Fatal("enrolment secret not shown at first sign-in")
 		}
 		if _, b := do("/mfa", url.Values{"code": {"000000"}}); !strings.Contains(b, "not valid") {
 			t.Fatal("bad TOTP accepted")
 		}
-		do("/mfa", url.Values{"code": {TOTP(secret, time.Now())}})
+		do("/mfa", url.Values{"code": {totp.Code(secret, time.Now())}})
 		_, b := do("/", nil)
 		if !strings.Contains(b, "Choose your own password") {
 			t.Fatal("first sign-in did not force a password change")

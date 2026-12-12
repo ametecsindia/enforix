@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"enforix.in/enforix/pkg/totp"
 	"fmt"
 	"io"
 	"net/http"
@@ -150,6 +151,17 @@ func (c *Central) portalUser(w http.ResponseWriter, r *http.Request, s *sess) {
 		c.DB.Exec(ctx, `DELETE FROM portal_sessions WHERE user_id=$1`, id)
 	case "enable":
 		q = `UPDATE portal_users SET disabled=false WHERE id=$1`
+	case "mfa":
+		if c.Portal == nil {
+			notFound(w)
+			return
+		}
+		err := c.Portal.ResetMFA(ctx, id)
+		if err == nil {
+			c.auditAs(ctx, s.Email, "portal_user.mfa_reset", "portal_user", id, nil)
+		}
+		c.toCustomer(w, r, s, err, "Two-step sign-in reset. The person signs in with their password and, if their organisation requires it, sets up the authenticator app again.")
+		return
 	case "reset":
 		if c.Portal == nil {
 			notFound(w)
@@ -207,15 +219,21 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 		b += deleteBox(s, id, name, pcs)
 	}
 
-	b += `<div class="card"><h2>Customer portal users</h2><table><tr><th>Name</th><th>E-mail</th><th>Status</th><th>Since</th><th></th></tr>`
+	var mfaReq bool
+	c.DB.QueryRow(ctx, `SELECT portal_mfa_required FROM customers WHERE id=$1`, id).Scan(&mfaReq)
+	b += `<div class="card"><h2>Customer portal users</h2>`
+	if mfaReq {
+		b += `<p class="muted">This customer requires two-step sign-in (authenticator app) for all its portal users.</p>`
+	}
+	b += `<table><tr><th>Name</th><th>E-mail</th><th>Status</th><th>Since</th><th></th></tr>`
 	isTemp := portal.TempMailChecker(ctx, c.DB)
-	rows, _ := c.DB.Query(ctx, `SELECT id, name, email, verified, disabled, locked_until, created_at FROM portal_users WHERE customer_id=$1 ORDER BY created_at`, id)
+	rows, _ := c.DB.Query(ctx, `SELECT id, name, email, verified, disabled, locked_until, created_at, mfa_on FROM portal_users WHERE customer_id=$1 ORDER BY created_at`, id)
 	for rows != nil && rows.Next() {
 		var uid, n, em string
-		var ver, dis bool
+		var ver, dis, mfa bool
 		var lock *time.Time
 		var at time.Time
-		rows.Scan(&uid, &n, &em, &ver, &dis, &lock, &at)
+		rows.Scan(&uid, &n, &em, &ver, &dis, &lock, &at, &mfa)
 		st := []string{}
 		if dis {
 			st = append(st, "disabled")
@@ -232,12 +250,18 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 		if len(st) == 0 {
 			st = append(st, "active")
 		}
+		if mfa {
+			st = append(st, "two-step on")
+		}
 		act := ""
 		if admin {
 			btn := func(do, label string) string {
 				cf, cls := "", ""
 				if do == "disable" {
 					cf, cls = ` data-confirm="Stop `+e(em)+` from signing in to the customer portal?"`, ` class="d"`
+				}
+				if do == "mfa" {
+					cf = ` data-confirm="Reset two-step sign-in for ` + e(em) + `? Do this only after confirming who they are (for example a call to the number on file)."`
 				}
 				return `<form class="i" method="post" action="/portal-users/` + e(uid) + `"` + cf + `>` + csrf(s) + back(id) + `<input type="hidden" name="do" value="` + do + `"><button` + cls + `>` + label + `</button></form> `
 			}
@@ -250,6 +274,9 @@ func (c *Central) customerExtras(ctx context.Context, s *sess, id string) string
 			if dis {
 				act += btn("enable", "Enable")
 			} else {
+				if mfa {
+					act += btn("mfa", "Reset two-step")
+				}
 				act += btn("reset", "E-mail password link") + btn("disable", "Disable")
 			}
 		}
@@ -1320,7 +1347,7 @@ func (c *Central) resetStaff(w http.ResponseWriter, r *http.Request, s *sess) {
 		c.DB.Exec(ctx, `UPDATE staff SET pw_hash=$2, must_change=true, fails=0, locked_until=NULL WHERE id=$1`, id, passwd.Hash(pw))
 		msg = "New one-time password (give it privately; shown once): " + pw
 	case "mfa":
-		c.DB.Exec(ctx, `UPDATE staff SET totp_secret=$2, totp_ok=false WHERE id=$1`, id, NewTOTPSecret())
+		c.DB.Exec(ctx, `UPDATE staff SET totp_secret=$2, totp_ok=false WHERE id=$1`, id, totp.NewSecret())
 		msg = "Authenticator reset. If MFA is on for them, they add ENFORIX Central to their authenticator app again at next sign-in."
 	default:
 		c.staffWith(w, r, s, flash(fmt.Errorf("unknown reset"), ""))
@@ -1345,7 +1372,7 @@ func badge(state string) string {
 	tone := map[string]string{"active": "ok", "paid": "ok", "running": "ok", "answered": "info", "trial pool": "info", "transferred": "info", "released": "",
 		"expiring soon": "warn", "in grace period": "warn", "created": "warn", "payment_pending": "warn", "open": "warn", "e-mail not verified": "warn", "locked": "warn",
 		"expired": "bad", "revoked": "bad", "cancelled": "bad", "refunded": "bad", "failed": "bad", "suspended": "bad", "deleted": "bad", "temporary": "bad", "closed": "", "disabled": "bad", "used": ""}[strings.Fields(state + " x")[0]]
-	if t, ok := map[string]string{"expiring soon": "warn", "in grace period": "warn", "trial pool": "info", "e-mail not verified": "warn"}[state]; ok {
+	if t, ok := map[string]string{"expiring soon": "warn", "in grace period": "warn", "trial pool": "info", "e-mail not verified": "warn", "two-step on": "info"}[state]; ok {
 		tone = t
 	}
 	label := state
