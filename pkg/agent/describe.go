@@ -271,6 +271,9 @@ func Describe(e store.Event) EventView {
 		}[e.Type]
 	case "web.blocked":
 		v.Summary = get("site") + " was opened in " + get("browser") + " and the browser blocked it (ENFORIX website rule)."
+		if strings.HasPrefix(get("site"), "(") {
+			v.Summary = "A blocked website was opened in " + get("browser") + " and the browser blocked it (ENFORIX website rule). " + get("browser") + " does not show which website."
+		}
 	case "app.launch_blocked":
 		v.Summary = get("program") + " tried to start and Windows App Control stopped it (ENFORIX program rule)."
 	case "app.audit":

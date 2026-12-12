@@ -19,7 +19,7 @@ import (
 // webHelper runs in a signed-in user's session (started by the service, hidden) and reports the
 // host name shown by a Chrome, Edge or Brave window whose page was blocked (see
 // pkg/agent/webseen.go). The service decides whether it was blocked and records it.
-var titleBrowsers = map[string]string{"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "brave.exe": "Brave"}
+var titleBrowsers = map[string]string{"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "brave.exe": "Brave", "firefox.exe": "Firefox"}
 
 var pGetWindowTextW = windows.NewLazySystemDLL("user32.dll").NewProc("GetWindowTextW")
 
@@ -47,9 +47,12 @@ func webHelper() {
 		n, _, _ := pGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 		host := agent.TitleHost(windows.UTF16ToString(buf[:n]))
 		seen[h] = true
-		// Again every 30 s while shown: the service may have been saving new rules at the first report.
+		// Again every 30 s while shown (the service may have been saving new rules), and next second
+		// when the service could not be reached (its pipe busy with another request).
 		if host != "" && (last[h] != host || time.Since(sent[h]) > 30*time.Second) {
-			ipc.Call("web.seen", map[string]string{"host": host, "browser": browser})
+			if r, err := ipc.Call("web.seen", map[string]string{"host": host, "browser": browser}); err != nil || !r.OK {
+				return 1 // last[h] unchanged: try again next second
+			}
 			sent[h] = time.Now()
 		}
 		last[h] = host
