@@ -1,4 +1,6 @@
-# Update the Licence Manager (build c852da2: renew / add PCs by paying, premium design + security, includes d83d157)
+# Update the Licence Manager (build 6bb74e5: c852da2 + clear portal forgot-password messages)
+
+Build 6bb74e5 = c852da2 plus: portal Forgot password says plainly whether a link was sent (unknown e-mail: red "no portal account, nothing sent" with a pointer to the ENFORIX app's own Forgot password; success: "Link sent to …").
 
 Build c852da2 = d83d157 (publish updates from Central + Application log, below) plus:
 
@@ -22,13 +24,13 @@ Run as `gulab` (the "could not change directory to /home/gulab" line from the ba
 
 ```bash
 # 1. Download the two files (paste your GitHub token when asked) and check them
-cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && for f in licence-manager enfx-keytool; do curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o $f "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/$f?ref=claude/project-thread-cdlcjo"; done; unset T
-printf '%s\n' "16dcea5e06280b694c041c3f7aa7697c977dd3226aa650eb52bc6a3f1802f9a7  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
+cd ~ && read -rsp "Paste GitHub token, press Enter: " T && echo && for f in licence-manager enfx-keytool; do curl -fL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw" -o $f "https://api.github.com/repos/ametecsindia/enforix/contents/deployment/ametecs/$f?ref=claude/project-thread-ywxizy"; done; unset T
+printf '%s\n' "9deeb3f1dc637b6fe8145d9e94355213492de9cf3da4009770e33f245acff897  licence-manager" "ea07a02c0cf935cebf594e049f527e799f89f50902f28ef82b9685e1022ef447  enfx-keytool" | sha256sum -c -
 # must print: licence-manager: OK and enfx-keytool: OK
 
 # 2. Back up the database and keep the current files
 sudo install -d -m 0700 /var/backups/enforix
-cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-c852da2.dump > /dev/null; cd ~
+cd /tmp && sudo -u postgres pg_dump -Fc enforix | sudo tee /var/backups/enforix/before-6bb74e5.dump > /dev/null; cd ~
 sudo cp -p /opt/enforix/bin/licence-manager /opt/enforix/bin/licence-manager.prev
 sudo cp -p /opt/enforix/bin/enfx-keytool /opt/enforix/bin/enfx-keytool.prev
 
@@ -67,7 +69,7 @@ curl -s -o /dev/null -w "Central %{http_code}\n" http://127.0.0.1:8082/login
 curl -s -o /dev/null -w "Portal %{http_code}\n" http://127.0.0.1:8083/signin
 ```
 
-Expected: `OK` twice, then `active` twice, `version=c852da2`, `Central 200`, `Portal 200`.
+Expected: `OK` twice, then `active` twice, `version=6bb74e5`, `Central 200`, `Portal 200`.
 
 Then in Central → **Releases & updates**: for the next version (0.1.10) type the version, choose the MSI, add a line of "What's new" and click **Upload**: it becomes the portal download and the automatic update. The Automatic update box shows "✓ Ready". **Application log** shows the request lines; **Audit log → Verify audit trail** shows "Intact".
 
