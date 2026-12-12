@@ -231,20 +231,24 @@ foreach ($b in $browsers) {
 }
 # ------------------------------------------------------------------ blocked website visits in Security Events (0.1.15: web.blocked from the browsers' saved tabs)
 function WebVisit($exe, [string[]]$args2, $proc, $want, [int]$limit) {
+  # let a Chrome restart from the previous save finish first (the service closes and reopens Chrome ~4 s after a website save)
+  if (-not $script:webSettled) { $script:webSettled = $true; Start-Sleep 20 }
+  $bname = @{ chrome = 'Google Chrome'; msedge = 'Microsoft Edge'; firefox = 'Firefox' }[$proc]
   Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
   if (-not $script:wtsType) { $script:wtsType = Add-Type -PassThru -Name Wts -Namespace Qa -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();' }
   $me = (Get-Process -Id $PID).SessionId; $con = [Qa.Wts]::WTSGetActiveConsoleSessionId(); $script:sessInfo = "runner session $me, console session $con"
   $t0 = Get-Date; Start-Process $exe -ArgumentList $args2 | Out-Null
   $e = $null; $sw = [Diagnostics.Stopwatch]::StartNew()
-  while (-not $e -and $sw.Elapsed.TotalSeconds -lt $limit) { Start-Sleep 1; $e = @(NewEvents 'security' $t0 | Where-Object { $_.type -eq 'web.blocked' -and "$($_.detail | ConvertTo-Json -Compress)" -match $want }) | Select-Object -First 1 }
-  $s = $sw.Elapsed.TotalSeconds; Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  while (-not $e -and $sw.Elapsed.TotalSeconds -lt $limit) { Start-Sleep 1; $e = @(NewEvents 'security' $t0 | Where-Object { $_.type -eq 'web.blocked' -and $_.detail.browser -eq $bname -and "$($_.detail | ConvertTo-Json -Compress)" -match $want }) | Select-Object -First 1 }
+  $s = $sw.Elapsed.TotalSeconds; $script:titles = (@(Get-Process chrome, msedge, firefox, enforix-web -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -or $_.ProcessName -eq 'enforix-web' } | ForEach-Object { "$($_.ProcessName)[s$($_.SessionId)] '$($_.MainWindowTitle)'" }) | Select-Object -Unique) -join ', '
+  Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   if (-not $e) { $all = @(NewEvents 'security' $t0 | ForEach-Object { "$($_.type) $($_.detail | ConvertTo-Json -Compress)" }) -join '; '; $sf = @(Get-ChildItem "$env:LOCALAPPDATA\Google\Chrome\User Data\*\Sessions\Session_*", "$env:LOCALAPPDATA\Microsoft\Edge\User Data\*\Sessions\Session_*", "$env:APPDATA\Mozilla\Firefox\Profiles\*\sessionstore-backups\recovery.jsonlz4" -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt $t0 | ForEach-Object { "$($_.FullName.Replace($env:USERPROFILE,'~')) $($_.LastWriteTime.ToString('HH:mm:ss'))" }) -join ', '
     $fd = @(foreach ($f in Get-ChildItem "$env:LOCALAPPDATA\Google\Chrome\User Data\*\Sessions\Session_*", "$env:LOCALAPPDATA\Microsoft\Edge\User Data\*\Sessions\Session_*" -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt $t0) {
       $rd = try { $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite'); $buf = New-Object byte[] $fs.Length; [void]$fs.Read($buf, 0, $buf.Length); $fs.Close(); $txt = [Text.Encoding]::ASCII.GetString($buf); "read ok $($buf.Length) bytes, netflix in file: $($txt -match 'netflix'), created $($f.CreationTime.ToString('HH:mm:ss'))" } catch { "read failed: $($_.Exception.Message)" }
       "$($f.Name): $rd" }) -join '; '
     $bl = Get-Item 'HKLM:\SOFTWARE\Policies\Google\Chrome\URLBlocklist' -ErrorAction SilentlyContinue; $nb = @(if ($bl) { $bl.Property | ForEach-Object { $bl.GetValue($_) } | Where-Object { $_ -match 'netflix' } }) -join ','
-    $svc = (Get-Process enforix-service -ErrorAction SilentlyContinue).StartTime; $lg = ((Ctl @('logs', '-lines', '400')) -split "`n" | Where-Object { $_ -match 'website watcher|web\.seen|enforix-web|web' } | Select-Object -Last 8) -join ' / '
-    throw "no web.blocked event within $limit s ($script:sessInfo; service started $($svc.ToString('HH:mm:ss')); Chrome list netflix entries: $nb; file check: $fd; app log: $lg; session files written since start: $(if ($sf) { $sf } else { 'none' }); security events since: $(if ($all) { $all } else { 'none' }))" }
+    $svc = (Get-Process enforix-service -ErrorAction SilentlyContinue).StartTime; $lg = ((Ctl @('logs', '-lines', '400')) -split "`n" | Where-Object { $_ -match 'website watcher|web\.seen|enforix-web|web\.' } | Select-Object -Last 10) -join ' / '
+    throw "no $bname web.blocked event within $limit s (windows open at the end: $script:titles; $script:sessInfo; service started $($svc.ToString('HH:mm:ss')); Chrome list netflix entries: $nb; file check: $fd; app log: $lg; session files written since start: $(if ($sf) { $sf } else { 'none' }); security events since: $(if ($all) { $all } else { 'none' }))" }
   $e | Add-Member -NotePropertyName sess -NotePropertyValue $script:sessInfo -Force
   $lg = ((Ctl @('logs', '-lines', '400')) -split "`n" | Where-Object { $_ -match 'website watcher|web\.seen|enforix-web' } | Select-Object -Last 4) -join ' / '
   "entry after $([math]::Round($s,1)) s: $($e.detail | ConvertTo-Json -Compress) ($script:sessInfo; app log: $lg)"
