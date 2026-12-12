@@ -159,6 +159,9 @@ func TestDeleteCustomer(t *testing.T) {
 	if st != "deleted" || act != "revoked" || !revoked || !strings.HasPrefix(email, "deleted:") || trials != 1 || audit != 1 {
 		t.Fatalf("after delete: %s %s %v %s trials=%d audit=%d", st, act, revoked, email, trials, audit)
 	}
+	if b := owner("/audit", nil); !strings.Contains(b, "Customer deleted") || !strings.Contains(b, "<b>Reason:</b> test data") || strings.Contains(b, `{&#34;name`) {
+		t.Fatal("audit log detail is not in plain words")
+	}
 	for _, p := range []string{"/customers", "/licences", "/pcs"} {
 		if strings.Contains(owner(p, nil), "Test Demo Ltd") {
 			t.Fatalf("%s still lists the deleted customer", p)

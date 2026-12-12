@@ -517,10 +517,7 @@ func (c *Central) auditPage(w http.ResponseWriter, r *http.Request, s *sess) {
 			var ts time.Time
 			var a, act, ent, id, det string
 			rows.Scan(&ts, &a, &act, &ent, &id, &det)
-			if len(det) > 200 {
-				det = det[:200] + "…"
-			}
-			body += `<tr><td>` + when(&ts) + `</td><td>` + e(a) + `</td><td>` + e(act) + `</td><td>` + e(ent) + `<br><small class="mono">` + e(id) + `</small></td><td><small class="mono">` + e(det) + `</small></td></tr>`
+			body += `<tr><td style="white-space:nowrap">` + when(&ts) + `</td><td style="word-break:break-word">` + e(a) + `</td><td>` + e(auditAction(act)) + `<br><small class="muted mono">` + e(act) + `</small></td><td style="word-break:break-all">` + e(ent) + `<br><small class="mono">` + e(id) + `</small></td><td style="min-width:220px;word-break:break-word">` + auditDetail(det) + `</td></tr>`
 		}
 		rows.Close()
 	} else {

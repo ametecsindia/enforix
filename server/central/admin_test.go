@@ -129,6 +129,7 @@ func TestCentralAdminPages(t *testing.T) {
 	}
 	// report and export filters: this FY shows the invoice, last FY and another customer do not
 	must("/reports?customer="+cid, nil, "₹11,800.00")
+	must("/reports", nil, `<th>Awaiting</th></tr><tr><td><a href="/customers/`+cid)
 	if _, b := do("/reports?period=lastfy", nil); strings.Contains(b, "₹11,800.00") {
 		t.Fatal("last-FY report includes this year's invoice")
 	}
@@ -248,7 +249,7 @@ func TestCentralAdminPages(t *testing.T) {
 	must("/settings/razorpay", url.Values{"key_id": {"rzp_live_zzzzzz1"}}, "needs its Key Secret")
 	must("/settings/razorpay", url.Values{"key_id": {"rzp_test_abcdef1"}, "key_secret": {"wrongsecret-9"}}, "in use now")
 	must("/settings/razorpay/test", url.Values{}, "refused these keys")
-	must("/audit?q=settings.razorpay", nil, "key_secret_changed")
+	must("/audit?q=settings.razorpay", nil, "Key secret changed:</b> Yes")
 	p2 := &portal.Portal{DB: db, AdminToken: tok} // restart: keys load from the database
 	if p2.LoadRazorpaySettings(ctx) != nil || p2.Rzp() == nil || p2.Rzp().KeySecret != "wrongsecret-9" {
 		t.Fatal("keys not loaded after restart")

@@ -82,6 +82,14 @@ function modal(html) {
   m.addEventListener('click', (e) => { if (e.target === m || e.target.dataset.close !== undefined) m.remove(); });
   document.body.appendChild(m); return m;
 }
+// In-page yes/no (no browser pop-up). Resolves true on the confirm button only.
+function askModal(title, text, yes) {
+  return new Promise((done) => {
+    const m = modal(`<h3>${esc(title)}</h3><p>${esc(text)}</p><div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="d" id="askyes">${esc(yes)}</button></div>`);
+    m.querySelector('#askyes').onclick = () => { m.remove(); done(true); };
+    new MutationObserver((_, o) => { if (!m.isConnected) { o.disconnect(); done(false); } }).observe(document.body, { childList: true });
+  });
+}
 const b64ToBytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
 const fileToB64 = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(f); });
 
@@ -220,7 +228,11 @@ async function route() {
 }
 const head = (t, sub, right = '') => `<header><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="row">${right}</div></header>` + flashBar() + recoveryBanner();
 // Shown on every page while emergency recovery is on, so nobody wonders why rules do not apply.
-const recoveryBanner = () => S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON</b> ${recEnd(S.status)}. ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved earlier, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '';
+// The window still runs an older ENFORIX than the service: the app was open during an update, so Windows
+// kept the old program until it is closed (user 2026-12-12 saw 0.1.12 pop-ups on a PC updated to 0.1.13).
+const staleBanner = () => { const a = window.ENFX_APP_VERSION, v = S.status && S.status.version;
+  return a && v && a !== 'dev' && a !== v ? `<div class="note e" style="margin:0 28px 12px"><b>This ENFORIX window is version ${esc(a)}, but ENFORIX ${esc(v)} is installed.</b> Close ENFORIX and open it again from the Start menu. If this message comes back, restart the PC.</div>` : ''; };
+const recoveryBanner = () => staleBanner() + (S.status && S.status.recovery_mode ? `<div class="note e" style="margin:0 28px 12px"><b>Emergency recovery mode is ON</b> ${recEnd(S.status)}. ENFORIX has removed its restrictions on this PC and is not blocking anything; policy changes are paused. ${isAdmin() ? 'When the problem is solved earlier, click <b>Resume enforcement</b>.' : 'The ENFORIX administrator can resume enforcement in Settings.'}${isAdmin() ? ' <button class="p" data-go="settings">Resume enforcement in Settings</button>' : ''}</div>` : '');
 
 // ---------------------------------------------------------------- helpers
 async function loadCurrent() { try { S.current = await api('policy.current'); } catch { S.current = null; } return S.current; }
@@ -802,7 +814,7 @@ PAGES.help = async () => head('Help & Support', '') + `<div class="wrap"><div cl
     <pre id="lgout" class="logbox">Click Load log to read the most recent messages.</pre>
     <p class="muted"><small>Tip: if something just failed, load the log right after. The newest lines at the bottom say what went wrong.</small></p></div>` : ''}</div>`;
 PAGES.about = async () => head('About ENFORIX', '') + `<div class="wrap"><div class="card" style="text-align:center"><img src="${window.ENFX_LOGO}" style="height:150px"><h2 style="color:var(--navy);margin:8px 0 2px">Enforce. Protect. Comply.</h2>
-  <p class="muted">Version ${esc(S.status.version)} · © Ametecs India Private Limited · enforix.in</p><p>Installation ID: <b class="mono" style="font-size:14px">${esc(S.status.installation_id)}</b></p>
+  <p class="muted">Version ${esc(S.status.version)}${window.ENFX_APP_VERSION && window.ENFX_APP_VERSION !== S.status.version ? ` (this window: ${esc(window.ENFX_APP_VERSION)})` : ''} · © Ametecs India Private Limited · enforix.in</p><p>Installation ID: <b class="mono" style="font-size:14px">${esc(S.status.installation_id)}</b></p>
   <p>Built for India. Designed for Secure Business.</p>
   <p style="margin-top:14px"><b>Ametecs India Private Limited</b><br><span class="muted">Modern Profound Techpark, Ground Floor, HIVE Business Space, opposite Google, Whitefields, Kondapur, Hyderabad, Telangana 500084, India</span><br>enforix.in · ametecsindia.com</p><div class="note" style="text-align:left">No server. No screenshots. No surveillance. ENFORIX contains no screenshot, screen-recording, keylogging, webcam/microphone capture, browsing-history or productivity-tracking functions. ENFORIX complements your antivirus; it does not replace it. Reports are evidence, not regulatory certification.</div></div></div>`;
 
@@ -903,9 +915,9 @@ function bind(page) {
     return applyPolicyEdit((p) => addItem(p, 'app_execution', { path: f }, $('#newappact').value, 'Application: ' + f), `${actionLabel[$('#newappact').value]} ${f}`); });
   document.querySelectorAll('[data-addsite]').forEach((b) => b.onclick = () => { const act = b.dataset.addsite; const d = normDomain($('#add-' + act).value); if (!validDomain(d)) { toast('Enter a website name like youtube, or an address like example.com', true); return; }
     return applyPolicyEdit((p) => addItem(p, 'web_domain', { domain: d }, act, `${act === 'allow' ? 'Allowed' : 'Blocked'} website: ${d}`), `${act === 'allow' ? 'allow' : 'block'} ${d}`); });
-  document.querySelectorAll('[data-webmode]').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('[data-webmode]').forEach((b) => b.onclick = async () => {
     const only = b.dataset.webmode === 'allowlist';
-    if (only && !rulesFor('web_domain').some((r) => !r.target.any && r.action === 'allow') && !confirm('No website is in the Allowed list yet, so every website will be blocked in Chrome and Edge. Continue?')) return;
+    if (only && !rulesFor('web_domain').some((r) => !r.target.any && r.action === 'allow') && !await askModal('Block every other website?', 'No website is in the Allowed list yet, so every website will be blocked in Chrome and Edge.', 'Continue')) return;
     return applyPolicyEdit((p) => setCategory(p, 'web_domain', only ? 'block' : 'allow'), only ? 'Only allowed websites' : 'Block chosen websites');
   });
   const cg = $('#cgroup'); if (cg) { const fill = () => { $('#csites').innerHTML = `<label style="font-weight:600"><input type="checkbox" id="callsites" checked> All</label>` + COMMON_SITES[cg.value].map((d) => `<label style="display:block;font-weight:400"><input type="checkbox" class="csite" value="${esc(d)}" checked> <span class="mono">${esc(d)}</span></label>`).join('');
@@ -930,7 +942,7 @@ function bind(page) {
     $('#testres').innerHTML = `<span class="mono">${esc(d)}</span>: ${r.action === 'allow' ? '<span class="b PASS">OPENS</span>' : r.action === 'block' ? '<span class="b FAIL">BLOCKED</span>' : badge(String(r.action).toUpperCase())} <small>${esc(testReason(r))}</small>`; });
   on('sdcmsave', () => { localStorage.setItem('smartdcm', $('#sdcm').value.trim()); return route(); });
   on('runposture', async (el) => { el.innerHTML = '<span class="spin"></span> Assessing (up to a minute)…'; S.lastPosture = await api('posture.run'); await route(); });
-  on('rollback', async () => { if (confirm('Re-apply the previous approved policy version?')) showApplyResult(await api('policy.rollback'), 'previous policy restored'); });
+  on('rollback', async () => { if (await askModal('Restore the previous policy?', 'ENFORIX re-applies the previous approved policy version.', 'Restore')) showApplyResult(await api('policy.rollback'), 'previous policy restored'); });
   const ef = $('#excform');
   if (ef) {
     const fillDevs = () => { const c = $('#edcat').value; const ds = (S.excDevs || []).filter((d) => deviceCategory(d) === c);
@@ -1015,7 +1027,7 @@ function bind(page) {
   on('offren', async () => { const env = await api('licence.offline_renewal_request'); const p = await saveFiles([['enforix-renewal-request.json', btoa(JSON.stringify(env))]]); toast('Saved ' + p[0]); });
   on('licimp', async () => { const f = $('#licfile').files[0]; if (!f) throw new Error('Choose the licence file'); let j = JSON.parse(await f.text()); if (j.licence) j = j.licence; const l = await api('licence.import', j); toast('Licence ' + l.state); route(); });
   on('licref', async () => { const l = await api('licence.refresh'); toast('Licence ' + l.state); route(); });
-  on('licrel', async () => { if (!confirm('Release this licence? Protection continues, but this PC will be unlicensed.')) return; const r = await api('licence.release'); await saveFiles([['enforix-release-receipt.json', btoa(JSON.stringify(r.receipt))]]); toast(r.submitted_online ? 'Released' : 'Receipt saved — upload it in the portal'); route(); });
+  on('licrel', async () => { if (!await askModal('Release this licence?', 'Protection continues, but this PC will be unlicensed.', 'Release')) return; const r = await api('licence.release'); await saveFiles([['enforix-release-receipt.json', btoa(JSON.stringify(r.receipt))]]); toast(r.submitted_online ? 'Released' : 'Receipt saved — upload it in the portal'); route(); });
   on('saveasset', async () => { await api('org.set', { organisation: $('#org').value.trim(), branch: readAsset().location || $('#branch').value, asset_id: $('#asset').value.trim() }); await api('asset.set', readAsset()); flash('Settings saved: PC details.', true); });
   on('saveorg', async () => { await api('org.set', { organisation: $('#org').value, branch: $('#branch').value, asset_id: $('#asset').value });
     const lf = $('#logofile') && $('#logofile').files[0]; if (lf) await api('org.set_logo', { logo: await shrinkLogo(lf) }); flash('Settings saved.', true); });
@@ -1029,12 +1041,15 @@ function bind(page) {
     if (recMode.value === 'hms') { args.seconds = num('rech') * 3600 + num('recm') * 60 + num('recs'); if (!args.seconds) throw new Error('Enter how long (hours, minutes, seconds)'); when = 'for ' + [num('rech'), num('recm'), num('recs')].map((n) => String(n).padStart(2, '0')).join(':'); }
     else if (recMode.value === 'days') { args.seconds = num('recd') * 86400; if (!args.seconds) throw new Error('Enter the number of days'); when = `for ${num('recd')} day(s)`; }
     else { const f = $('#recfrom').value, t = $('#recto').value; if (!t) throw new Error('Choose the To date and time'); if (f) args.from = new Date(f).toISOString(); args.until = new Date(t).toISOString(); when = `from ${f ? ISTs(args.from) : 'now'} to ${ISTs(args.until)}`; }
-    if (!confirm(`Remove all ENFORIX restrictions ${when}?`)) return;
+    const span = args.seconds || ((new Date(args.until) - (args.from ? new Date(args.from) : Date.now())) / 1000);
+    if (span > 30 * 86400) throw new Error('Emergency recovery can last at most 30 days. Choose 30 days or fewer.');
+    if (span <= 0) throw new Error('The To time must be later than the From time (or now).');
+    if (!await askModal('Enter emergency recovery?', `This removes all ENFORIX restrictions on this PC ${when}. Enforcement resumes by itself at the end.`, 'Enter recovery')) return;
     const msg = await api('recovery.enter', args); await refreshStatus(); flash('Settings saved: ' + String(msg), true);
   });
   on('signin2', async () => signIn());
   on('updcheck', async () => { const r = await api('update.check'); toast(r.available ? 'ENFORIX ' + r.available.version + ' is available' : 'ENFORIX is up to date'); route(); });
-  on('updinstall', async () => { if (!confirm('Install the update now? ENFORIX restarts during installation; protection stays in place.')) return; const r = await api('update.install'); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
+  on('updinstall', async () => { if (!await askModal('Install the update now?', 'ENFORIX restarts during installation; protection stays in place.', 'Install')) return; const r = await api('update.install'); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('updoffline', async () => { const r = await api('update.install_offline', { dir: $('#upddir').value.trim() }); toast('Installing ENFORIX ' + r.version + '. ' + r.status); });
   on('chpw', async () => { const m = modal(`<h3>Change password</h3><label>Current password</label><input type="password" id="cpold" style="width:100%">${pwFields('p')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cpgo">Change</button></div>`);
     guard($('#cpgo'), async () => { await api('admin.change_password', { password: $('#cpold').value, new_password: newPw('p') }); m.remove(); flash('Settings saved: password changed.', true); }); });
@@ -1042,7 +1057,7 @@ function bind(page) {
     guard($('#cmgo'), async () => { await api('admin.update_email', { email: $('#cmail').value }); m.remove(); await refreshStatus(); flash('Settings saved: recovery e-mail updated.', true); }); });
   on('chadmin', async () => { const m = modal(`<h3>Change administrator</h3><p class="muted">Hand this PC over to another person. ENFORIX keeps one administrator per PC: the new name, password, recovery e-mail and a new recovery key replace the current ones, and the old password and key stop working.</p><label>Current password (${esc(S.admin.user)})</label><input type="password" id="caold" style="width:100%"><label>New administrator user name</label><input id="causer" style="width:100%" maxlength="64"><label>Recovery e-mail (can also be typed instead of the user name to sign in)</label><input id="camail" type="email" style="width:100%">${pwFields('a')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button data-close>Cancel</button><button class="p" id="cago">Change administrator</button></div>`);
     guard($('#cago'), async () => { const r = await api('admin.change', { password: $('#caold').value, user: $('#causer').value.trim(), email: $('#camail').value.trim(), new_password: newPw('a') }); m.remove(); flash('Settings saved: the ENFORIX administrator is now ' + r.user + '.', true); await afterSignIn(r); }); });
-  on('newkey', async () => { if (!confirm('Create a new recovery key? The old key stops working.')) return; const k = await api('admin.recovery_key'); showRecoveryKey(k.recovery_key, () => refreshStatus().then(route)); });
+  on('newkey', async () => { if (!await askModal('Create a new recovery key?', 'The old key stops working.', 'Create new key')) return; const k = await api('admin.recovery_key'); showRecoveryKey(k.recovery_key, () => refreshStatus().then(route)); });
   on('cert', async () => { await certificate(); });
   on('recexit', async () => { const msg = await api('recovery.exit'); await refreshStatus(); flash('Settings saved: ' + String(msg), true); });
   const evq = $('#evq');
