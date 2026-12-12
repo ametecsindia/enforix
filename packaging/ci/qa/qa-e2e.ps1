@@ -229,11 +229,39 @@ foreach ($b in $browsers) {
     LiveEffect $b[1] 'https://chatgpt.com/' { Ctl @('exception', 'add', '-category', 'web_category', '-domain', 'chatgpt.com', '-reason', 'QA live', '-minutes', '15') $creds } 'OPEN'
   }
 }
-Check 'Blocked website visit recorded in Security Events' {
-  $t0 = Get-Date; Blocked $browsers[0][1] @('https://chatgpt.com/') | Out-Null; Start-Sleep 5
-  $e = NewEvents 'security' $t0 | Where-Object { "$($_.type) $($_.detail | ConvertTo-Json -Compress)" -match 'web|url|site|chatgpt' }
-  if (-not $e) { throw 'no Security Events entry for a blocked website visit (Chrome/Edge do not report blocks to ENFORIX)' }; "$($e[0].type)"
-} 'GAP'
+# ------------------------------------------------------------------ blocked website visits in Security Events (0.1.15: web.blocked from the browsers' saved tabs)
+function WebVisit($exe, [string[]]$args2, $proc, $want, [int]$limit) {
+  Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+  $t0 = Get-Date; Start-Process $exe -ArgumentList $args2 | Out-Null
+  $e = $null; $sw = [Diagnostics.Stopwatch]::StartNew()
+  while (-not $e -and $sw.Elapsed.TotalSeconds -lt $limit) { Start-Sleep 1; $e = @(NewEvents 'security' $t0 | Where-Object { $_.type -eq 'web.blocked' -and "$($_.detail | ConvertTo-Json -Compress)" -match $want }) | Select-Object -First 1 }
+  $s = $sw.Elapsed.TotalSeconds; Get-Process $proc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  if (-not $e) { $all = @(NewEvents 'security' $t0 | ForEach-Object { "$($_.type) $($_.detail | ConvertTo-Json -Compress)" }) -join '; '; throw "no web.blocked event within $limit s (security events since: $(if ($all) { $all } else { 'none' }))" }
+  "entry after $([math]::Round($s,1)) s: $($e.detail | ConvertTo-Json -Compress)"
+}
+$chromeExe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe' -ErrorAction SilentlyContinue).'(default)'
+$edgeExe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction SilentlyContinue).'(default)'
+$ffExe = @("$env:ProgramFiles\Mozilla Firefox\firefox.exe", "${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+Check 'Security Events: blocked website visit in Chrome recorded as "Website blocked" (web.blocked)' { WebVisit $chromeExe @('--no-first-run', '--no-default-browser-check', 'https://www.netflix.com/') 'chrome' 'netflix' 45 }
+Check 'Security Events: blocked website visit in Edge recorded as "Website blocked" (web.blocked)' { WebVisit $edgeExe @('--no-first-run', '--no-default-browser-check', 'https://www.netflix.com/') 'msedge' 'netflix' 45 }
+Check 'Firefox: block list and private browsing policy written (WebsiteFilter, DisablePrivateBrowsing)' {
+  $k = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'; $i = Get-Item "$k\WebsiteFilter\Block" -ErrorAction SilentlyContinue
+  $v = @(if ($i) { $i.Property | ForEach-Object { $i.GetValue($_) } }); $dp = (Get-ItemProperty $k -ErrorAction SilentlyContinue).DisablePrivateBrowsing
+  if (-not ($v -match 'netflix')) { throw "WebsiteFilter\Block has no netflix entry ($($v.Count) entries)" }; if ($dp -ne 1) { throw "DisablePrivateBrowsing = '$dp'" }
+  "$($v.Count) block entries; DisablePrivateBrowsing = 1"
+}
+Check 'Firefox: blocked website visit recorded as "Website blocked" (web.blocked)' { if (-not $ffExe) { throw 'Firefox not installed on this runner' }; WebVisit $ffExe @('-new-window', 'https://www.netflix.com/') 'firefox' 'netflix' 60 }
+Check 'Brave: same block list written; Tor windows off' {
+  $k = 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave'; $i = Get-Item "$k\URLBlocklist" -ErrorAction SilentlyContinue
+  $v = @(if ($i) { $i.Property | ForEach-Object { $i.GetValue($_) } }); $p = Get-ItemProperty $k -ErrorAction SilentlyContinue
+  if (-not ($v -match 'netflix')) { throw "Brave URLBlocklist has no netflix entry ($($v.Count) entries)" }; if ($p.TorDisabled -ne 1) { throw "TorDisabled = '$($p.TorDisabled)'" }
+  "$($v.Count) entries; TorDisabled = 1; IncognitoModeAvailability = $($p.IncognitoModeAvailability)"
+}
+Check 'Private windows switched off while websites are blocked (Chrome Incognito, Edge InPrivate)' {
+  $c = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ErrorAction SilentlyContinue).IncognitoModeAvailability
+  $e = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -ErrorAction SilentlyContinue).InPrivateModeAvailability
+  if ($c -ne 1 -or $e -ne 1) { throw "Chrome IncognitoModeAvailability = '$c', Edge InPrivateModeAvailability = '$e'" }; 'Chrome 1, Edge 1'
+}
 
 # ------------------------------------------------------------------ bare website name (0.1.13)
 Check 'Bare website name "youtube" saved as Blocked (expands to every ending), no console window' { NoConsole { $p = Policy; $p.rules += Rule 'web_domain' @{ domain = 'youtube' } 'block' 'Blocked website: youtube'; "saved in $([math]::Round((Apply $p),1)) s" } }
@@ -318,8 +346,49 @@ Check 'Drift: a Windows setting removed behind ENFORIX is restored and recorded 
   if (Test-Path "$k\URLBlocklist") { throw 'could not delete URLBlocklist (rewritten at once 5 times)' }
   $sw = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path "$k\URLBlocklist") -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep 2 }
   $back = Test-Path "$k\URLBlocklist"; $e = @(NewEvents 'security' $t0) + @(NewEvents 'admin' $t0) | Where-Object type -match 'reconcil|drift'
-  if (-not $back) { Restart-Service ENFORIXService -Force; Start-Sleep 15; throw 'Chrome block list not restored within 60 s' }
+  if (-not $back) { taskkill /F /IM enforix-service.exe | Out-Null; Start-Sleep 15; throw 'Chrome block list not restored within 60 s' }
   if (-not $e) { throw "restored after $([int]$sw.Elapsed.TotalSeconds) s but not recorded (delete tries: $tries)" }; "restored after $([int]$sw.Elapsed.TotalSeconds) s; $($e[0].type) (delete tries: $tries)"
+}
+
+# ------------------------------------------------------------------ tamper protection (0.1.15)
+Check 'Opera and Vivaldi blocked as programs (rule the "Block Opera and Vivaldi" button adds)' {
+  $p = Policy; foreach ($f in 'opera.exe', 'vivaldi.exe') { $p.rules += Rule 'app_execution' @{ path = $f } 'block' "Application: $f" }; Apply $p | Out-Null
+  $d = "$env:TEMP\qa-opera"; New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item "$env:SystemRoot\System32\PING.EXE" "$d\opera.exe" -Force; $t0 = Get-Date
+  $x = $null; try { $x = Start-Process "$d\opera.exe" -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden -ErrorAction Stop } catch { $why = "Windows refused to start it" }
+  if ($x) { Start-Sleep 6; if (-not $x.HasExited) { $x | Stop-Process -Force; throw 'a program named opera.exe is still running 6 s after start' }; $why = "ended $([math]::Round(($x.ExitTime - $x.StartTime).TotalSeconds,1)) s after start" }
+  $e = NewEvents 'security' $t0 | Where-Object { $_.type -match '^app\.' } | Select-Object -First 1; "refused: $why; event: $(if ($e) { $e.type } else { 'none' })"
+}
+Check 'Windows administrator cannot stop, disable or delete the ENFORIX service (sc stop / config / delete, Restart-Service)' {
+  $bad = @(); $o = @()
+  foreach ($a in @(@('stop', 'ENFORIXService'), @('config', 'ENFORIXService', 'start=', 'disabled'), @('delete', 'ENFORIXService'))) { $r = (& sc.exe @a) -join ' '; $o += "sc $($a[0]): exit $LASTEXITCODE"; if ($LASTEXITCODE -eq 0) { $bad += "sc $($a[0]) worked: $r" } }
+  try { Restart-Service ENFORIXService -Force -ErrorAction Stop; $bad += 'Restart-Service worked' } catch { $o += 'Restart-Service refused' }
+  Start-Sleep 3; $s = Get-Service ENFORIXService -ErrorAction SilentlyContinue
+  if (-not $s -or $s.Status -ne 'Running') { $bad += "service now: $(if ($s) { $s.Status } else { 'gone' })" }
+  if ($bad) { throw ($bad -join '; ') }; $o -join '; '
+}
+Check 'Service killed (taskkill /F) comes back within 10 s and "stopped without a normal shutdown" is recorded' {
+  $old = (Get-Process enforix-service).Id; $t0 = Get-Date; taskkill /F /IM enforix-service.exe | Out-Null
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $new = $null
+  while (-not $new -and $sw.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 500; $new = Get-Process enforix-service -ErrorAction SilentlyContinue | Where-Object Id -ne $old }
+  if (-not $new) { throw 'not running again 30 s after taskkill' }; $back = $sw.Elapsed.TotalSeconds
+  $t = (Get-Date).AddSeconds(60); while ((Get-Service ENFORIXService).Status -ne 'Running' -and (Get-Date) -lt $t) { Start-Sleep 1 }; Start-Sleep 5
+  $e = $null; $t = (Get-Date).AddSeconds(30); while (-not $e -and (Get-Date) -lt $t) { $e = NewEvents 'security' $t0 | Where-Object type -eq 'service.unclean_stop'; if (-not $e) { Start-Sleep 2 } }
+  if ($back -gt 10) { throw "back after $([math]::Round($back,1)) s (more than 10 s)" }; if (-not $e) { throw "back after $([math]::Round($back,1)) s but service.unclean_stop not recorded" }
+  "back after $([math]::Round($back,1)) s; service.unclean_stop recorded"
+}
+Check 'Service start type changed to Disabled in the registry is put back within 10 s and recorded' {
+  $k = 'HKLM:\SYSTEM\CurrentControlSet\Services\ENFORIXService'; $before = (Get-ItemProperty $k).Start; $t0 = Get-Date
+  try { Set-ItemProperty $k Start 4 -ErrorAction Stop } catch { return "registry write refused for an administrator: $_" }
+  $sw = [Diagnostics.Stopwatch]::StartNew(); while ((Get-ItemProperty $k).Start -eq 4 -and $sw.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 500 }
+  $now = (Get-ItemProperty $k).Start; $s = $sw.Elapsed.TotalSeconds
+  $e = $null; $t = (Get-Date).AddSeconds(15); while (-not $e -and (Get-Date) -lt $t) { $e = NewEvents 'security' $t0 | Where-Object type -eq 'service.config_restored'; if (-not $e) { Start-Sleep 1 } }
+  if ($now -eq 4) { Set-ItemProperty $k Start $before; throw 'still Disabled after 30 s' }; if ($s -gt 10) { throw "put back after $([math]::Round($s,1)) s" }
+  if (-not $e) { throw "put back to $now after $([math]::Round($s,1)) s but service.config_restored not recorded" }
+  "put back to $now after $([math]::Round($s,1)) s; service.config_restored recorded"
+}
+Check 'Watchdog scheduled task \ENFORIX\Watchdog present (runs as SYSTEM)' {
+  $t = Get-ScheduledTask -TaskPath '\ENFORIX\' -TaskName Watchdog -ErrorAction SilentlyContinue; if (-not $t) { throw 'task missing' }
+  "state $($t.State); runs as $($t.Principal.UserId)"
 }
 
 # ------------------------------------------------------------------ Quick check + Application log
@@ -429,6 +498,12 @@ Check 'Uninstall with the administrator: no Chrome/Edge policy left (registry, L
   $rp = "$env:SystemRoot\System32\GroupPolicy\Machine\Registry.pol"
   if (Test-Path $rp) { $t = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($rp)); if ($t -match 'Google\\Chrome|Microsoft\\Edge') { $left += 'Registry.pol still has Chrome/Edge records' } }
   if ($left) { throw ($left -join ' ;; ') }; "same as before install (Chrome: $($preKeys['HKLM:\SOFTWARE\Policies\Google\Chrome']); Edge: $($preKeys['HKLM:\SOFTWARE\Policies\Microsoft\Edge']))"
+}
+Check 'Uninstall removes the Watchdog task and the Firefox/Brave website lists' {
+  $left = @(); if (Get-ScheduledTask -TaskPath '\ENFORIX\' -TaskName Watchdog -ErrorAction SilentlyContinue) { $left += 'Watchdog task' }
+  foreach ($k in 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter', 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave\URLBlocklist') { if (Test-Path $k) { $left += $k } }
+  if (Get-Service ENFORIXService -ErrorAction SilentlyContinue) { $left += 'service' }
+  if ($left) { throw "left behind: $($left -join ', ')" }; 'nothing left'
 }
 Check 'Uninstall shows no console window' { if (-not $script:uninstConsole) { throw 'uninstall did not run' }; if ($script:uninstConsole -like 'FAIL*') { throw $script:uninstConsole.Substring(5) }; $script:uninstConsole }
 # ------------------------------------------------------------------ report

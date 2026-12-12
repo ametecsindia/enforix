@@ -46,7 +46,7 @@ jobs:
           for rel in 0.1.1:ca2fabaa14589efee3edb83b0692a0e7bc8cfd90 0.1.2:f35cde867e924ca61df6bc2fa169022dd48f45c6 0.1.3:59afd7aab9b295b3ec4ad9f1258804339bff9715 \
                      0.1.4:e7e42c1fe02c4682274c34a84e241f95a2d1d6c1 0.1.5:83f2df2c99b7bdc5d78127ae98c7d844c8b148f0 0.1.6:8cd9288a3bee874bdc1116bd0b4769689f7c0728 \
                      0.1.7:9dcba307edf55cb7f1ee80ffd521832db092ec90 0.1.8:00361ca5f121c0beee105a45fba2881c1bb78737 \
-                     0.1.9:71700f4e793f12c9ac66cf8249c0e31741b0d518 0.1.10:f7d0a5704bd107482cb15632a7f33fb51b6df872 0.1.11:54a25fd 0.1.12:4977ece 0.1.13:d9a51a5; do
+                     0.1.9:71700f4e793f12c9ac66cf8249c0e31741b0d518 0.1.10:f7d0a5704bd107482cb15632a7f33fb51b6df872 0.1.11:54a25fd 0.1.12:4977ece 0.1.13:d9a51a5 0.1.14:1bc7bd3; do
             v=${rel%%:*}; c=${rel##*:}
             ( git worktree add -q "$RUNNER_TEMP/r$v" "$c" && cd "$RUNNER_TEMP/r$v" && cat "$GITHUB_WORKSPACE/dist/ci/ci-issuer.pem" >> cmd/enforix-service/issuer_keys.pem && mkdir -p bin dist &&
               for x in enforix-service enforixctl enforix-consolidator; do GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$v" -o bin/ ./cmd/$x; done &&
@@ -96,7 +96,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: ['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7', '0.1.8', '0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13']
+        from: ['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7', '0.1.8', '0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13', '0.1.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -121,10 +121,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: qa-build, path: artifact }
-      - name: 0.1.13 -> this build with the ENFORIX window open
+      - name: 0.1.14 -> this build with the ENFORIX window open
         shell: pwsh
         run: >
           New-Item -ItemType Directory old, new | Out-Null;
-          Copy-Item artifact\old\ENFORIX-0.1.13-x64.msi old\; Copy-Item artifact\ENFORIX-0.1.99-x64.msi new\;
-          ./packaging/ci/qa/upgrade-open.ps1 -OldMsi "$PWD\old\ENFORIX-0.1.13-x64.msi" -NewMsi "$PWD\new\ENFORIX-0.1.99-x64.msi"
+          Copy-Item artifact\old\ENFORIX-0.1.14-x64.msi old\; Copy-Item artifact\ENFORIX-0.1.99-x64.msi new\;
+          ./packaging/ci/qa/upgrade-open.ps1 -OldMsi "$PWD\old\ENFORIX-0.1.14-x64.msi" -NewMsi "$PWD\new\ENFORIX-0.1.99-x64.msi"
           -NewDesktop "$PWD\artifact\windows-amd64\enforix-desktop.exe" -LicenceFile "$PWD\artifact\ci\ci-licence.json"
