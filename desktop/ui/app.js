@@ -505,7 +505,7 @@ function parseSiteList(text) {
   return { ok, bad };
 }
 const SITE_SAMPLE = '# ENFORIX website list: one website per line (first column). Lines starting with # are ignored.\r\n# Then choose Upload list on Web & Internet Control and pick Allowed or Blocked.\r\ndomain,note\r\nyourbank.com,bank portal\r\nincometax.gov.in,income tax\r\nhttps://www.gst.gov.in/,full addresses are fine: ENFORIX keeps only gst.gov.in\r\nexample.com\r\n';
-PAGES.web = modulePage('web', 'Web & Internet Control', 'Which websites open in Google Chrome and Microsoft Edge on this PC', async () => {
+PAGES.web = modulePage('web', 'Web & Internet Control', 'Which websites open in Chrome, Edge, Brave and Firefox on this PC', async () => {
   const pol = (S.current && S.current.policy) || {};
   const catRules = rulesFor('web_category');
   const tmpl = await api('templates.get', { id: 'banking-recovery-agency' });
@@ -535,7 +535,7 @@ PAGES.web = modulePage('web', 'Web & Internet Control', 'Which websites open in 
       ${siteRows(allowed, onlyAllowed ? 'No website is allowed yet: in this mode every website is blocked. Add your business websites.' : 'None. Add a website that must always open, for example your bank portal.')}
       ${exc.length ? `<p class="muted" style="margin-top:8px">Also allowed by approved exceptions: ${exc.map((e) => `<span class="mono">${esc(e.target.domain)}</span>${e.expires_at ? ` (until ${IST(e.expires_at)})` : ''}`).join(', ')}</p>` : ''}
       ${addRow('allow', 'Website to allow, e.g. yourbank.com or yourbank')}</div>
-    <div class="card"><h3>Blocked websites</h3>${onlyAllowed ? '<p><b>Every website that is not in the Allowed list.</b></p>' : `<p class="muted">These websites do not open in Chrome or Edge.</p>
+    <div class="card"><h3>Blocked websites</h3>${onlyAllowed ? '<p><b>Every website that is not in the Allowed list.</b></p>' : `<p class="muted">These websites do not open in Chrome, Edge, Brave or Firefox.</p>
       ${siteRows(blocked, 'No single website is blocked.')}
       ${blockedCats.length ? `<p style="margin-top:8px"><b>Plus every website in these blocked categories:</b></p><ul class="clean">${blockedCats.map((c) => `<li><b>${esc(c.replace(/_/g, ' '))}</b> (${(lists[c] || []).length} sites)<details><summary class="muted"><small>Show the websites</small></summary><small class="mono">${esc((lists[c] || []).join(', '))}</small></details></li>`).join('')}</ul>` : '<p class="muted">No category is blocked.</p>'}
       ${auditCats.length ? `<p class="muted">Reported but not blocked: ${esc(auditCats.map((c) => c.replace(/_/g, ' ')).join(', '))}.</p>` : ''}
@@ -551,7 +551,7 @@ PAGES.web = modulePage('web', 'Web & Internet Control', 'Which websites open in 
   <div class="card" style="margin-top:16px"><h3>Website categories</h3>${onlyAllowed ? '<div class="note">In "Only allowed websites" mode categories do not matter: everything not allowed is already blocked.</div>' : ''}<table><tr><th>Category</th><th>What it covers</th><th>Setting</th></tr>
     ${all.map((c) => `<tr><td><b>${esc(c.replace(/_/g, ' '))}</b></td><td><small>${esc(WEBCAT_HELP[c] || '')}</small><details><summary class="muted"><small>${(lists[c] || []).length} websites</small></summary><small class="mono">${esc((lists[c] || []).join(', '))}</small></details></td>
     <td>${isAdmin() ? actionSelect(`data-webcat="${c}"`, ['allow', 'block', 'audit'], actOf(c)) : actionLabel[actOf(c)] + actionNote(actOf(c))}</td></tr>`).join('')}</table>
-    <div class="note">Business services such as Google Meet, Google Workspace, Microsoft Teams, Zoom, Webex, SmartDCM and banking portals are not in any category list. Shared Google/Microsoft/CDN domains are never blocked. Rules apply to Google Chrome and Microsoft Edge; other browsers must be blocked under Application Control.</div></div>`;
+    <div class="note">Business services such as Google Meet, Google Workspace, Microsoft Teams, Zoom, Webex, SmartDCM and banking portals are not in any category list. Shared Google/Microsoft/CDN domains are never blocked. Rules apply to Google Chrome, Microsoft Edge, Brave and Firefox. Opera and Vivaldi ignore website rules${isAdmin() && hasFeat('app_control') ? ': <button id="blockalt">Block Opera and Vivaldi</button>' : ', so block them under Application Control'}.</div></div>`;
 });
 PAGES.media = modulePage('media', 'Media Control', 'Business communication allowed, entertainment streaming restricted', async () => {
   const svc = [['Google Meet', 'meet.google.com'], ['Google Workspace', 'mail.google.com'], ['Microsoft Teams', 'teams.microsoft.com'], ['Zoom', 'zoom.us'], ['Cisco Webex', 'webex.com'], ['YouTube', 'youtube.com'], ['Netflix', 'netflix.com'], ['Instagram', 'instagram.com']];
@@ -912,6 +912,7 @@ function bind(page) {
   on('reverify', () => route());
   document.querySelectorAll('[data-toblock]').forEach((b) => b.onclick = () => { const id = b.dataset.toblock; const r = S.current.policy.rules.find((x) => x.id === id);
     applyPolicyEdit((p) => { (p.rules || []).forEach((x) => { if (x.id === id) x.action = 'block'; }); }, `${r.title || id} is now blocked`); });
+  on('blockalt', () => applyPolicyEdit((p) => { ['opera.exe', 'vivaldi.exe'].forEach((f) => { try { addItem(p, 'app_execution', { path: f }, 'block', 'Application: ' + f); } catch (e) { /* already listed */ } }); }, 'Blocked Opera and Vivaldi (they ignore website rules)'));
   on('addapp', () => { const f = $('#newapp').value.trim().replace(/^.*[\\/]/, '');
     if (!/^[\w .()+-]+\.(exe|msi|com|bat|cmd|ps1|vbs|js)$/i.test(f)) throw new Error('Enter the program file name, for example anydesk.exe');
     return applyPolicyEdit((p) => addItem(p, 'app_execution', { path: f }, $('#newappact').value, 'Application: ' + f), `${actionLabel[$('#newappact').value]} ${f}`); });
